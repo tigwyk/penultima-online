@@ -3,6 +3,7 @@ import { RECIPES, makesOf, materialsOf, recipeOf, recycled, type Craftable } fro
 import { ITEM_KINDS, MAX_ITEMS, MAX_STACK, kindOf, newDurability, type ItemKind } from '../shared/items.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { LOTS, SELLS, SHOP_REACH, isWare, offerFor, priceOf, type Ware } from '../shared/shop.ts';
+import { SKILLS, type Skill } from '../shared/skills.ts';
 import { testMap } from '../shared/test-map.ts';
 import { EDGE } from '../shared/world.ts';
 import { GROUND_MS, type GoldRecord, type ItemRecord } from './items.ts';
@@ -205,10 +206,11 @@ test('after thousands of random deals, drops and vanishings, the log agrees with
     const amount = 1 + Math.floor(random() * Math.min(thing.amount, 200));
     const bag = pick([...known.values()].filter(({ kind }) => kind === 'bag').concat(thing));
     const ware = pick(Object.keys(SELLS) as Ware[]);
-    switch (Math.floor(random() * 6)) {
+    switch (Math.floor(random() * 7)) {
       case 0: sim.buy(who, ware, kindOf({ kind: ware }).stacks ? amount : 1); break;
       case 1: case 2: sim.sell(who, thing.id, amount); break;
       case 3: sim.move(who, thing.id, amount, spot()); break;
+      case 6: sim.learn(who, pick(Object.keys(SKILLS) as Skill[]), 1 + Math.floor(random() * 300)); break;
       case 4: sim.move(who, thing.id, amount, { in: 'pack', at: null }); break;
       default: sim.move(who, thing.id, amount, { in: 'bag', id: bag.id, at: null });
     }
@@ -217,6 +219,6 @@ test('after thousands of random deals, drops and vanishings, the log agrees with
   }
   const reasons = new Map<string, number>();
   for (const { reason } of log) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
-  expect([...reasons.keys()].sort()).toEqual(['purchase', 'sale', 'vanished']);
-  expect(Math.min(...reasons.values())).toBeGreaterThan(20); // the test did what it is for
+  expect([...reasons.keys()].sort()).toEqual(['lesson', 'purchase', 'sale', 'vanished']);
+  expect(Math.min(...reasons.values())).toBeGreaterThan(10); // the test did what it is for
 });

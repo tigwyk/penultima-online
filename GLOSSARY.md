@@ -62,6 +62,14 @@ _Avoid_: Vault, stash, storage
 A figure of the game itself, in a town, beside whom a character can open its bank box.
 _Avoid_: Teller, clerk
 
+**Lesson**:
+What the shopkeeper teaches for gold: one skill, up to 30.
+_Avoid_: Training, course
+
+**Title**:
+What others see behind a character's name when its highest skill is 50 or more, such as "Master Tailor".
+_Avoid_: Rank (which is only its first word), class, profession
+
 **Trade**:
 An exchange between two players who stand close together, in which everything offered changes hands at once after both have accepted.
 _Avoid_: Barter, deal, sale

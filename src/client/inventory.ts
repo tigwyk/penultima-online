@@ -12,7 +12,7 @@ import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/mate
 import type { ClientMessage } from '../shared/protocol.ts';
 import { LOTS, SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import {
-  ATTRIBUTES, ATTRIBUTE_CAP, LOCKS, SKILLS, SKILL_CAP, maxHealth, maxStamina, noSkills, total, type Attribute, type Lock, type Sheet, type Skill,
+  ATTRIBUTES, ATTRIBUTE_CAP, LESSON_MOST, LOCKS, SKILLS, SKILL_CAP, maxHealth, maxStamina, noSkills, titleOf, total, type Attribute, type Lock, type Sheet, type Skill,
 } from '../shared/skills.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
@@ -30,6 +30,7 @@ const DRAG_PIXELS = 4;
 export interface Person {
   id: number;
   name: string;
+  title: string | null;
   ghost: boolean;
 }
 
@@ -106,6 +107,10 @@ interface Drag {
  * by mouse and keyboard. Nothing moves here until the server says so: a drag only shows a picture, and
  * dropping it only asks.
  */
+function nameWithTitle({ name, title }: Pick<Person, 'name' | 'title'>): string {
+  return title ? `${name}, ${title}` : name;
+}
+
 /** Which of the opened bags something is directly in, if any. */
 function bagOf(place: ItemView['place']): number | null {
   return place.in === 'bag' ? place.bag : place.in === 'bank' ? BANK_BOX : null;
@@ -144,6 +149,10 @@ export class Inventory {
   private readonly wares = new Map<Ware, ShopRow>();
   /** By the id of the item. */
   private readonly sales = new Map<number, ShopRow>();
+  private readonly subject = document.createElement('select');
+  private readonly upTo = document.createElement('input');
+  private readonly lessonPrice = document.createElement('p');
+  private readonly lessonButton = document.createElement('button');
   private readonly saleList = document.createElement('ul');
   private readonly noSales = document.createElement('p');
   /** Whom a button was pressed on that is not yet let go. */
@@ -152,6 +161,7 @@ export class Inventory {
   /** One for each skill, attribute and other number, by its key. */
   private readonly rows = new Map<string, SheetRow>();
   private readonly caps = document.createElement('p');
+  private readonly skillTitle = document.createElement('p');
   private readonly slots: Record<Slot, HTMLElement>;
   private readonly weight = document.createElement('p');
   private readonly protection = document.createElement('p');
@@ -404,6 +414,8 @@ export class Inventory {
     this.caps.textContent = `Your skills add up to ${(total(skills) / 10).toFixed(1)} of ${SKILL_CAP / 10}, your attributes to ${total(attributes)} of ${ATTRIBUTE_CAP}. `
       + `At the limit, one marked ${MARKS.rise} only rises when another marked ${MARKS.fall} falls. ${MARKS.stay} stays. Click a mark to change it.`;
     this.skillsNow = skills;
+    this.showShop();
+    this.skillTitle.textContent = titleOf(skills) ? `Others see you as ${titleOf(skills)}.` : '';
     this.showWorn();
     this.showCraft();
     if (arrived) this.firstSteps.choose(skills);
@@ -421,6 +433,7 @@ export class Inventory {
     const resident = free && this.ground.residentUnder(pointer.at);
     const station = free && this.stationUnder(pointer.at);
     const person = free && !this.drag && !resident && !station && this.ground.personUnder(pointer.at);
+    const seen = person || (free && !this.drag && !resident && !station && this.ground.personInView(pointer.at));
     if (pointer?.target === this.canvas) {
       this.setCursor(this.aiming ? cursor(this.fits(this.aiming.at, pointer.at) ? USES[this.aiming.at] : 'aim')
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
@@ -435,7 +448,7 @@ export class Inventory {
       this.showText(`${monster.name}. ${monster.away > (this.shootingRange ?? Infinity) ? 'You cannot hit it from here.' : 'Double-click to attack.'}`, pointer!.at);
     }
     else if (item) this.showTip(item, pointer!.at);
-    else if (person) this.showText(person.ghost ? `The ghost of ${person.name}` : `${person.name}. Right-click to trade.`, pointer!.at);
+    else if (seen) this.showText(`${seen.ghost ? 'The ghost of ' : ''}${nameWithTitle(seen)}${person && !person.ghost ? '. Right-click to trade.' : ''}`, pointer!.at);
     else if (resident === 'healer') this.showText('The healer. Click to be brought back to life.', pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (this.drag || pointer?.target === this.canvas) this.tip.hidden = true;
@@ -536,7 +549,7 @@ export class Inventory {
       this.rows.set(key, row);
       this.values.append(row.element);
     }
-    content.append(this.values, this.caps);
+    content.append(this.skillTitle, this.values, this.caps);
   }
 
   private fillHelp(): void {
@@ -750,13 +763,56 @@ export class Inventory {
       this.wares.set(kind, row);
       list.append(row.element);
     }
-    this.shop.content.append(this.gold, buying, list, selling, this.noSales, this.saleList);
+    this.shop.content.append(this.gold, ...this.fillLessons(), buying, list, selling, this.noSales, this.saleList);
+  }
+
+  private fillLessons(): HTMLElement[] {
+    const { subject, upTo, lessonButton, ground } = this;
+    const heading = document.createElement('h3');
+    const row = document.createElement('div');
+    heading.textContent = 'Learn';
+    row.className = 'lesson';
+    subject.ariaLabel = 'Skill to learn';
+    subject.append(...Object.entries(SKILLS).map(([skill, { name }]) => new Option(name, skill)));
+    upTo.type = 'number';
+    upTo.min = upTo.step = '0.1';
+    upTo.max = upTo.value = String(LESSON_MOST / 10);
+    upTo.required = true;
+    upTo.ariaLabel = 'Learn it up to';
+    lessonButton.type = 'button';
+    lessonButton.textContent = 'Learn';
+    for (const input of [subject, upTo]) {
+      input.addEventListener('input', () => this.showLesson());
+      input.addEventListener('focus', () => ground.setTyping(true));
+      input.addEventListener('blur', () => ground.setTyping(false));
+    }
+    upTo.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.repeat) lessonButton.click();
+    });
+    lessonButton.addEventListener('click', () => {
+      if (upTo.reportValidity()) this.send({ type: 'learn', skill: subject.value as Skill, to: Math.round(upTo.valueAsNumber * 10) });
+    });
+    row.append(subject, 'up to', upTo, lessonButton);
+    return [heading, row, this.lessonPrice];
+  }
+
+  /** Says the price of the lesson before it is taken. */
+  private showLesson(): void {
+    const skill = this.subject.value as Skill;
+    const now = this.skillsNow[skill];
+    const price = this.upTo.validity.valid ? Math.round(this.upTo.valueAsNumber * 10) - now : 0;
+    const lacking = price > this.held({ kind: 'gold' });
+    this.lessonPrice.textContent = `You have ${(now / 10).toFixed(1)}. ${price > 0 ? `That costs ${itemLabel({ kind: 'gold', amount: price })}.`
+      : now >= LESSON_MOST ? 'The shopkeeper cannot teach you more.' : `Choose more, up to ${LESSON_MOST / 10}.`}`;
+    this.lessonPrice.classList.toggle('lacking', lacking);
+    this.lessonButton.ariaDisabled = String(lacking || price <= 0); // still answers, with the reason
   }
 
   private showShop(): void {
     if (this.shop.element.hidden) return;
     const gold = this.held({ kind: 'gold' });
     this.gold.textContent = `You have ${itemLabel({ kind: 'gold', amount: gold })}`;
+    this.showLesson();
     for (const [kind, row] of this.wares) {
       row.show(ITEM_KINDS[kind].one, (amount) => priceOf(kind, amount), MAX_STACK, gold, LOTS[kind]);
     }

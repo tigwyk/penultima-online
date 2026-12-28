@@ -6,7 +6,7 @@ import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
-import { noSkills, type Skill } from '../shared/skills.ts';
+import { LESSON_MOST, noSkills, type Skill } from '../shared/skills.ts';
 import type { Point } from '../shared/tiles.ts';
 import { sightOf, type WorldMap } from '../shared/world-map.ts';
 import { canReach, distance, distancesTo, hasLine, type Terrain } from '../shared/world.ts';
@@ -38,12 +38,12 @@ const SPOILS: ItemKind[] = ['hide', 'wool', 'feather'];
 /** How often each thing was really done, by all bots together. */
 export type Tally = Record<
   'taken' | 'dropped' | 'stowed' | 'banked' | 'withdrawn' | 'gathered' | 'smelted' | 'crafted' | 'tinkered' | 'carved' | 'arrowsMade' | 'sewn' | 'repaired' | 'recycled' | 'bought' | 'sold' | 'traded'
-  | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered', number
+  | 'taught' | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
   return {
-    taken: 0, dropped: 0, stowed: 0, banked: 0, withdrawn: 0, gathered: 0, smelted: 0, crafted: 0, tinkered: 0, carved: 0, arrowsMade: 0, sewn: 0, repaired: 0, recycled: 0, bought: 0, sold: 0, traded: 0, skinned: 0, foundBetter: 0, workedBetter: 0, dressed: 0, blocked: 0, parryingRose: 0,
+    taken: 0, dropped: 0, stowed: 0, banked: 0, withdrawn: 0, gathered: 0, smelted: 0, crafted: 0, tinkered: 0, carved: 0, arrowsMade: 0, sewn: 0, repaired: 0, recycled: 0, bought: 0, sold: 0, traded: 0, taught: 0, skinned: 0, foundBetter: 0, workedBetter: 0, dressed: 0, blocked: 0, parryingRose: 0,
     struck: 0, shot: 0, killed: 0, looted: 0, healed: 0, died: 0, returned: 0, recovered: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
@@ -340,6 +340,7 @@ export class Life {
       case 'recycled':
         tally.recycled++;
         break;
+      case 'taught':
       case 'bought':
       case 'sold':
         tally[message.type]++;
@@ -596,6 +597,8 @@ export class Life {
       return true;
     }
     if (this.role !== 'worker') return false;
+    const skill = pick(Object.keys(this.skills) as Skill[])!;
+    if (gold >= 10 && this.skills[skill] < LESSON_MOST) this.send({ type: 'learn', skill, to: Math.min(LESSON_MOST, this.skills[skill] + 10) });
     const bags = this.pack.filter(({ kind }) => kind === 'bag').length;
     if (gold >= SELLS.bag && bags < 3) this.send({ type: 'buy', kind: 'bag', amount: 1 });
     else if (gold >= 10) this.send({ type: 'buy', kind: 'arrow', amount: 5 });

@@ -21,7 +21,7 @@
       .danger { color: #ffb9aa; background: #3a1210; border-color: #d0553f; }
       .primary:hover, .danger:hover { filter: brightness(1.25); }
       :is(button, .primary):is(:disabled, [aria-disabled="true"]) { color: var(--quiet); background: none; border-color: #6b5a3c; filter: none; }
-      :where(input:not([type=range], [type=checkbox])) {
+      :where(input:not([type=range], [type=checkbox]), .lesson select) {
         box-sizing: border-box; padding: 6px 10px; color: var(--cream); background: var(--well); border: 1px solid var(--rim); font: inherit; color-scheme: dark; caret-color: var(--gold);
       }
       [type=checkbox] { accent-color: var(--gold); }
@@ -275,6 +275,8 @@
       .choices canvas { width: 24px; height: 24px; }
       .shop li { grid-template-columns: 32px 1fr auto auto; }
       .shop > p { font-weight: 600; }
+      .lesson { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+      .lesson select { flex: 1; min-width: 0; padding: 6px; }
       .shop input {
         width: 74px; padding: 6px;
       }
@@ -380,7 +382,7 @@
         <dt>Talk</dt><dd><kbd>Enter</kbd>; /help lists commands</dd>
         <dt>Trade, write, mute, report</dt><dd>Right-click the player</dd>
         <dt>Trade with the nearest</dt><dd><kbd>T</kbd></dd>
-        <dt>Buy and sell</dt><dd>Click the shopkeeper</dd>
+        <dt>Buy, sell and take lessons</dt><dd>Click the shopkeeper</dd>
         <dt>Store things safely</dt><dd>Click the banker, then drag them into your bank box</dd>
       </dl>
       <h3>Items</h3>

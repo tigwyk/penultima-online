@@ -50,7 +50,7 @@ export const FIRST_STEPS = {
   sew: { what: 'Sew or repair something, such as a leather cap', how: 'Double-click your sewing kit. Hides come from deer, boars and wolves.' },
   weave: { what: 'Weave cloth for bandages', how: 'Sheep graze 20 steps down and left of the square and leave wool. Double-click the loom in the workshop, across the road from the smithy.' },
   bandage: { what: 'Bandage your wounds', how: 'Press H when you are hurt. The shopkeeper sells more bandages.' },
-  shop: { what: 'Visit the shop', how: 'It is to the right of the square. Click the shopkeeper.' },
+  shop: { what: 'Visit the shop', how: 'It is to the right of the square. Click the shopkeeper, who also teaches every skill up to 30.' },
   bank: { what: 'Visit the bank', how: 'It is up and right of the square. Click the banker. What you put in your bank box stays yours when you die.' },
 } as const satisfies Record<string, { what: string; how: string }>;
 export type FirstStep = keyof typeof FIRST_STEPS;

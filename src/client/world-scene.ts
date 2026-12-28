@@ -7,7 +7,7 @@ import { rankOf } from '../shared/materials.ts';
 import { strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
-import { ATTRIBUTES, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
+import { ATTRIBUTES, LESSON_MOST, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
 import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
@@ -107,6 +107,9 @@ const REFUSALS: Record<Refusal, string> = {
   weak: 'You are not strong enough to wear that. Point at it to see what it needs.',
   poor: 'You do not have enough gold in your backpack.',
   unwanted: 'The shopkeeper does not want that.',
+  untaught: `The shopkeeper only teaches what you do not know yet, up to ${LESSON_MOST / 10}.`,
+  unwilling: 'That skill is not set to rise. Change its mark in the Skills window first.',
+  capped: 'Your skills add up to the limit. Set enough of another to fall in the Skills window first.',
   locked: 'That is offered in your trade. Take it back first.',
   trading: 'One of you is already trading.',
   restarting: 'The world is about to restart, so no new trade can begin.',
@@ -177,6 +180,7 @@ interface GroundItem {
 /** Someone in view: another player's character or a monster. */
 interface Other {
   name: string;
+  title: string | null;
   mover: Follower;
   sprite: Phaser.GameObjects.Sprite;
   look: Look;
@@ -252,15 +256,20 @@ export class WorldScene extends Phaser.Scene {
     }
     switch (message.type) {
       case 'enter': {
-        const { id, name, tint, monster, ghost = false } = message;
+        const { id, name, tint, monster, ghost = false, title = null } = message;
         const look = monster ?? 'player';
         const other: Other = {
-          name, look, monster, ghost, tint: monster ? 0xffffff : tintOf(tint),
+          name, title, look, monster, ghost, tint: monster ? 0xffffff : tintOf(tint),
           mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look),
         };
         this.others.set(id, other);
         this.colour(id);
         if (message.working) this.working.set(id, message.direction);
+        break;
+      }
+      case 'title': {
+        const other = this.others.get(message.id);
+        if (other) other.title = message.title;
         break;
       }
       case 'leave':
@@ -388,6 +397,9 @@ export class WorldScene extends Phaser.Scene {
         this.chat.notice(`You ${type === 'bought' ? 'buy' : 'sell'} ${goods} for ${itemLabel({ kind: 'gold', amount: gold })}.`);
         break;
       }
+      case 'taught':
+        this.chat.notice(`You pay ${itemLabel({ kind: 'gold', amount: message.gold })} for a lesson in ${SKILLS[message.skill].name}.`);
+        break;
       case 'trade':
         this.inventory.showTrade(message);
         break;
@@ -629,7 +641,7 @@ export class WorldScene extends Phaser.Scene {
 
   private people(): (Person & Pick<Other, 'sprite' | 'mover'>)[] {
     return [...this.others].filter(([, { monster }]) => !monster)
-      .map(([id, { name, sprite, ghost, mover }]) => ({ id, name, sprite, ghost, mover }));
+      .map(([id, { name, title, sprite, ghost, mover }]) => ({ id, name, title, sprite, ghost, mover }));
   }
 
   private peopleAtHand(): (Person & Pick<Other, 'sprite'>)[] {

@@ -38,6 +38,7 @@ export class TradeWindow {
     this.news.setAttribute('role', 'status');
     this.news.className = 'news';
     this.agree.type = this.refuse.type = 'button';
+    this.agree.className = 'primary';
     this.agree.addEventListener('click', () => {
       if (!this.view) return;
       if (this.view.state === 'asked') send({ type: 'trade', id: this.view.id });
@@ -84,7 +85,7 @@ export class TradeWindow {
 
     if (!this.window.element.hidden) return;
     this.window.element.hidden = false;
-    this.window.moveTo(12, 130);
+    this.window.moveTo(12, 12);
     this.window.raise(); // without the keyboard, which may be in use
   }
 

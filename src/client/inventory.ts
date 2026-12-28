@@ -151,13 +151,14 @@ export class Inventory {
     this.send = send;
     this.root.hidden = false;
     this.pack = this.addContainer('Backpack', () => this.toggle(this.pack));
+    this.pack.element.classList.add('bag');
     this.pack.moveTo(window.innerWidth - this.pack.element.offsetWidth - 12, 12);
     this.worn = this.addWindow('Worn', () => this.toggle(this.worn));
     this.slots = this.fillWorn();
     this.worn.moveTo(window.innerWidth - this.worn.element.offsetWidth - 12, 12 + this.pack.element.offsetHeight + 8);
     this.skills = this.addWindow('Skills', () => this.toggle(this.skills));
     this.fillSkills();
-    this.skills.moveTo(12, 130);
+    this.skills.moveTo(334, 12); // beside the things to try
     this.skills.element.hidden = true;
     const steps = this.addWindow('Things to try', () => this.firstSteps.close());
     steps.moveTo(12, 12);
@@ -166,13 +167,13 @@ export class Inventory {
     this.fillHelp();
     this.craft = this.addWindow('Blacksmithing', () => this.closeCraft());
     this.craft.content.className = 'craft';
-    this.craft.moveTo(12, 130);
+    this.craft.moveTo(12, 12);
     this.fillCraft();
     this.craft.element.hidden = true;
 
     this.shop = this.addWindow('Shopkeeper', () => this.closeShop());
     this.shop.content.className = 'craft shop';
-    this.shop.moveTo(12, 130);
+    this.shop.moveTo(12, 12);
     this.fillShop();
     this.shop.element.hidden = true;
 
@@ -312,6 +313,7 @@ export class Inventory {
         this.closed(id);
         this.send({ type: 'close', id });
       });
+      if (!corpse) bag.element.classList.add('bag');
       const step = this.bags.size % 6;
       bag.moveTo(300 + step * 28, 130 + step * 28);
       this.bags.set(id, bag);
@@ -483,7 +485,7 @@ export class Inventory {
     content.className = 'help';
     content.append($<HTMLTemplateElement>('#help').content.cloneNode(true));
     content.querySelector('button')!.addEventListener('click', () => this.firstSteps.open());
-    this.help.moveTo((window.innerWidth - element.offsetWidth) / 2, 60);
+    this.help.moveTo((window.innerWidth - element.offsetWidth) / 2, 12);
     element.hidden = true;
   }
 

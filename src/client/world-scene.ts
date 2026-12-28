@@ -50,6 +50,10 @@ const FALL_RANGE = 140;
 /** The part of the arrow's picture with the arrow, its point to the right, and the streak behind it. */
 const ARROW_CUT = { x: 256, y: 3, width: 60, height: 14 };
 const BOW_RANGE = WEAPONS.bow!.range;
+/** The first blow after this long is told in words, also for those who do not see the numbers. */
+const CALM_MS = 10_000;
+/** Below this share of its health a character is badly hurt. */
+const LOW_HEALTH = 1 / 3;
 const TARGET_TINT = 0xff9a8a;
 const GHOST_ALPHA = 0.55;
 /** A longer gap between frames, as in a hidden tab, does not count as walking time. */
@@ -158,6 +162,8 @@ export class WorldScene extends Phaser.Scene {
   private readonly falling = new Set<{ sprite: Phaser.GameObjects.Sprite; look: Look; lies: () => void }>();
   private target: number | null = null;
   private ghost = false;
+  private badlyHurt = false;
+  private lastHurtAt = -Infinity;
   private bars!: HealthBars;
   private ghostPanel!: GhostPanel;
   private lifeOffer: ItemWindow | null = null;
@@ -234,7 +240,10 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'health':
         if (message.id === this.id) {
-          this.bars.showOwn(message.health, message.maximum);
+          const low = message.health > 0 && message.health < message.maximum * LOW_HEALTH;
+          if (low && !this.badlyHurt) this.chat.notice('You are badly hurt. Press H to bandage yourself, or run.');
+          this.badlyHurt = low;
+          this.bars.showOwn(message.health, message.maximum, low);
           this.setGhost(message.health === 0);
         } else if (message.id === this.target) {
           this.bars.showFoe(this.others.get(message.id)?.name ?? 'Target', message.health, message.maximum);
@@ -474,6 +483,10 @@ export class WorldScene extends Phaser.Scene {
     this.ghostPanel.update(this.walker.tile, this.map.healer);
 
     this.mapView.update(this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM, this.walker.tile);
+    const target = this.target !== null && this.others.get(this.target)?.sprite;
+    // Corpses it may open: its own, and those of what it killed.
+    const corpses = [...this.items.values()].filter(({ item }) => item.corpse?.owner === this.id).map(({ image }) => image);
+    this.mapView.reveal([this.avatar, ...(target ? [target] : []), ...corpses], delta);
     this.inventory.hover();
   }
 
@@ -620,6 +633,11 @@ export class WorldScene extends Phaser.Scene {
   private showSwing({ id, direction, target, damage, shot }: Extract<ServerMessage, { type: 'swing' }>): void {
     const now = performance.now();
     this.swings.set(id, { action: shot ? 'shoot' : 'strike', direction, until: now + SWING_MS });
+    if (target === this.id && damage > 0) {
+      const foe = this.others.get(id);
+      if (foe && now - this.lastHurtAt > CALM_MS) this.chat.notice(`${capital(foe.name)} hits you!`);
+      this.lastHurtAt = now;
+    }
     const [from, to] = [this.figure(id), this.figure(target)];
     if (!to) return;
     if (shot && from) {
@@ -676,6 +694,7 @@ export class WorldScene extends Phaser.Scene {
     offer.content.append(question, ...([['Return to life', true], ['No', false]] as const).map(([text, yes]) => {
       const button = document.createElement('button');
       button.type = 'button';
+      if (yes) button.className = 'primary';
       button.textContent = text;
       button.addEventListener('click', () => answer(yes));
       return button;

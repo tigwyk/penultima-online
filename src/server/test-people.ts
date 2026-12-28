@@ -1,6 +1,7 @@
 import { ITEM_SIZE, type ItemKind } from '../shared/items.ts';
 import { maxHealth, noLocks, noSkills } from '../shared/skills.ts';
 import type { CharacterRecord, World } from './simulation.ts';
+import { looksFrom } from '../shared/looks.ts';
 
 const KIT: [ItemKind, number][] = [
   ['gold', 100], ['ore', 50], ['log', 20], ['pickaxe', 1],
@@ -10,7 +11,7 @@ const KIT: [ItemKind, number][] = [
 export function character(id: number, name: string): CharacterRecord {
   const attributes = { strength: 50, dexterity: 10, intelligence: 10 };
   return {
-    id, name, account: null, tint: 5, x: 128, y: 128, z: 0, direction: 2, template: 'smith', skills: noSkills(),
+    id, name, account: null, tint: 5, looks: looksFrom(5), x: 128, y: 128, z: 0, direction: 2, template: 'smith', skills: noSkills(),
     attributes, locks: noLocks(), health: maxHealth(attributes),
   };
 }

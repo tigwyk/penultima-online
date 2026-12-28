@@ -3,8 +3,9 @@ import type { ServerMessage } from '../shared/protocol.ts';
 import { testMap } from '../shared/test-map.ts';
 import type { Direction } from '../shared/tiles.ts';
 import { LINGER_MS, Simulation, TICK_MS } from './simulation.ts';
+import { looksFrom } from '../shared/looks.ts';
 
-const CHOICE = { tint: 180, template: 'warrior' } as const;
+const CHOICE = { looks: looksFrom(180), template: 'warrior' } as const;
 const SE = 1; // tile (+1, 0)
 const NW = 5; // tile (-1, 0)
 const S = 2; // tile (+1, +1)

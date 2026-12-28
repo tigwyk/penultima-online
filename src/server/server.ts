@@ -173,7 +173,7 @@ export function startServer({
         socket.send(JSON.stringify([{ type: 'denied', ...denied } satisfies ServerMessage]));
         return leave(CLOSE.invalid, 'Denied');
       }
-      const undecided = choice ? null : simulation.undecided(name);
+      const undecided = simulation.undecided(name, choice);
       if (undecided) {
         socket.send(JSON.stringify([{ type: 'choose', ...undecided } satisfies ServerMessage]));
         return;

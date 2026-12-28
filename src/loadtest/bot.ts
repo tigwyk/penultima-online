@@ -3,6 +3,7 @@ import { Walker, type Step } from '../client/walker.ts';
 import { Life, placeAt, type Place, type Work } from './life.ts';
 import { WEAPONS } from '../shared/combat.ts';
 import { testCookie } from '../server/test-sessions.ts';
+import { randomLooks } from '../shared/looks.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
@@ -247,25 +248,25 @@ export class Bot {
  * Warriors are good with their favourite weapon.
  */
 function choiceFor({ role, favourite }: Life, name: string): Choice {
-  if (role === 'archer') return { tint: 0, template: role };
+  if (role === 'archer') return { looks: randomLooks(), template: role };
   if (role === 'warrior') {
     const { skills: { swordsmanship, ...others }, attributes } = TEMPLATES.warrior;
-    return { tint: 0, template: 'custom', skills: { [WEAPONS[favourite]!.skill!]: swordsmanship, ...others }, attributes };
+    return { looks: randomLooks(), template: 'custom', skills: { [WEAPONS[favourite]!.skill!]: swordsmanship, ...others }, attributes };
   }
   const turn = name.charCodeAt(name.length - 1) % 5;
-  if (turn === 1) return { tint: 0, template: 'smith' };
+  if (turn === 1) return { looks: randomLooks(), template: 'smith' };
   // Skilled enough for copper or oak.
   const gathering = turn === 2 ? { mining: 20, lumberjacking: 50 } : { mining: 50, lumberjacking: 20 };
   const craft = (['tinkering', 'blacksmithing', 'carpentry', 'blacksmithing', 'tailoring'] as const)[turn]!;
   return {
-    tint: 0, template: 'custom', skills: { [craft]: 50, ...gathering },
+    looks: randomLooks(), template: 'custom', skills: { [craft]: 50, ...gathering },
     attributes: { strength: 50, dexterity: 20, intelligence: 10 },
   };
 }
 
 export function randomChoice(): Choice {
   const templates = Object.keys(TEMPLATES) as Template[];
-  return { tint: randomBetween(0, 359), template: templates[randomBetween(0, templates.length - 1)]! };
+  return { looks: randomLooks(), template: templates[randomBetween(0, templates.length - 1)]! };
 }
 
 function distance(a: Point, b: Point): number {

@@ -17,6 +17,7 @@ import { character, people } from './test-people.ts';
 import { createTestDatabase } from './test-database.ts';
 import { createSessions, testCookie } from './test-sessions.ts';
 import { ANN, BOB, FOE, fightWorld, item, lair, told } from './test-fights.ts';
+import { looksFrom, type Looks } from '../shared/looks.ts';
 
 const ORIGIN = 'http://game.test';
 let database: Awaited<ReturnType<typeof createTestDatabase>>;
@@ -57,14 +58,14 @@ async function play(port: number, name: string) {
   const messages: { type: string }[] = [];
   socket.on('message', (data) => messages.push(...JSON.parse(data.toString())));
   await once(socket, 'open');
-  socket.send(JSON.stringify({ type: 'login', name, choice: { tint: 180, template: 'warrior' } }));
+  socket.send(JSON.stringify({ type: 'login', name, choice: { looks: looksFrom(180), template: 'warrior' } }));
   const find = (type: string) => messages.find((message) => message.type === type);
   await expect.poll(() => find('welcome')).toBeTruthy();
   return { welcome: find('welcome')!, send: (message: object) => socket.send(JSON.stringify(message)) };
 }
 
 const saved = async () => (await other.query<CharacterRecord>(
-  'SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, locks, health FROM characters ORDER BY id',
+  'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health FROM characters ORDER BY id',
 )).rows;
 
 test('metals, what areas hold and what is in the bank are saved, and what is older than all these still loads', async () => {
@@ -215,7 +216,7 @@ test('losing the lock stops the shard without another write', async () => {
 
 test('only one snapshot is written at a time, and later changes go into the next', async () => {
   const sim = new Simulation({ random: () => 0.5, map: testMap() });
-  const ann = sim.join('Ann', { tint: 180, template: 'warrior' });
+  const ann = sim.join('Ann', { looks: looksFrom(180), template: 'warrior' });
   const writes: { changes: Changes; done: () => void }[] = [];
   const saver = new Saver(sim, {
     save: (changes) => new Promise((done) => writes.push({ changes, done })),
@@ -344,10 +345,31 @@ test('worn items that change places between two snapshots are saved', async () =
   await shard.stop();
 });
 
+test('looks survive a restart, and those older than looks are asked for them once', async () => {
+  const chosen: Looks = { ...looksFrom(0), hair: 'wild', hairColour: 'white', beard: 'full', top: 'robe', topDye: 'purple' };
+  const first = await ShardDatabase.open(database.url);
+  const sim = new Simulation({ random: () => 0, map: testMap(), ...await first.load() });
+  sim.join('Ann', { looks: looksFrom(0), template: 'smith' });
+  await first.save(sim.takeChanges());
+  // As every character was before there were looks.
+  await other.query('UPDATE characters SET looks = NULL, tint = 240');
+  const old = new Simulation({ random: () => 0, map: testMap(), ...await first.load() });
+  expect(old.undecided('Ann')).toEqual({ looks: looksFrom(240), start: false });
+  old.join('Ann', { looks: chosen });
+  await first.save(old.takeChanges());
+  await first.close();
+
+  const second = await ShardDatabase.open(database.url);
+  const world = await second.load();
+  await second.close();
+  expect(world.characters).toMatchObject([{ name: 'Ann', looks: chosen, template: 'smith', skills: { mining: 500 } }]);
+  expect(new Simulation({ random: () => 0, map: testMap(), ...world }).undecided('Ann')).toBeNull();
+});
+
 test('skills, attributes and gear survive a restart, and the choice is not offered again', async () => {
   const first = await ShardDatabase.open(database.url);
   const sim = new Simulation({ random: () => 0, map: testMap(), ...await first.load() });
-  const ann = sim.join('Ann', { tint: 77, template: 'smith' });
+  const ann = sim.join('Ann', { looks: looksFrom(77), template: 'smith' });
   for (let i = 0; i < 25; i++) sim.useSkill(ann, 'mining', { from: 0, sure: 100 });
   sim.setLock(ann, 'mining', 'fall');
   sim.setLock(ann, 'dexterity', 'stay');
@@ -368,7 +390,7 @@ test('skills, attributes and gear survive a restart, and the choice is not offer
   expect(world.items.toSorted((a, b) => a.id - b.id)).toEqual(before.items);
   const again = new Simulation({ random: () => 0, map: testMap(), ...world });
   expect(again.undecided('Ann')).toBeNull();
-  again.join('Ann', { tint: 1, template: 'archer' });
+  again.join('Ann', { looks: looksFrom(1), template: 'archer' });
   expect(again.takeChanges()).toMatchObject({ characters: [], items: [] });
 });
 
@@ -376,7 +398,7 @@ test('areas stay used and carry on regrowing after a restart, also when a write 
   const map = testMap({ sources: [[129, 128, 'rock']] });
   const first = await ShardDatabase.open(database.url);
   const sim = new Simulation({ random: () => 0, map, ...await first.load() });
-  const ann = sim.join('Ann', { tint: 77, template: 'smith' });
+  const ann = sim.join('Ann', { looks: looksFrom(77), template: 'smith' });
   const PICKAXE = 2; // after the gold
   sim.use(ann, PICKAXE, { x: 129, y: 128 });
   let now = 0;
@@ -414,7 +436,7 @@ test('an exceptional item still names its maker after a restart', async () => {
   const map = testMap({ sources: [[129, 128, 'anvil']] });
   const first = await ShardDatabase.open(database.url);
   const sim = new Simulation({ random: () => 0, map, ...await first.load() });
-  const ann = sim.join('Ann', { tint: 77, template: 'smith' });
+  const ann = sim.join('Ann', { looks: looksFrom(77), template: 'smith' });
   sim.tick(0);
   const changes = sim.takeChanges();
   const log = { ...changes.items[0]!, id: 50, kind: 'ingot' as const, amount: 6 };
@@ -458,7 +480,7 @@ test('wear and the maximum survive a restart, and older items count as new', asy
   const map = testMap({ sources: [[129, 128, 'rock']] });
   const first = await ShardDatabase.open(database.url);
   const sim = new Simulation({ random: () => 0, map, ...await first.load() });
-  const ann = sim.join('Ann', { tint: 77, template: 'smith' });
+  const ann = sim.join('Ann', { looks: looksFrom(77), template: 'smith' });
   const PICKAXE = 2, AXE = 3; // after the gold
   sim.use(ann, PICKAXE, { x: 129, y: 128 });
   for (let now = 0; now < 7_000; now += 100) sim.tick(now);
@@ -486,12 +508,12 @@ test('wear and the maximum survive a restart, and older items count as new', asy
 test('a snapshot that has to be tried again logs its gold once', async () => {
   const shard = await ShardDatabase.open(database.url);
   const sim = new Simulation({ random: () => 0, map: testMap(), ...await shard.load() });
-  sim.join('Ann', { tint: 1, template: 'smith' });
+  sim.join('Ann', { looks: looksFrom(1), template: 'smith' });
   let attempts = 0;
   const saver = new Saver(sim, {
     save: async (changes) => {
       if (++attempts === 1) throw new Error('The database is away');
-      if (attempts === 2) sim.join('Bob', { tint: 1, template: 'smith' }); // while the first is being written
+      if (attempts === 2) sim.join('Bob', { looks: looksFrom(1), template: 'smith' }); // while the first is being written
       await shard.save(changes);
     },
   }, 20);
@@ -559,7 +581,7 @@ test('each suit of armour becomes one plate tunic wherever it is, once, and noth
   const shard = await ShardDatabase.open(database.url);
   const world = people(['Ann']);
   const own = (id: number, kind: string, change: Partial<ItemRecord> = {}) => ({ ...world.items[0]!, amount: 1, id, kind, ...change }) as ItemRecord;
-  const corpse = { of: 'person', name: 'Ann', tint: 0, direction: 0, owner: 1, heir: null, until: null } as unknown as ItemRecord['corpse'];
+  const corpse = { of: 'person', name: 'Ann', direction: 0, owner: 1, heir: null, until: null } as unknown as ItemRecord['corpse'];
   const old = [
     ...world.items,
     own(101, 'armour', { slot: 'body' as never, durability: 9, maximum: 180, maker: 'Bob', material: 'copper' }),

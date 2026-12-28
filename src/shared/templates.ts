@@ -1,4 +1,5 @@
 import { kindOf, type ItemKind } from './items.ts';
+import type { Looks } from './looks.ts';
 import { ATTRIBUTES, LEAST_ATTRIBUTE, SKILLS, type Sheet, type Skill } from './skills.ts';
 
 /** What a new character is good at, in points. All other skills start at 0. */
@@ -114,13 +115,13 @@ export function firstStepsFor(skills: Sheet['skills']): FirstStep[] {
   return (Object.keys(FIRST_STEPS) as FirstStep[]).filter((step) => chosen.includes(step));
 }
 
-/** What a player decides about a new character, besides its name. */
-export type Choice = {
-  /** Hue in degrees. */
-  tint: number;
-} & ({ template: Template } | { template: 'custom' } & Start);
+/** How a new character starts. */
+export type StartChoice = { template: Template } | { template: 'custom' } & Start;
 
-export function startOf(choice: Choice): Start {
+/** What a player decides about a character, besides its name. One that has started before only needs looks. */
+export type Choice = { looks: Looks } & (StartChoice | { template?: undefined });
+
+export function startOf(choice: StartChoice): Start {
   return choice.template === 'custom' ? choice : TEMPLATES[choice.template];
 }
 

@@ -1,4 +1,5 @@
 import { RECIPES, choicesFor, type Craftable } from './crafting.ts';
+import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import {
@@ -6,7 +7,7 @@ import {
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
 import { ATTRIBUTES, LESSON_MOST, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
-import { TEMPLATES, isAllowedStart, type Choice, type Template } from './templates.ts';
+import { TEMPLATES, isAllowedStart, type Choice, type StartChoice, type Template } from './templates.ts';
 import type { Direction, Point, Position } from './tiles.ts';
 
 export const MAX_MESSAGE_BYTES = 1024;
@@ -98,13 +99,14 @@ export type HealingEnd = 'hurt' | 'far' | 'declined' | 'silent' | 'bandage' | 'l
 export type ServerMessage =
   /** The login did not work, and the connection ends. `name` plays instead, for so many seconds after it was left. */
   | { type: 'denied'; reason: Denial; name?: string; seconds?: number }
-  /** The login needs a choice. `tint` is the present one of a character who exists already. */
-  | { type: 'choose'; tint: number | null }
-  /** `tint` is a hue in degrees. */
-  | ({ type: 'welcome'; id: number; name: string; tint: number; direction: Direction } & Position)
+  /** The login needs a choice, of a start too if `start`. `looks` are the present ones of a character who exists already. */
+  | { type: 'choose'; looks: Looks | null; start: boolean }
+  | ({ type: 'welcome'; id: number; name: string; looks: Looks; direction: Direction } & Position)
   /** Monsters have negative ids, so they never equal those of characters. */
   | ({
-    type: 'enter'; id: number; name: string; tint: number; direction: Direction; working: boolean;
+    type: 'enter'; id: number; name: string; direction: Direction; working: boolean;
+    /** Missing for monsters. */
+    looks?: Looks;
     monster?: MonsterKind; ghost?: boolean;
     /** What its highest skill makes it, if that is high enough. */
     title?: string;
@@ -189,7 +191,7 @@ export type ServerMessage =
   /** Bags the receiver no longer looks into, by its own choice or because it cannot any more. */
   | { type: 'closed'; ids: number[] }
   /** What the receiver is good at, on arrival. */
-  | ({ type: 'sheet'; template: Choice['template'] } & Sheet)
+  | ({ type: 'sheet'; template: StartChoice['template'] } & Sheet)
   /** A skill or attribute of the receiver rose to this value. */
   | { type: 'learned'; what: Skill | Attribute; value: number }
   /** What the receiver set, now in force. */
@@ -356,12 +358,15 @@ function isSpeech(value: unknown): value is string {
 
 function parseChoice(value: unknown): Choice | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { tint, template, skills, attributes } = value as Record<string, unknown>;
-  if (!isWhole(tint, 0, 359) || typeof template !== 'string') return null;
-  if (template !== 'custom') return Object.hasOwn(TEMPLATES, template) ? { tint, template: template as Template } : null;
+  const { template, skills, attributes, ...rest } = value as Record<string, unknown>;
+  const looks = parseLooks(rest.looks);
+  if (!looks) return null;
+  if (template === undefined) return { looks };
+  if (typeof template !== 'string') return null;
+  if (template !== 'custom') return Object.hasOwn(TEMPLATES, template) ? { looks, template: template as Template } : null;
   if (typeof skills !== 'object' || !skills || typeof attributes !== 'object' || !attributes) return null;
   const start = { skills, attributes };
-  return isAllowedStart(start) ? { tint, template, ...start } : null;
+  return isAllowedStart(start) ? { looks, template, ...start } : null;
 }
 
 function parseDestination(value: unknown): Destination | null {

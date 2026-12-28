@@ -114,6 +114,10 @@ _Avoid_: Respec, reset
 One of Strength, Dexterity or Intelligence, raised by using related skills and limited by its own combined cap.
 _Avoid_: Stat, ability score
 
+**Looks**:
+What a player chose a character to look like: skin, hair, beard and clothes. They change nothing else.
+_Avoid_: Appearance, avatar, skin (which is only one part), outfit
+
 **Account**:
 One person's sign-in, holding up to two characters and at most one house per shard.
 _Avoid_: User, player (which means the person), character

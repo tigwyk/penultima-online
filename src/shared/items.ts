@@ -1,4 +1,5 @@
 import type { SuitKind } from './armour.ts';
+import type { Looks } from './looks.ts';
 import { propertiesOf, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import type { Direction, Point, Position } from './tiles.ts';
@@ -134,8 +135,8 @@ export type Place =
 export interface Corpse {
   of: MonsterKind | 'person';
   name: string;
-  /** Hue in degrees. */
-  tint: number;
+  /** Missing for monsters, and for people who died before there were any. */
+  looks?: Looks;
   direction: Direction;
   /** The character for whom it is, alone or at first, and that character's name. */
   owner: number;

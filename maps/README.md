@@ -9,8 +9,8 @@
 Use [Tiled](https://www.mapeditor.org), a free map editor.
 
 1. The pictures are purchased and not in Git. On a new machine, copy them in once:
-   `node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" "<folder of the projectiles pack>" "<folder of the cursors>" "<folder of the animals pack>"`
-   The last three are optional: without them, arrows and animals are plain shapes and the mouse has the browser's own pointers.
+   `node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" "<folder of the projectiles pack>" "<folder of the cursors>" "<folder of the animals pack>" "<.unitypackage of Character Creator 2D - Fantasy>"`
+   The last four are optional: without them, arrows, animals and people are plain shapes and the mouse has the browser's own pointers.
 2. Open `maps/world.tmj` in Tiled, change it and save it in the same format.
 3. Run `npm test`. It explains common mistakes, such as a building nobody can reach.
 4. Restart the server and reload the page. Both must have the same map, or players get pulled back.

@@ -74,7 +74,7 @@ function play(name: string, map: WorldMap, failures: number | null = null, choic
     if (message.type === 'choose') {
       status.textContent = '';
       retrying.hidden = true;
-      askChoice(name, message.tint, (made) => {
+      askChoice(name, message, (made) => {
         choice = made;
         connection.send(login());
       }, () => {

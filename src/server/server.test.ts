@@ -8,9 +8,10 @@ import { startServer, type GameServer, type ServerOptions } from './server.ts';
 import { Simulation } from './simulation.ts';
 import { testCookie, testSession } from './test-sessions.ts';
 import { openWeb, type Web } from './web.ts';
+import { looksFrom, type Looks } from '../shared/looks.ts';
 
 const ORIGIN = 'http://game.test';
-const CHOICE = { tint: 180, template: 'warrior' } as const;
+const CHOICE = { looks: looksFrom(180), template: 'warrior' } as const;
 /** Everyone here has an account, by the first word of the name. */
 const people = ['ann', 'bob', 'cid', 'dee'];
 let changes: Partial<Account>;
@@ -285,14 +286,25 @@ test('a restart is counted down, also for those who come later, and can be cance
 test('an unknown name is asked for a choice first, and only once', async () => {
   const ann = await connect();
   ann.send({ type: 'login', name: 'Ann' });
-  await ann.receive('choose').toEqual({ type: 'choose', tint: null });
+  await ann.receive('choose').toEqual({ type: 'choose', looks: null, start: true });
   expect(ann.count('welcome')).toBe(0);
-  ann.send({ type: 'login', name: 'Ann', choice: { tint: 12, template: 'smith' } });
-  await ann.receive('welcome').toMatchObject({ name: 'Ann', tint: 12 });
+  ann.send({ type: 'login', name: 'Ann', choice: { looks: looksFrom(120), template: 'smith' } });
+  await ann.receive('welcome').toMatchObject({ name: 'Ann', looks: looksFrom(120) });
   const again = await connect();
   again.send({ type: 'login', name: 'Ann' });
-  await again.receive('welcome').toMatchObject({ tint: 12 });
+  await again.receive('welcome').toMatchObject({ looks: looksFrom(120) });
   expect(again.count('choose')).toBe(0);
+});
+
+test('looks alone are not enough for a new character, and others see the ones it chose', async () => {
+  const bob = await login('Bob');
+  const ann = await connect();
+  const looks: Looks = { ...looksFrom(0), hair: 'long', beard: 'full', top: 'robe' };
+  ann.send({ type: 'login', name: 'Ann', choice: { looks } });
+  await ann.receive('choose').toEqual({ type: 'choose', looks: null, start: true });
+  ann.send({ type: 'login', name: 'Ann', choice: { looks, template: 'smith' } });
+  await bob.receive('enter').toMatchObject({ name: 'Ann', looks });
+  await ann.receive('enter').toMatchObject({ name: 'Bob', looks: CHOICE.looks });
 });
 
 test('nothing can be done before the choice is made', async () => {

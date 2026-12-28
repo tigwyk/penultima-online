@@ -12,12 +12,13 @@ import {
   BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
   type Destination, type ItemKind, type ItemView, type Offer, type Place,
 } from '../shared/items.ts';
+import { looksFrom, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, strideOf } from '../shared/monsters.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
 import { attempt, learn, lesson, maxHealth, noLocks, noSkills, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
-import { gearOf, startOf, type Choice } from '../shared/templates.ts';
+import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
 import { sightOf, type Ground } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
@@ -61,15 +62,18 @@ const GHOSTLY = 'OooOoo';
 interface CharacterView extends Position {
   id: number;
   name: string;
-  /** Hue in degrees. */
-  tint: number;
+  looks: Looks;
   direction: Direction;
 }
 
 /** What is remembered of a character while the server is not running. */
-export interface CharacterRecord extends CharacterView, Sheet {
+export interface CharacterRecord extends Omit<CharacterView, 'looks'>, Sheet {
+  /** Null for characters older than looks, until their player returns and chooses some. */
+  looks: Looks | null;
+  /** The colour, a hue in degrees, of a character older than looks. 0 for any other. */
+  tint: number;
   /** Null for characters older than templates, until their player returns and chooses one. */
-  template: Choice['template'] | null;
+  template: StartChoice['template'] | null;
   /** 0 for a ghost. */
   health: number;
   /** Null for characters older than accounts, whom nobody can enter. */
@@ -160,8 +164,9 @@ export interface Character extends Sheet {
   readonly account: number | null;
   /** The accounts it does not hear. */
   muted: Set<number>;
+  looks: Looks | null;
   tint: number;
-  template: Choice['template'] | null;
+  template: StartChoice['template'] | null;
   /** As `titleOf` has it, and as others were told. */
   title: string | null;
   tile: Position;
@@ -300,10 +305,10 @@ export class Simulation {
   }
 
   /** The characters of an account. */
-  charactersOf(account: number): { id: number; name: string; tint: number; present: boolean; /** Until it vanishes. */ seconds: number | null }[] {
+  charactersOf(account: number): { id: number; name: string; present: boolean; /** Until it vanishes. */ seconds: number | null }[] {
     return [...this.roster.values()].filter((character) => character.account === account)
-      .map(({ id, name, tint, lingerUntil }) => ({
-        id, name, tint, present: this.present.has(id),
+      .map(({ id, name, lingerUntil }) => ({
+        id, name, present: this.present.has(id),
         seconds: lingerUntil === null || !this.present.has(id) ? null : Math.max(0, Math.ceil((lingerUntil - this.now) / 1_000)),
       }));
   }
@@ -359,10 +364,12 @@ export class Simulation {
     }));
   }
 
-  /** What is known of a character whose player must still make a choice, or null when there is none to make. */
-  undecided(name: string): { tint: number | null } | null {
+  /** What a player must still choose for a character, with its present looks, or null when `choice` says enough. */
+  undecided(name: string, choice?: Choice): { looks: Looks | null; start: boolean } | null {
     const character = this.roster.get(name.toLowerCase());
-    return character?.template ? null : { tint: character?.tint ?? null };
+    const start = !character?.template;
+    if (start ? choice?.template : choice || character.looks) return null;
+    return { looks: character ? looksOf(character) : null, start };
   }
 
   /**
@@ -374,16 +381,20 @@ export class Simulation {
   join(name: string, choice?: Choice, account: number | null = null, muted: Iterable<number> = []): number {
     const key = name.toLowerCase();
     let character = this.roster.get(key);
-    if (!character?.template && !choice) throw new Error(`${name} has no starting template`);
+    if (this.undecided(name, choice)) throw new Error(`${name} still needs a choice`);
     if (!character) {
       character = {
-        id: ++this.lastCharacter, name, account, tint: 0, template: null, skills: noSkills(),
+        id: ++this.lastCharacter, name, account, looks: null, tint: 0, template: null, skills: noSkills(),
         attributes: { strength: 0, dexterity: 0, intelligence: 0 }, locks: noLocks(),
         tile: this.spawnTile(), direction: 2, health: 0, ...atRest(),
       };
       this.roster.set(key, character);
     }
-    if (!character.template) this.begin(character, choice!);
+    if (choice && !character.looks) {
+      character.looks = choice.looks;
+      this.changed.add(character);
+    }
+    if (!character.template) this.begin(character, choice as StartChoice);
     character.title = titleOf(character.skills);
     character.epoch = 0;
     character.muted = new Set(muted);
@@ -410,9 +421,8 @@ export class Simulation {
     return character.id;
   }
 
-  private begin(character: Character, choice: Choice): void {
+  private begin(character: Character, choice: StartChoice): void {
     const { skills, attributes } = startOf(choice);
-    character.tint = choice.tint;
     character.template = choice.template;
     character.attributes = { ...attributes };
     for (const [skill, points] of Object.entries(skills)) character.skills[skill as Skill] = points * 10;
@@ -881,7 +891,7 @@ export class Simulation {
     const heir = this.monsters.heirOf(monster);
     this.monsters.remove(monster);
     const corpse = this.items.createCorpse({
-      of: monster.kind, name: MONSTERS[monster.kind].name, tint: 0, direction: monster.direction,
+      of: monster.kind, name: MONSTERS[monster.kind].name, direction: monster.direction,
       owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
     }, { in: 'ground', ...monster.tile }, this.time);
     for (const { kind, amount, left, material } of lootOf(monster.kind, this.random)) {
@@ -928,13 +938,13 @@ export class Simulation {
 
   /** Becomes a ghost, and leaves everything it had in a corpse in the same moment. */
   private die(character: Character): void {
-    const { id, name, tint, direction, tile } = character;
+    const { id, name, direction, tile } = character;
     const { open } = character;
     if (open.size > 0) this.send(character, { type: 'closed', ids: [...open] });
     this.interrupt(character, 'died');
     if (character.healer) this.endHealing(character.healer, 'left');
     const corpse = this.items.createCorpse(
-      { of: 'person', name, tint, direction, owner: id, heir: name, until: null }, { in: 'ground', ...tile }, this.time,
+      { of: 'person', name, looks: looksOf(character), direction, owner: id, heir: name, until: null }, { in: 'ground', ...tile }, this.time,
     );
     const inside = { in: 'bag', bag: corpse.id } as const;
     const worn = this.wornBy(character);
@@ -1938,7 +1948,7 @@ function hasMuted(listener: Character, speaker: Character): boolean {
 function arrival(who: Fighter): ServerMessage & { type: 'enter' } {
   if (isMonster(who)) {
     const { id, kind, direction, tile } = who;
-    return { type: 'enter', id, name: MONSTERS[kind].name, tint: 0, direction, working: false, monster: kind, ...tile };
+    return { type: 'enter', id, name: MONSTERS[kind].name, direction, working: false, monster: kind, ...tile };
   }
   return { type: 'enter', ...describe(who), working: who.work !== null, ...(who.health === 0 && { ghost: true }), ...(who.title && { title: who.title }) };
 }
@@ -1953,11 +1963,16 @@ function atRest() {
   };
 }
 
-function describe({ id, name, tint, direction, tile }: Character): CharacterView {
-  return { id, name, tint, direction, ...tile };
+function looksOf({ looks, tint }: Character): Looks {
+  return looks ?? looksFrom(tint);
+}
+
+function describe(character: Character): CharacterView {
+  const { id, name, direction, tile } = character;
+  return { id, name, looks: looksOf(character), direction, ...tile };
 }
 
 function record(character: Character): CharacterRecord {
-  const { template, skills, attributes, locks, health, account } = character;
-  return { ...describe(character), account, template, health, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
+  const { looks, tint, template, skills, attributes, locks, health, account } = character;
+  return { ...describe(character), looks, tint, account, template, health, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
 }

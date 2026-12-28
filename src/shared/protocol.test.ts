@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { MAX_SPEECH, cleanSpeech, parseClientMessage } from './protocol.ts';
+import { looksFrom } from './looks.ts';
 
 test('valid messages are accepted', () => {
   expect(parseClientMessage('{"type":"login","name":"Lord Brit"}'))
@@ -13,17 +14,18 @@ test('valid messages are accepted', () => {
 
 test('a login may carry a choice, which must be complete', () => {
   const login = (choice: unknown) => parseClientMessage(JSON.stringify({ type: 'login', name: 'Ann', choice }));
-  const choice = { tint: 359, template: 'smith' };
+  const choice = { looks: looksFrom(359), template: 'smith' };
   expect(login({ ...choice, gold: 1_000 })).toEqual({ type: 'login', name: 'Ann', choice });
+  expect(login({ looks: choice.looks })).toMatchObject({ choice: { looks: choice.looks } }); // for one that has started before
   for (const bad of [
-    null, 'smith', {}, { tint: 1 }, { template: 'smith' }, { ...choice, tint: 360 }, { ...choice, tint: -1 },
-    { ...choice, tint: 1.5 }, { ...choice, template: 'king' }, { ...choice, template: 'toString' },
+    null, 'smith', {}, { template: 'smith' }, { ...choice, looks: null }, { ...choice, looks: 'robe' }, { ...choice, looks: { ...choice.looks, hair: 'green' } },
+    { tint: 1, template: 'smith' }, { looks: choice.looks, template: null }, { ...choice, template: 'king' }, { ...choice, template: 'toString' },
   ]) expect(login(bad)).toBeNull();
 });
 
 test('a start put together by the player must keep to the limits', () => {
   const parse = (change: object) => parseClientMessage(JSON.stringify({ type: 'login', name: 'Ann', choice: { ...custom, ...change } }));
-  const custom = { tint: 1, template: 'custom', skills: { mining: 50, healing: 50, tactics: 20 }, attributes: { strength: 60, dexterity: 10, intelligence: 10 } };
+  const custom = { looks: looksFrom(1), template: 'custom', skills: { mining: 50, healing: 50, tactics: 20 }, attributes: { strength: 60, dexterity: 10, intelligence: 10 } };
   expect(parse({ gold: 1 })).toEqual({ type: 'login', name: 'Ann', choice: custom });
   for (const skills of [
     undefined, null, [], [50], {}, { mining: 51 }, { mining: 0 }, { mining: -5 }, { mining: 1.5 }, { mining: '50' }, { mining: null }, { magic: 5 }, { toString: 5 },

@@ -13,6 +13,26 @@ npm run server
 npm run dev      # then open http://localhost:5173
 ```
 
+To sign in, type any email address. On this machine nothing is sent: the link appears where `npm run server` runs.
+
+- Your own admin page: sign in once, then `npm run admin -- <email>` and open `/admin`.
+- Give a character from before there were accounts to one, with the server stopped: `npm run claim -- "<character>" <email>`
+
+### As players would get it
+
+`npm run build` makes the page and `npm start` serves it together with the game, on http://localhost:7770. These settings matter elsewhere:
+
+| Setting | Meaning |
+|---|---|
+| `HOST`, `PORT` | Where to listen. Default: only this machine, port 7770. |
+| `PUBLIC_URL` | The address players use. Must be `https://` unless it is this machine. |
+| `DATABASE_URL` | Default: the database of `npm run db`. |
+| `MAIL_KEY`, `MAIL_FROM` | Key and sender for [Resend](https://resend.com). Without them links are only printed, which is refused for a public address. |
+| `INVITE_ONLY` | `true` or `false`. Default: `true` for a public address. |
+| `BEHIND_PROXY` | `true` if a host such as Railway says in `X-Real-IP` who is asking. Never set it otherwise. |
+
+`/health` says how the server is doing. A second one waits until the first has stopped.
+
 The purchased art is not in Git; see `maps/README.md` for copying it in. Without it the game shows plain shapes.
 
 - Tests: `npm test`. They need the database running, and use databases of their own beside the real one.

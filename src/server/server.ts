@@ -1,9 +1,12 @@
-import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
-  CLOSE, HEARTBEAT_MS, MAX_MESSAGE_BYTES, parseClientMessage, type ServerMessage,
+  CLOSE, HEARTBEAT_MS, MAX_MESSAGE_BYTES, parseClientMessage, type ClientMessage, type ServerMessage,
 } from '../shared/protocol.ts';
+import { MAX_MUTES, type Account, type Accounts } from './accounts.ts';
+import type { ChatLog } from './chat-log.ts';
 import { TICK_MS, type Simulation } from './simulation.ts';
+import { Limit, sessionOf, type Web } from './web.ts';
 
 const LOGIN_TIMEOUT_MS = 10_000;
 const MESSAGES_PER_SECOND = 20;
@@ -12,14 +15,17 @@ const MESSAGE_BURST = 40;
 const MAX_UNSENT_BYTES = 1024 * 1024;
 /** A connection that leaves this many heartbeats in a row unanswered is dead, for example a lost Wi-Fi. */
 const MAX_MISSED_HEARTBEATS = 3;
+const HOUR_MS = 60 * 60_000;
+const REPORTS_PER_HOUR = 5;
+/** No trade begins so shortly before a restart. */
+const LAST_TRADE_MS = 60_000;
+/** For the browsers to hear that the world restarts. */
+const GOODBYE_MS = 500;
 
 export interface ServerOptions {
-  host: string;
-  port: number;
-  /** Pages allowed to connect, as they appear in the browser's Origin header. */
-  origins: string[];
-  /** Lets anyone be anyone by typing a name. Refused unless only this machine can connect. */
-  devLogin: boolean;
+  web: Web;
+  accounts: Pick<Accounts, 'of' | 'mute' | 'unmute' | 'report'>;
+  chatLog?: ChatLog;
   simulation: Simulation;
   heartbeatMs?: number;
   onTick?: (timing: TickTiming) => void;
@@ -33,21 +39,69 @@ export interface TickTiming {
   bytesSent: number;
 }
 
-export async function startServer({
-  host, port, origins, devLogin, simulation, onTick, heartbeatMs = HEARTBEAT_MS,
+/** Someone who plays a character. */
+interface Player {
+  socket: WebSocket;
+  character: number;
+  account: Account;
+  session: string;
+}
+
+/** Runs the world and connects players to it. */
+export function startServer({
+  web, accounts, chatLog, simulation, onTick, heartbeatMs = HEARTBEAT_MS,
 }: ServerOptions) {
-  if (devLogin && host !== '127.0.0.1' && host !== '::1') {
-    throw new Error(`The development login has no passwords, so it cannot be used on ${host}`);
+  const players = new Map<number, Player>();
+  const reports = new Limit(REPORTS_PER_HOUR, HOUR_MS);
+  /** Counts whatever may have ended sessions. */
+  let endings = 0;
+  let stopped = false;
+  let restart: { at: number; timers: NodeJS.Timeout[] } | null = null;
+  const sockets = new WebSocketServer({
+    server: web.server, path: '/ws', maxPayload: MAX_MESSAGE_BYTES,
+    verifyClient: ({ origin }: { origin: string }) => web.origins.includes(origin),
+  });
+  const tell = ({ socket }: Player, message: ServerMessage) => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify([message]));
+  };
+  const broadcast = (message: ServerMessage) => { for (const player of players.values()) tell(player, message); };
+  const restartMessage = (): ServerMessage => ({ type: 'restart', seconds: restart && Math.max(0, Math.round((restart.at - performance.now()) / 1_000)) });
+
+  /** What only accounts can do: slow, and it may fail without harm. */
+  async function moderate(player: Player, message: ClientMessage & { type: 'mute' | 'unmute' | 'report' }): Promise<void> {
+    const { account, character } = player;
+    const sendMutes = () => tell(player, { type: 'mutes', names: account.muted.map(({ name }) => name) });
+    if (message.type === 'unmute') {
+      const found = account.muted.find(({ name }) => name.toLowerCase() === message.name.toLowerCase());
+      if (found) {
+        await accounts.unmute(account.id, found.account);
+        account.muted = account.muted.filter((other) => other !== found);
+        simulation.mute(character, found.account, false);
+      }
+      return sendMutes();
+    }
+    const other = simulation.find(message.name);
+    if (!other || other.account === account.id) return tell(player, { type: 'unknown', name: message.name });
+    if (message.type === 'mute') {
+      if (other.account === null) return tell(player, { type: 'unknown', name: message.name });
+      const muted = { account: other.account, name: other.name };
+      if (account.muted.length >= MAX_MUTES) return tell(player, { type: 'outcome', of: 'tooManyMutes' });
+      await accounts.mute(account.id, muted.account, muted.name);
+      account.muted = [...account.muted.filter((known) => known.account !== muted.account), muted];
+      simulation.mute(character, muted.account, true);
+      return sendMutes();
+    }
+    if (!reports.allows(account.id)) return tell(player, { type: 'outcome', of: 'tooManyReports' });
+    await chatLog?.write();
+    const from = simulation.everyone().find(({ id }) => id === character);
+    if (!from) return;
+    await accounts.report({ account: account.id, id: character, name: from.name }, other, message.reason);
+    tell(player, { type: 'outcome', of: 'reported' });
   }
 
-  const players = new Map<number, WebSocket>();
-  const sockets = new WebSocketServer({
-    host, port, path: '/ws', maxPayload: MAX_MESSAGE_BYTES,
-    verifyClient: ({ origin }: { origin: string }) => origins.includes(origin),
-  });
-
-  sockets.on('connection', (socket) => {
+  sockets.on('connection', (socket, request) => {
     let id: number | null = null;
+    let entering = false;
     let allowance = MESSAGE_BURST;
     let lastMessageAt = performance.now();
     const loginTimer = setTimeout(
@@ -68,15 +122,46 @@ export async function startServer({
     const drop = () => {
       clearTimeout(loginTimer);
       // After a second login this id belongs to the newer connection.
-      if (id !== null && players.get(id) === socket) {
+      if (id !== null && players.get(id)?.socket === socket) {
         players.delete(id);
         simulation.disconnect(id);
       }
       id = null;
     };
-    const refuse = (reason: string) => {
+    const leave = (code: number, reason: string) => {
       drop();
-      socket.close(CLOSE.invalid, reason);
+      socket.close(code, reason);
+    };
+    const refuse = (reason: string) => leave(CLOSE.invalid, reason);
+    const enter = async ({ name, choice, version }: ClientMessage & { type: 'login' }) => {
+      if (version && web.version && version !== web.version) return leave(CLOSE.outdated, web.version);
+      const session = sessionOf(request, web.secure);
+      let account: Account | null;
+      let before: number;
+      do { // again if the session may have ended in the meantime
+        before = endings;
+        account = session === null ? null : await accounts.of(session);
+      } while (before !== endings);
+      if (socket.readyState !== WebSocket.OPEN || stopped) return;
+      if (!account) return leave(CLOSE.signedOut, 'You are signed out');
+      if (account.ban) return leave(CLOSE.banned, 'You are banned');
+      const denied = simulation.whyNotEnter(account.id, name) ?? (account.agreed ? null : { reason: 'agree' as const });
+      if (denied) {
+        socket.send(JSON.stringify([{ type: 'denied', ...denied } satisfies ServerMessage]));
+        return leave(CLOSE.invalid, 'Denied');
+      }
+      const undecided = choice ? null : simulation.undecided(name);
+      if (undecided) {
+        socket.send(JSON.stringify([{ type: 'choose', ...undecided } satisfies ServerMessage]));
+        return;
+      }
+      const existing = simulation.idOf(name);
+      if (existing !== null) players.get(existing)?.socket.close(CLOSE.replaced, 'This character is played from elsewhere');
+      id = simulation.join(name, choice, account.id, account.muted.map((other) => other.account));
+      const player = { socket, character: id, account, session: session! };
+      players.set(id, player);
+      if (account.muted.length > 0) tell(player, { type: 'mutes', names: account.muted.map((other) => other.name) });
+      if (restart) tell(player, restartMessage());
     };
 
     socket.on('error', drop); // ws closes the connection itself, for example on oversized messages
@@ -85,7 +170,7 @@ export async function startServer({
       drop();
     });
     socket.on('message', (data, isBinary) => {
-      if (socket.readyState !== WebSocket.OPEN) return;
+      if (socket.readyState !== WebSocket.OPEN || stopped) return;
       const now = performance.now();
       allowance = Math.min(
         MESSAGE_BURST, allowance + ((now - lastMessageAt) / 1000) * MESSAGES_PER_SECOND,
@@ -96,23 +181,24 @@ export async function startServer({
       const message = isBinary ? null : parseClientMessage(data.toString());
       if (!message) return refuse('Invalid message');
       if (message.type === 'login') {
-        if (id !== null) return refuse('Already logged in');
-        if (!devLogin) return refuse('Login is not available');
+        if (id !== null || entering) return refuse('Already logged in');
         clearTimeout(loginTimer);
-        const undecided = message.choice ? null : simulation.undecided(message.name);
-        if (undecided) {
-          socket.send(JSON.stringify([{ type: 'choose', ...undecided } satisfies ServerMessage]));
-          return;
-        }
-        const existing = simulation.idOf(message.name);
-        if (existing !== null) {
-          players.get(existing)?.close(CLOSE.replaced, 'This character logged in elsewhere');
-        }
-        id = simulation.join(message.name, message.choice);
-        players.set(id, socket);
+        entering = true;
+        enter(message).catch((error: unknown) => {
+          console.error('A login failed:', error);
+          leave(CLOSE.failed, 'The server could not check your account');
+        }).finally(() => { entering = false; });
       } else {
         if (id === null) return refuse('Log in first');
         if (message.type === 'say') simulation.say(id, message.text);
+        else if (message.type === 'tell') simulation.tell(id, message.text, message.to);
+        else if (message.type === 'mute' || message.type === 'unmute' || message.type === 'report') {
+          const player = players.get(id)!;
+          moderate(player, message).catch((error: unknown) => {
+            console.error(`${message.type} failed:`, error);
+            tell(player, { type: 'outcome', of: 'failed' });
+          });
+        }
         else if (message.type === 'move') simulation.move(id, message.id, message.amount, message.to);
         else if (message.type === 'open') simulation.open(id, message.id);
         else if (message.type === 'close') simulation.close(id, message.id);
@@ -131,11 +217,6 @@ export async function startServer({
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
-    sockets.once('listening', resolve);
-    sockets.once('error', reject);
-  });
-
   const startedAt = performance.now();
   let ticks = 0;
   let timer: NodeJS.Timeout;
@@ -150,7 +231,7 @@ export async function startServer({
       else batches.set(to, [message]);
     }
     for (const [id, batch] of batches) {
-      const socket = players.get(id);
+      const socket = players.get(id)?.socket;
       if (socket?.readyState !== WebSocket.OPEN) continue;
       if (socket.bufferedAmount > MAX_UNSENT_BYTES) {
         socket.terminate();
@@ -160,6 +241,7 @@ export async function startServer({
       bytesSent += Buffer.byteLength(text);
       socket.send(text);
     }
+    chatLog?.add(simulation.takeLines());
     onTick?.({ durationMs: performance.now() - begunAt, lateMs, bytesSent });
     // Aim at the schedule rather than the last tick, so timer delays do not add up.
     ticks = Math.max(ticks + 1, Math.floor((performance.now() - startedAt) / TICK_MS));
@@ -168,11 +250,46 @@ export async function startServer({
   tick();
 
   return {
-    port: (sockets.address() as AddressInfo).port,
+    broadcast,
+    /** Disconnects an account, or only one session or character of it. Call this after whatever ends sessions is saved. */
+    kick({ account, session, character }: { account: number; session?: string; character?: number }, code: number, reason: string): void {
+      endings++;
+      for (const player of players.values()) {
+        if (player.account.id === account && (!session || player.session === session)
+          && (character === undefined || player.character === character)) player.socket.close(code, reason);
+      }
+    },
+    /** Counts down in the game and then calls back, unless it is planned anew or cancelled with null. */
+    planRestart(seconds: number | null, onZero: () => void): void {
+      for (const pending of restart?.timers ?? []) clearTimeout(pending);
+      const had = restart !== null;
+      restart = null;
+      simulation.closing = false;
+      if (seconds !== null) {
+        const ms = seconds * 1_000;
+        restart = {
+          at: performance.now() + ms,
+          timers: [setTimeout(() => { simulation.closing = true; }, Math.max(0, ms - LAST_TRADE_MS)), setTimeout(onZero, ms)],
+        };
+      }
+      if (had || restart) broadcast(restartMessage());
+    },
+    get restartsIn(): number | null {
+      return (restartMessage() as { seconds: number | null }).seconds;
+    },
+    /** From here on nothing changes in the world. */
     async close() {
+      stopped = true;
       clearTimeout(timer);
+      for (const pending of restart?.timers ?? []) clearTimeout(pending);
+      const goodbye = [...sockets.clients].map((socket) => new Promise((resolve) => {
+        socket.once('close', resolve);
+        socket.close(CLOSE.restarting, 'The world is restarting');
+      }));
+      await Promise.race([Promise.all(goodbye), sleep(GOODBYE_MS)]);
       for (const socket of sockets.clients) socket.terminate();
       await new Promise((resolve) => sockets.close(resolve));
     },
   };
 }
+export type GameServer = ReturnType<typeof startServer>;

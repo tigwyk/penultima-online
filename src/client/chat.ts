@@ -1,9 +1,17 @@
-import { cleanSpeech, MAX_SPEECH } from '../shared/protocol.ts';
+import { cleanSpeech, isValidName, MAX_SPEECH, type ClientMessage, type ServerMessage } from '../shared/protocol.ts';
 
 const MAX_LINES = 100;
 const MAX_OVERHEAD_LINES = 3;
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+
+const COMMANDS = 'Commands: /w Name text (to one player), /r text (answers the last one), /mute Name, /unmute Name, /muted, /report Name.';
+const OUTCOMES = {
+  reported: 'Thank you. An admin will read your report.',
+  tooManyReports: 'You have sent many reports. Wait an hour before the next one.',
+  tooManyMutes: 'You have muted too many players. Let some of them back first.',
+  failed: 'That did not work. Try again in a moment.',
+};
 
 /** How long speech stays over the speaker's head. */
 export function overheadMs(text: string): number {
@@ -23,8 +31,14 @@ export class Chat {
   private readonly bubbles = new Map<number, HTMLElement>();
   private readonly listeners = new AbortController();
   private readonly onTyping: (typing: boolean) => void;
+  private readonly send: (message: ClientMessage) => void;
+  private readonly muted = $<HTMLDialogElement>('#muted');
+  private readonly report = $<HTMLDialogElement>('#report');
+  /** Who last wrote to this player alone. */
+  private lastWriter: string | null = null;
 
-  constructor(onSay: (text: string) => void, onTyping: (typing: boolean) => void) {
+  constructor(send: (message: ClientMessage) => void, onTyping: (typing: boolean) => void) {
+    this.send = send;
     this.onTyping = onTyping;
     this.root.hidden = false;
     this.input.maxLength = MAX_SPEECH;
@@ -41,9 +55,83 @@ export class Chat {
     this.form.addEventListener('submit', (event) => {
       event.preventDefault();
       const text = cleanSpeech(this.input.value);
-      if (text) onSay(text);
       this.close();
+      if (text) this.say(text);
     }, { signal });
+    this.showMuted([]);
+    $('#show-muted').addEventListener('click', () => this.openDialog(this.muted), { signal });
+    for (const dialog of [this.muted, this.report]) dialog.addEventListener('close', () => this.onTyping(false), { signal });
+    this.report.querySelector('[type=button]')!.addEventListener('click', () => this.report.close(), { signal });
+    this.report.addEventListener('submit', () => {
+      const [name, reason] = [...this.report.querySelectorAll('input')].map(({ value }) => cleanSpeech(value));
+      if (isValidName(name!) && reason) this.send({ type: 'report', name: name!, reason });
+      else this.notice('Nothing was reported: give a name and a reason.');
+    }, { signal });
+    this.notice('What you say is logged for 30 days, so that reports can be checked. Type /help for commands.');
+  }
+
+  private say(text: string): void {
+    if (!text.startsWith('/')) {
+      this.send({ type: 'say', text });
+      return;
+    }
+    const [, command, rest = ''] = /^\/(\w*) ?(.*)$/.exec(text) ?? [];
+    if (command === 'w' && rest.includes(' ')) this.send({ type: 'tell', text: rest });
+    else if (command === 'r' && rest) {
+      if (this.lastWriter) this.send({ type: 'tell', to: this.lastWriter, text: rest });
+      else this.notice('Nobody has written to you yet.');
+    } else if ((command === 'mute' || command === 'unmute') && isValidName(rest)) this.send({ type: command, name: rest });
+    else if (command === 'muted') this.openDialog(this.muted);
+    else if (command === 'report') this.askReport(rest);
+    else this.notice(COMMANDS);
+  }
+
+  /** Lets the player write to someone. */
+  writeTo(name: string): void {
+    this.open(`/w ${name} `);
+  }
+
+  askReport(name: string): void {
+    const [who, why] = this.report.querySelectorAll('input');
+    who!.value = name;
+    why!.value = '';
+    this.openDialog(this.report);
+    if (name) why!.focus();
+  }
+
+  private openDialog(dialog: HTMLDialogElement): void {
+    this.onTyping(true);
+    dialog.showModal();
+  }
+
+  /** Shows whatever has to do with talking. Returns false for any other message. */
+  receive(message: ServerMessage): boolean {
+    if (message.type === 'tell') {
+      this.lastWriter = message.name;
+      this.addLine(`${message.name} to you: ${message.text}`).className = 'private';
+    } else if (message.type === 'told') this.addLine(`You to ${message.name}: ${message.text}`).className = 'private';
+    else if (message.type === 'absent') this.notice(`${message.name} is not in the world.`);
+    else if (message.type === 'unknown') this.notice(`You know nobody called ${message.name}.`);
+    else if (message.type === 'announce') this.addLine(`From the admins: ${message.text}`).className = 'announcement';
+    else if (message.type === 'outcome') this.notice(OUTCOMES[message.of]);
+    else if (message.type === 'mutes') this.showMuted(message.names);
+    else return false;
+    return true;
+  }
+
+  private showMuted(names: string[]): void {
+    $('#show-muted').textContent = `Muted: ${names.length}`;
+    this.muted.querySelector('p')!.hidden = names.length > 0;
+    this.muted.querySelector('ul')!.replaceChildren(...names.map((name) => {
+      const row = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Hear again';
+      button.ariaLabel = `Hear ${name} again`;
+      button.addEventListener('click', () => this.send({ type: 'unmute', name }));
+      row.append(name, button);
+      return row;
+    }));
   }
 
   /** Shows what a character said, over its head and in the log. */
@@ -80,6 +168,8 @@ export class Chat {
 
   destroy(): void {
     this.listeners.abort();
+    this.muted.close();
+    this.report.close();
     this.close();
     this.root.hidden = true;
     this.log.replaceChildren();
@@ -87,8 +177,9 @@ export class Chat {
     this.bubbles.clear();
   }
 
-  private open(): void {
+  private open(text = ''): void {
     this.form.hidden = false;
+    this.input.value = text;
     this.input.focus();
     this.onTyping(true);
   }

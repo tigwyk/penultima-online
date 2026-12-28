@@ -19,11 +19,37 @@
       #scene, #logo { image-rendering: pixelated; }
       #scene { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
       #logo { width: min(96vw, 960px, 105vh); }
-      #login, #create {
+      #login, #create, #confirm, #account {
         box-sizing: border-box; display: grid; gap: 8px; width: 296px; padding: 16px; pointer-events: auto;
         background: #0c0a10d9; border: 2px solid #b9623a;
       }
-      #retrying { pointer-events: auto; }
+      #retrying, #pages { pointer-events: auto; }
+      #pages { background: #0c0a10d9; padding: 4px 12px; }
+      a { color: #ffd98a; }
+      #login p, #account p { margin: 0; }
+      #account { width: min(440px, 96vw); max-height: 58vh; overflow-y: auto; overflow-wrap: anywhere; }
+      #welcome:has(#account:not([hidden])) #logo { width: min(96vw, 640px, 60vh); }
+      #account form { display: grid; gap: 8px; }
+      #agree label { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; }
+      #characters { display: grid; gap: 8px; }
+      #characters div { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+      #account input:not([type=checkbox]) { font: inherit; padding: 8px 12px; min-width: 0; }
+      #there, #ban { color: #ffd98a; }
+      #leaving { display: flex; flex-wrap: wrap; gap: 8px; }
+      #welcome #leaving button { font-size: 14px; padding: 4px 10px; }
+      body:has(#bar:not([hidden])) #pages { display: none; }
+      #bar { position: fixed; right: 12px; bottom: 60px; display: flex; gap: 8px; }
+      #bar button, #muted button, #report button, #remove button {
+        min-height: 32px; padding: 4px 12px; background: #5a3a1e; border: 1px solid #8a5a2e; color: #fff; font: 15px/1.4 system-ui, sans-serif;
+      }
+      #restart {
+        position: fixed; left: 50%; top: 12px; translate: -50%; margin: 0; padding: 6px 14px; pointer-events: none;
+        background: #2a1c10; border: 2px solid #ffd98a; color: #ffd98a; font: 600 16px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+      }
+      #muted ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
+      #muted li { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+      #log .private { color: #c9b3ff; }
+      #log .announcement { color: #ffd98a; font-weight: 700; }
       #create { width: min(560px, 96vw); max-height: 96vh; overflow-y: auto; }
       #create h2 { margin: 0; font-size: 20px; }
       #looks { display: flex; gap: 16px; align-items: center; }
@@ -154,6 +180,8 @@
       }
       .trade .answers button[aria-disabled="true"] { background: none; color: #c9b8a6; }
       .menu { position: absolute; z-index: 1000; white-space: nowrap; }
+      .menu:not([hidden]) { display: grid; }
+      .menu button { text-align: left; }
       .menu button:focus { outline: 2px solid #ffe28a; }
       .craft .lacking { color: #ffb0a0; }
       .craft li button {
@@ -167,11 +195,14 @@
         position: fixed; left: 0; top: 0; padding: 2px 8px; background: #000d; color: #fff;
         font: 14px/1.5 system-ui, sans-serif; white-space: nowrap; pointer-events: none;
       }
-      #split {
-        padding: 16px; background: #2a1c10; border: 2px solid #8a5a2e; color: #fff; font: 16px/1.5 system-ui, sans-serif;
+      dialog {
+        box-sizing: border-box; max-width: min(440px, 96vw); padding: 16px; background: #2a1c10; border: 2px solid #8a5a2e; color: #fff; font: 16px/1.5 system-ui, sans-serif;
       }
-      #split form { display: grid; gap: 10px; }
-      #split input, #split button { font: inherit; padding: 6px 10px; }
+      dialog h2, dialog p { margin: 0; }
+      dialog h2 { font-size: 18px; }
+      dialog form, dialog label { display: grid; gap: 10px; }
+      dialog label { gap: 4px; }
+      dialog input, #split button { font: inherit; padding: 6px 10px; }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -180,13 +211,38 @@
     <canvas id="scene" aria-hidden="true" hidden></canvas>
     <div id="welcome">
       <canvas id="logo" role="img" aria-label="Penultima Online" hidden></canvas>
-      <form id="login">
-        <label for="name">Character name</label>
-        <input id="name" required minlength="2" maxlength="16" autocomplete="off" autofocus
-          pattern="[A-Za-z][A-Za-z' \-]*[A-Za-z]"
-          title="2 to 16 letters; spaces, hyphens and apostrophes may go between them" />
-        <button>Enter the world</button>
+      <form id="login" hidden>
+        <label for="email">Your email address</label>
+        <input id="email" name="email" type="email" required maxlength="254" autocomplete="email" />
+        <button>Send me a link to sign in</button>
+        <p id="invited">For now, only those who were invited can play.</p>
       </form>
+      <form id="confirm" hidden>
+        <button>Sign in</button>
+      </form>
+      <section id="account" aria-label="Your account" hidden>
+        <p id="who"></p>
+        <p id="ban"></p>
+        <form id="agree">
+          <label><input type="checkbox" required /> <span>I am at least 16 years old, and I agree to the <a href="/rules.html" target="_blank">rules</a>.</span></label>
+          <button>Go on</button>
+        </form>
+        <div id="characters"></div>
+        <p id="there"></p>
+        <form id="new-character">
+          <label for="name">Name of a new character</label>
+          <input id="name" name="name" required minlength="2" maxlength="16" autocomplete="off"
+            pattern="[A-Za-z][A-Za-z' \-]*[A-Za-z]"
+            title="2 to 16 letters; spaces, hyphens and apostrophes may go between them" />
+          <button>Create</button>
+        </form>
+        <a id="to-admin" href="/admin">Admin page</a>
+        <div id="leaving">
+          <button id="sign-out" type="button">Sign out</button>
+          <button id="sign-out-everywhere" type="button">Sign out everywhere</button>
+          <button id="delete-account" type="button">Delete account</button>
+        </div>
+      </section>
       <form id="create" hidden>
         <h2></h2>
         <div id="looks">
@@ -200,8 +256,10 @@
       </form>
       <p id="status" role="status"></p>
       <div id="retrying" hidden><button id="stop" type="button">Stop trying</button></div>
+      <p id="pages"><a href="/rules.html" target="_blank">Rules</a> · <a href="/privacy.html" target="_blank">Privacy</a></p>
     </div>
-    <p id="help" hidden>Walk: hold a mouse button, or WASD. Run: also hold Shift. Talk: press Enter. Trade: right-click a player, or T.<br />
+    <p id="help" hidden>Walk: hold a mouse button, or WASD. Run: also hold Shift. Talk: press Enter; /help lists commands.<br />
+      Trade with, write to, mute or report a player: right-click. Trade with the nearest: T.<br />
       Items: drag them to and from your backpack; hold Shift to choose how many.<br />
       Take the nearest: E. Drop the selected: Q. Open a bag, put on or take off, or use a tool or an anvil: double-click or F.<br />
       Show or hide the backpack: I, what you wear: C, and your skills: K. Shop: click the shopkeeper.<br />
@@ -212,10 +270,41 @@
       <div id="log" role="log" aria-label="What was said" tabindex="0"></div>
       <form id="say" hidden>
         <input id="speech" aria-label="Say something" autocomplete="off"
-          placeholder="Enter to say it, Escape to cancel" />
+          placeholder="Enter to say it, Escape to cancel. Logged for 30 days." />
       </form>
     </section>
     <div id="windows" hidden></div>
+    <div id="bar" hidden>
+      <button id="show-muted" type="button"></button>
+      <button id="leave" type="button">Leave</button>
+    </div>
+    <p id="restart" hidden></p>
+    <dialog id="muted" aria-labelledby="muted-title">
+      <form method="dialog">
+        <h2 id="muted-title">Muted players</h2>
+        <p>Nobody. To mute someone, right-click them or type /mute Name.</p>
+        <ul></ul>
+        <button>Close</button>
+      </form>
+    </dialog>
+    <dialog id="report" aria-labelledby="report-title">
+      <form method="dialog">
+        <h2 id="report-title">Report a player</h2>
+        <p>The admins get what you could hear in the last 10 minutes. The player is not told.</p>
+        <label>Who <input maxlength="16" required autocomplete="off" /></label>
+        <label>What happened <input maxlength="200" required autocomplete="off" /></label>
+        <button>Send the report</button>
+        <button type="button">Cancel</button>
+      </form>
+    </dialog>
+    <dialog id="remove" aria-labelledby="remove-question">
+      <form method="dialog">
+        <p id="remove-question"></p>
+        <label><span></span> <input autocomplete="off" /></label>
+        <button value="cancel">Keep it</button>
+        <button value="delete">Delete for ever</button>
+      </form>
+    </dialog>
     <div id="tip" role="tooltip" hidden></div>
     <dialog id="split" aria-labelledby="split-label">
       <form method="dialog">

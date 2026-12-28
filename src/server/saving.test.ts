@@ -15,6 +15,7 @@ import { Simulation, type Changes, type CharacterRecord } from './simulation.ts'
 import { startShard } from './start-shard.ts';
 import { character, people } from './test-people.ts';
 import { createTestDatabase } from './test-database.ts';
+import { createSessions, testCookie } from './test-sessions.ts';
 import { ANN, BOB, FOE, fightWorld, item, lair, told } from './test-fights.ts';
 
 const ORIGIN = 'http://game.test';
@@ -38,17 +39,21 @@ afterEach(async () => {
 /** Saves Ann, who has one of everything, before a server starts. */
 async function seedAnn(): Promise<void> {
   const seeding = await ShardDatabase.open(database.url);
-  await seeding.save({ time: 0, ...people(['Ann']), removedItems: [], gold: [] });
+  await createSessions(database.url, ['Ann']);
+  const { characters, ...world } = people(['Ann']);
+  await seeding.save({ time: 0, ...world, characters: characters.map((ann) => ({ ...ann, account: 1 })), removedItems: [], gold: [] });
   await seeding.close();
 }
 
 const start = (snapshotMs?: number) => startShard({
-  host: '127.0.0.1', port: 0, origins: [ORIGIN], devLogin: true,
+  host: '127.0.0.1', port: 0, publicUrl: ORIGIN, folder: null,
+  sendLink: async () => {}, inviteOnly: false, behindProxy: false,
   databaseUrl: database.url, map: testMap(), ...(snapshotMs && { snapshotMs }),
 });
 
 async function play(port: number, name: string) {
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { origin: ORIGIN });
+  await createSessions(database.url, [name]);
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { origin: ORIGIN, headers: { cookie: testCookie(name) } });
   const messages: { type: string }[] = [];
   socket.on('message', (data) => messages.push(...JSON.parse(data.toString())));
   await once(socket, 'open');
@@ -59,7 +64,7 @@ async function play(port: number, name: string) {
 }
 
 const saved = async () => (await other.query<CharacterRecord>(
-  'SELECT id, name, tint, x, y, z, direction, template, skills, attributes, health FROM characters ORDER BY id',
+  'SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, health FROM characters ORDER BY id',
 )).rows;
 
 test('a crash can cost at most a minute', () => {

@@ -1,26 +1,48 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { testMap } from '../shared/test-map.ts';
-import { startServer } from './server.ts';
+import type { Account } from './accounts.ts';
+import { startServer, type GameServer } from './server.ts';
 import { Simulation } from './simulation.ts';
+import { testCookie, testSession } from './test-sessions.ts';
+import { openWeb, type Web } from './web.ts';
 
 const ORIGIN = 'http://game.test';
 const CHOICE = { tint: 180, template: 'warrior' } as const;
-const options = {
-  host: '127.0.0.1', port: 0, origins: [ORIGIN], devLogin: true,
-  heartbeatMs: 50,
-  get simulation() { return new Simulation({ random: Math.random, map: testMap() }); },
+/** Everyone here has an account, by the first word of the name. */
+const people = ['ann', 'bob', 'cid', 'dee'];
+let changes: Partial<Account>;
+const accounts = {
+  of: async (session: string) => {
+    const id = people.findIndex((name) => testSession(name) === session) + 1;
+    return id ? { id, email: '', admin: false, agreed: true, ban: null, muted: [], ...changes } : null;
+  },
+  mute: async () => {}, unmute: async () => {}, report: async () => {},
 };
-let server: Awaited<ReturnType<typeof startServer>>;
+let web: Web;
+let server: GameServer;
+let simulation: Simulation;
 
+async function start(world: Simulation) {
+  simulation = world;
+  web = await openWeb({ host: '127.0.0.1', port: 0, publicUrl: ORIGIN, folder: null });
+  server = startServer({ web, accounts, simulation, heartbeatMs: 50 });
+  web.state = 'running';
+}
+async function stop() {
+  await server.close();
+  await web.close();
+}
 beforeEach(async () => {
-  server = await startServer(options);
+  changes = {};
+  await start(new Simulation({ random: Math.random, map: testMap() }));
 });
-afterEach(() => server.close());
+afterEach(stop);
 
-async function connect(origin = ORIGIN, autoPong = true) {
-  const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, { origin, autoPong });
+async function connect(who = 'ann', origin = ORIGIN, autoPong = true) {
+  const socket = new WebSocket(`ws://127.0.0.1:${web.port}/ws`, { origin, autoPong, headers: { cookie: testCookie(who) } });
   const messages: ServerMessage[] = [];
   socket.on('message', (data) => messages.push(...JSON.parse(data.toString())));
   const closed = new Promise<{ code: number; reason: string }>((resolve) => {
@@ -45,7 +67,7 @@ async function connect(origin = ORIGIN, autoPong = true) {
 }
 
 async function login(name: string) {
-  const client = await connect();
+  const client = await connect(name.split(' ')[0]);
   client.send({ type: 'login', name, choice: CHOICE });
   await client.receive('welcome').toBeDefined();
   return client;
@@ -72,16 +94,15 @@ test('two players see each other arrive and walk, and one who disconnects linger
 });
 
 test('when two grab the same item at the same moment, exactly one gets it', async () => {
-  await server.close();
+  await stop();
   const ids = Array.from({ length: 30 }, (_, i) => i + 1);
-  const simulation = new Simulation({
+  await start(new Simulation({
     random: Math.random, map: testMap(),
     items: ids.map((id) => ({
       id, kind: 'bow', amount: 1, owner: null, bag: null, slot: null, x: 128, y: 128, z: 0,
       expires: 1e9, maker: null, durability: 150, maximum: 150,
     })),
-  });
-  server = await startServer({ ...options, simulation });
+  }));
   const players = [await login('Ann'), await login('Bob')];
   for (const id of ids) {
     // Whoever sends first changes, so that neither always wins by that.
@@ -152,18 +173,81 @@ test('a connection that no longer answers is closed, and others are not', async 
   const ann = await login('Ann');
   let annClosed = false;
   void ann.closed.then(() => { annClosed = true; });
-  const dead = await connect(ORIGIN, false);
+  const dead = await connect('dee', ORIGIN, false);
   dead.send({ type: 'login', name: 'Dee', choice: CHOICE });
   expect((await dead.closed).code).toBe(1006);
   expect(annClosed).toBe(false);
 });
 
 test('pages from elsewhere cannot connect', async () => {
-  await expect(connect('http://evil.test')).rejects.toThrow('401');
+  await expect(connect('ann', 'http://evil.test')).rejects.toThrow('401');
 });
 
-test('the development login needs a local address', async () => {
-  await expect(startServer({ ...options, host: '0.0.0.0' })).rejects.toThrow('development login');
+test.each([
+  ['nobody', {}, 4003],
+  ['ann', { ban: { reason: 'Rude', until: null } }, 4004],
+  ['ann', { agreed: false }, 1008],
+])('%s with %o cannot enter', async (who, change, code) => {
+  changes = change;
+  const client = await connect(who);
+  client.send({ type: 'login', name: 'Ann', choice: CHOICE });
+  expect((await client.closed).code).toBe(code);
+  expect([client.count('welcome'), simulation.everyone()]).toEqual([0, []]);
+});
+
+test('nobody enters whose session ends while it is being checked', async () => {
+  const client = await connect();
+  const { of } = accounts;
+  let release = () => {};
+  accounts.of = (session) => new Promise((resolve) => { release = () => { void of(session).then(resolve); }; });
+  client.send({ type: 'login', name: 'Ann', choice: CHOICE });
+  await sleep(50);
+  const stale = release;
+  server.kick({ account: 1 }, 4004, 'Banned');
+  accounts.of = async () => null;
+  stale();
+  expect((await client.closed).code).toBe(4003);
+  accounts.of = of;
+});
+
+test('the character of someone else cannot be entered', async () => {
+  await login('Ann');
+  const bob = await connect('bob');
+  bob.send({ type: 'login', name: 'ann' });
+  await bob.receive('denied').toEqual({ type: 'denied', reason: 'taken' });
+  expect((await bob.closed).code).toBe(1008);
+});
+
+test('two characters of one account are never in the world together', async () => {
+  const clients = await Promise.all([connect(), connect()]);
+  for (const [i, client] of clients.entries()) client.send({ type: 'login', name: i ? 'Ann Two' : 'Ann', choice: CHOICE });
+  await expect.poll(() => clients.map((client) => client.count('welcome') + client.count('denied'))).toEqual([1, 1]);
+  expect(simulation.everyone()).toHaveLength(1);
+  const denied = clients.find((client) => client.count('denied'))!.find('denied');
+  expect(denied).toMatchObject({ reason: 'playing', name: simulation.everyone()[0]!.name });
+});
+
+test('an old page is told so before anything else', async () => {
+  web.version = '/assets/new.js';
+  const old = await connect('nobody');
+  old.send({ type: 'login', name: 'Ann', version: '/assets/old.js' });
+  expect(await old.closed).toEqual({ code: 4005, reason: '/assets/new.js' });
+});
+
+test('a restart is counted down, also for those who come later, and can be cancelled', async () => {
+  const ann = await login('Ann');
+  let ended = false;
+  server.planRestart(100, () => { ended = true; });
+  await ann.receive('restart').toEqual({ type: 'restart', seconds: 100 });
+  const bob = await login('Bob');
+  await bob.receive('restart').toMatchObject({ seconds: expect.closeTo(100, -1) });
+  server.planRestart(null, () => {});
+  await expect.poll(() => bob.count('restart')).toBe(2);
+  server.planRestart(0.2, () => { ended = true; });
+  await expect.poll(() => simulation.closing).toBe(true);
+  await expect.poll(() => ended).toBe(true);
+  await server.close();
+  expect((await ann.closed).code).toBe(1012);
 });
 
 test('an unknown name is asked for a choice first, and only once', async () => {

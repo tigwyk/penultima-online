@@ -53,6 +53,10 @@ export interface Ground {
   residentUnder(screen: Point): Resident | null;
   residentAtHand(who: Resident): boolean;
   personUnder(screen: Point): Person | null;
+  /** The same, however far away. */
+  personInView(screen: Point): Person | null;
+  writeTo(name: string): void;
+  askReport(name: string): void;
   isOwn(screen: Point): boolean;
   ownId(): number;
   isGhost(): boolean;
@@ -197,7 +201,7 @@ export class Inventory {
       } else if (resident) {
         ground.setDragging(true);
         this.hailing = resident;
-      } else if (event.button === 2 && ground.personUnder(at(event))) ground.setDragging(true);
+      } else if (event.button === 2 && ground.personInView(at(event))) ground.setDragging(true);
     }, { signal });
     canvas.addEventListener('click', () => {
       if (this.hailing === 'shopkeeper') this.openShop();
@@ -205,7 +209,7 @@ export class Inventory {
       this.hailing = null;
     }, { signal });
     canvas.addEventListener('contextmenu', (event) => {
-      const person = ground.personUnder(at(event));
+      const person = ground.personInView(at(event));
       if (!person) return;
       event.preventDefault();
       this.openMenu(person, at(event));
@@ -791,20 +795,31 @@ export class Inventory {
     this.showShop();
   }
 
-  private openMenu(person: Person, { x, y }: Point): void {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = `Trade with ${person.name}`;
-    button.addEventListener('click', () => {
-      this.menu.hidden = true;
-      this.send({ type: 'trade', id: person.id });
+  private openMenu({ id, name }: Person, { x, y }: Point): void {
+    const choices: [string, () => void][] = [
+      [`Trade with ${name}`, () => this.send({ type: 'trade', id })],
+      [`Message ${name}`, () => this.ground.writeTo(name)],
+      [`Mute ${name}`, () => this.send({ type: 'mute', name })],
+      [`Report ${name}`, () => this.ground.askReport(name)],
+    ];
+    const buttons = choices.map(([text, act]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = text;
+      button.addEventListener('click', () => {
+        this.menu.hidden = true;
+        act();
+      });
+      button.addEventListener('blur', ({ relatedTarget }) => {
+        if (!(relatedTarget instanceof Node && this.menu.contains(relatedTarget))) this.menu.hidden = true;
+      });
+      return button;
     });
-    button.addEventListener('blur', () => { this.menu.hidden = true; });
-    this.menu.replaceChildren(button);
+    this.menu.replaceChildren(...buttons);
     this.menu.hidden = false;
     this.menu.style.left = `${Math.min(x, window.innerWidth - this.menu.offsetWidth - 4)}px`;
     this.menu.style.top = `${Math.min(y, window.innerHeight - this.menu.offsetHeight - 4)}px`;
-    button.focus();
+    buttons[0]!.focus();
   }
 
   /** With the keyboard: says yes, offers the chosen item, or asks the nearest person. */

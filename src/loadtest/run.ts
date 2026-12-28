@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loadMap } from '../server/load-map.ts';
 import { createTestDatabase } from '../server/test-database.ts';
+import { createSessions } from '../server/test-sessions.ts';
 import { TICK_MS } from '../server/simulation.ts';
 import type { Point } from '../shared/tiles.ts';
 import { tilesIn, type WorldMap } from '../shared/world-map.ts';
@@ -42,6 +43,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
   let players: Players | undefined;
   try {
     const [port] = await once(shard, 'message');
+    await createSessions(database.url, homes.map((_, i) => botName(i)));
 
     players = new Players();
     const work = busy ? { town: findTown(map), tally: newTally() } : undefined;

@@ -2,12 +2,15 @@
  * The server under test, in its own process so that the bots cannot distort its timing.
  * Arguments: database address, milliseconds by which to slow every tick, items on the ground.
  */
+import { Accounts } from '../server/accounts.ts';
+import { ChatLog } from '../server/chat-log.ts';
 import { ShardDatabase } from '../server/database.ts';
 import { GROUND_MS, type ItemRecord } from '../server/items.ts';
 import { loadMap } from '../server/load-map.ts';
 import { Saver } from '../server/saver.ts';
 import { startServer, type TickTiming } from '../server/server.ts';
 import { Simulation, type Outgoing } from '../server/simulation.ts';
+import { openWeb } from '../server/web.ts';
 import { tilesIn } from '../shared/world-map.ts';
 
 export interface ShardReport {
@@ -56,8 +59,10 @@ new Saver(simulation, {
     await database.save(changes).finally(() => { saving = false; });
   },
 });
-const server = await startServer({
-  host: '127.0.0.1', port: 0, origins: ['http://loadtest'], devLogin: true,
+const web = await openWeb({ host: '127.0.0.1', port: 0, publicUrl: 'http://loadtest', folder: null });
+const accounts = new Accounts(process.argv[2]!);
+startServer({
+  web, accounts, chatLog: new ChatLog(accounts),
   onTick: ({ durationMs, lateMs, bytesSent }) => {
     const duringSnapshot = snapshotSinceTick;
     snapshotSinceTick = saving;
@@ -96,4 +101,5 @@ process.on('message', (command) => {
   }
 });
 process.on('disconnect', () => process.exit());
-process.send!(server.port);
+web.state = 'running';
+process.send!(web.port);

@@ -9,14 +9,14 @@ import type { Changes, CharacterRecord, World } from './simulation.ts';
 /** A write that takes longer is given up, so that it cannot push the loss from a crash past a minute. */
 export const WRITE_TIMEOUT_MS = 25_000;
 /** Ends one slow statement but keeps the connection, so that the write can be tried again. */
-const STATEMENT_TIMEOUT_MS = 10_000;
+export const STATEMENT_TIMEOUT_MS = 10_000;
 const RETRY_MS = 500;
 /** Any fixed number will do. One database holds one shard. */
 const SHARD_LOCK = 7770;
 const MIGRATIONS = new URL('../../migrations/', import.meta.url);
 
 /**
- * The shard's only connection to its database. The same connection holds the shard lock and does
+ * The world's only connection to its database; accounts have others. The same connection holds the shard lock and does
  * the writing, so a server that has lost the lock cannot overwrite the work of its successor.
  */
 export class ShardDatabase {
@@ -38,14 +38,17 @@ export class ShardDatabase {
   }
 
   /** Waits for the database and for any other server of this shard to finish, then updates the schema. */
-  static async open(url: string): Promise<ShardDatabase> {
+  static async open(url: string, onWait?: () => void): Promise<ShardDatabase> {
     const client = await connect(url);
     const database = new ShardDatabase(client);
     try {
       for (let waiting = false; ; waiting = true) {
         const { rows } = await client.query('SELECT pg_try_advisory_lock($1) AS locked', [SHARD_LOCK]);
         if (rows[0].locked) break;
-        if (!waiting) console.log('Another server is running this shard. Waiting for it to stop...');
+        if (!waiting) {
+          console.log('Another server is running this shard. Waiting for it to stop...');
+          onWait?.();
+        }
         await sleep(RETRY_MS);
       }
       await client.query(`SET statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
@@ -60,13 +63,18 @@ export class ShardDatabase {
   async load(): Promise<World> {
     const world = await this.client.query<{ time: number }>('SELECT time FROM world');
     const characters = await this.client.query<CharacterRecord>(
-      'SELECT id, name, tint, x, y, z, direction, template, skills, attributes, health FROM characters ORDER BY id',
+      'SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, health FROM characters ORDER BY id',
     );
     const items = await this.client.query<ItemRecord>(
       'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, corpse FROM items',
     );
     const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full" FROM resources');
+    // Everyone begins with gold, so the log knows even those who were deleted.
+    const last = await this.client.query<{ id: number | null }>(
+      'SELECT greatest((SELECT max(id) FROM characters), (SELECT max(who) FROM gold_log)) AS id',
+    );
     return {
+      lastCharacter: last.rows[0]!.id ?? 0,
       time: world.rows[0]!.time,
       // Skills added to the game since the last save start at 0.
       characters: characters.rows.map((row) => ({ ...row, skills: { ...noSkills(), ...row.skills } })),
@@ -75,19 +83,32 @@ export class ShardDatabase {
     };
   }
 
+  /** Characters whose account was deleted just before a crash. */
+  async orphans(): Promise<number[]> {
+    const { rows } = await this.client.query<{ id: number }>(
+      'SELECT id FROM characters c WHERE account IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = c.account)',
+    );
+    return rows.map(({ id }) => id);
+  }
+
   /** Writes everything or nothing. */
-  async save({ time, characters, items, removedItems, resources, gold }: Changes): Promise<void> {
+  async save({ time, characters, items, removedItems, resources, gold, removedCharacters = [] }: Changes): Promise<void> {
     const deadline = setTimeout(
       () => this.lose(new Error('Writing a snapshot took too long')), WRITE_TIMEOUT_MS,
     );
     try {
       await this.transaction(async () => {
+        // Somebody new may already have a name that was given up since the last snapshot.
         await this.client.query(`
-          INSERT INTO characters (id, name, tint, x, y, z, direction, template, skills, attributes, health)
-          SELECT id, name, tint, x, y, z, direction, template, skills, attributes, health
+          UPDATE characters c SET name = '#' || c.id WHERE id = ANY($1)
+          OR EXISTS (SELECT 1 FROM jsonb_populate_recordset(NULL::characters, $2) r WHERE r.id = c.id AND r.name <> c.name)
+        `, [removedCharacters, JSON.stringify(characters)]);
+        await this.client.query(`
+          INSERT INTO characters (id, name, account, tint, x, y, z, direction, template, skills, attributes, health)
+          SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, health
           FROM jsonb_populate_recordset(NULL::characters, $1)
           ON CONFLICT (id) DO UPDATE SET
-            name = EXCLUDED.name, tint = EXCLUDED.tint, direction = EXCLUDED.direction,
+            name = EXCLUDED.name, account = EXCLUDED.account, tint = EXCLUDED.tint, direction = EXCLUDED.direction,
             x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, template = EXCLUDED.template,
             skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, health = EXCLUDED.health
         `, [JSON.stringify(characters)]);
@@ -102,6 +123,7 @@ export class ShardDatabase {
             maker = EXCLUDED.maker, durability = EXCLUDED.durability, maximum = EXCLUDED.maximum, corpse = EXCLUDED.corpse
         `, [JSON.stringify(items)]);
         await this.client.query('DELETE FROM items WHERE id = ANY($1)', [removedItems]);
+        await this.client.query('DELETE FROM characters WHERE id = ANY($1)', [removedCharacters]);
         await this.client.query(`
           INSERT INTO resources SELECT * FROM jsonb_populate_recordset(NULL::resources, $1)
           ON CONFLICT (x, y, source) DO UPDATE SET "full" = EXCLUDED."full"

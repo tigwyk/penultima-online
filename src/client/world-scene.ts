@@ -71,6 +71,7 @@ const REFUSALS: Record<Refusal, string> = {
   unwanted: 'The shopkeeper does not want that.',
   locked: 'That is offered in your trade. Take it back first.',
   trading: 'One of you is already trading.',
+  restarting: 'The world is about to restart, so no new trade can begin.',
   absent: 'That player is not here any more.',
   soon: 'You just asked someone. Wait a moment.',
   over: 'That trade is over.',
@@ -525,6 +526,12 @@ export class WorldScene extends Phaser.Scene {
         return this.peopleAtHand().sort((a, b) => b.sprite.depth - a.sprite.depth)
           .find(({ sprite }) => isOnPerson(point, sprite)) ?? null;
       },
+      personInView: (screen) => {
+        const point = worldAt(screen);
+        return this.people().sort((a, b) => b.sprite.depth - a.sprite.depth).find(({ sprite }) => isOnPerson(point, sprite)) ?? null;
+      },
+      writeTo: (name) => this.chat.writeTo(name),
+      askReport: (name) => this.chat.askReport(name),
       personAtHand: () => {
         const away = ({ sprite }: { sprite: Point }) => Math.hypot(sprite.x - this.avatar.x, sprite.y - this.avatar.y);
         return this.peopleAtHand().sort((a, b) => away(a) - away(b))[0] ?? null;
@@ -541,10 +548,13 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
-  private peopleAtHand(): (Person & { sprite: Phaser.GameObjects.Sprite })[] {
-    return [...this.others]
-      .filter(([, { monster, mover }]) => !monster && canReach(this.map, this.walker.tile, mover.tile))
-      .map(([id, { name, sprite, ghost }]) => ({ id, name, sprite, ghost }));
+  private people(): (Person & Pick<Other, 'sprite' | 'mover'>)[] {
+    return [...this.others].filter(([, { monster }]) => !monster)
+      .map(([id, { name, sprite, ghost, mover }]) => ({ id, name, sprite, ghost, mover }));
+  }
+
+  private peopleAtHand(): (Person & Pick<Other, 'sprite'>)[] {
+    return this.people().filter(({ mover }) => canReach(this.map, this.walker.tile, mover.tile));
   }
 
   private monsters(): [number, Other][] {

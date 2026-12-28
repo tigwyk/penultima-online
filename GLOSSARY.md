@@ -94,6 +94,32 @@ _Avoid_: Stat, ability score
 One person's sign-in, holding up to two characters and at most one house per shard.
 _Avoid_: User, player (which means the person), character
 
+## Keeping Order
+
+**Admin**:
+A person who may read reports and chat logs, and kick, ban or rename.
+_Avoid_: Moderator, GM, operator
+
+**Private Message**:
+What a player says to one other player, wherever both are.
+_Avoid_: Whisper, tell, DM
+
+**Mute**:
+A player's own choice to hear nothing more from another account. The other is not told.
+_Avoid_: Ignore, block, silence
+
+**Report**:
+A player's complaint about another, which reaches the admins with what the reporter could hear shortly before.
+_Avoid_: Ticket, petition
+
+**Kick**:
+An admin ending someone's connection, who may return at once.
+_Avoid_: Ban
+
+**Ban**:
+An admin keeping an email address out of the game, until a day or for good.
+_Avoid_: Block, suspension
+
 ## Crafting and Magic
 
 **Exceptional**:

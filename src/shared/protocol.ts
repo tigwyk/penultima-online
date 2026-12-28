@@ -13,12 +13,23 @@ export const MAX_MESSAGE_BYTES = 1024;
 export const MAX_SPEECH = 200;
 
 export type ClientMessage =
-  /** The choice only counts for a character who has none yet. Without it, `choose` may be the answer. */
-  | { type: 'login'; name: string; choice?: Choice }
+  /**
+   * Enters the world with a character of the account that the connection belongs to, or a new one.
+   * The choice only counts for a character who has none yet. Without it, `choose` may be the answer.
+   * `version` is the script of the page, so that an old page can be told to reload itself.
+   */
+  | { type: 'login'; name: string; choice?: Choice; version?: string }
   /** `epoch` is the one from the latest `correct`; the server ignores steps planned before it. */
   | { type: 'step'; direction: Direction; run: boolean; epoch: number }
   /** The text must already be as `cleanSpeech` leaves it. */
   | { type: 'say'; text: string }
+  /** Says something to one player anywhere. Without `to`, the text begins with the name. */
+  | { type: 'tell'; to?: string; text: string }
+  /** Hears no more from whoever plays this character, or hears them again. */
+  | { type: 'mute'; name: string }
+  | { type: 'unmute'; name: string }
+  /** Tells the admins about someone, together with what the sender lately heard. */
+  | { type: 'report'; name: string; reason: string }
   /** Moves some or all of an item once the steps sent before have been taken. */
   | { type: 'move'; id: number; amount: number; to: Destination }
   /** Asks to see into a bag, and to be told what changes in it until it is closed. */
@@ -58,7 +69,10 @@ export type ClientMessage =
 /** Why something the player asked for did not happen. */
 export type Refusal = 'gone' | 'far' | 'full' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'poor' | 'unwanted'
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
-  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled';
+  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting';
+
+/** Why a character cannot be entered or made. */
+export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree';
 
 /** Why work did not begin or did not go on. */
 export type Hindrance = 'tool' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'
@@ -75,6 +89,8 @@ export type TradeEnd = 'done' | 'declined' | 'cancelled' | 'far' | 'left' | 'die
 export type HealingEnd = 'hurt' | 'far' | 'declined' | 'silent' | 'bandage' | 'left';
 
 export type ServerMessage =
+  /** The login did not work, and the connection ends. `name` plays instead, for so many seconds after it was left. */
+  | { type: 'denied'; reason: Denial; name?: string; seconds?: number }
   /** The login needs a choice. `tint` is the present one of a character who exists already. */
   | { type: 'choose'; tint: number | null }
   /** `tint` is a hue in degrees. */
@@ -129,6 +145,21 @@ export type ServerMessage =
   | { type: 'tradeEnded'; reason: TradeEnd }
   /** Also sent to the speaker, so everyone sees the same. */
   | { type: 'say'; id: number; text: string }
+  /** Said to the receiver alone. */
+  | { type: 'tell'; name: string; text: string }
+  /** What the receiver said to someone alone, and to whom. */
+  | { type: 'told'; name: string; text: string }
+  /** Nobody of this name is in the world, so nobody was told. */
+  | { type: 'absent'; name: string }
+  /** Nobody has this name. */
+  | { type: 'unknown'; name: string }
+  /** Whom the receiver does not hear, on arrival and after every change. */
+  | { type: 'mutes'; names: string[] }
+  | { type: 'outcome'; of: 'reported' | 'tooManyReports' | 'tooManyMutes' | 'failed' }
+  /** From an admin to everyone. */
+  | { type: 'announce'; text: string }
+  /** The world restarts in so many seconds, or not after all. */
+  | { type: 'restart'; seconds: number | null }
   /** The receiver spoke too often, and nobody heard the last thing said. */
   | { type: 'unheard' }
   /** Items that came into view or changed: on the ground, on the receiver or in an open bag. */
@@ -157,12 +188,34 @@ export const HEARTBEAT_MS = 5_000;
 export const CLOSE = {
   invalid: 1008,
   replaced: 4001,
+  /** By an admin. */
+  kicked: 4002,
+  /** The session has ended, or there never was one. */
+  signedOut: 4003,
+  banned: 4004,
+  /** The page is older than the server. */
+  outdated: 4005,
+  /** Something went wrong here. Trying again may help. */
+  failed: 1011,
+  /** The world comes back by itself. */
+  restarting: 1012,
 } as const;
 
 const NAME = /^[A-Za-z][A-Za-z' -]{0,14}[A-Za-z]$/;
 
 export function isValidName(name: string): boolean {
   return NAME.test(name);
+}
+
+const RESERVED = new Set([
+  'admin', 'admins', 'administrator', 'moderator', 'mod', 'gm', 'gamemaster', 'staff', 'support', 'official', 'system', 'server',
+  'penultima', 'healer', 'shopkeeper',
+]);
+
+/** Whether a name could pass for the game itself. */
+export function isReservedName(name: string): boolean {
+  const words = name.toLowerCase().split(/[' -]+/);
+  return [...words, words.join('')].some((word) => RESERVED.has(word));
 }
 
 /** Removes line breaks, invisible controls and needless spaces. Empty when nothing visible is left. */
@@ -185,16 +238,25 @@ export function parseClientMessage(text: string): ClientMessage | null {
   const message = value as Record<string, unknown>;
 
   if (message.type === 'login') {
-    const { name } = message;
-    if (typeof name !== 'string' || !isValidName(name)) return null;
-    if (message.choice === undefined) return { type: 'login', name };
-    const choice = parseChoice(message.choice);
-    return choice && { type: 'login', name, choice };
+    const { name, version } = message;
+    if (!isName(name) || (version !== undefined && (typeof version !== 'string' || version.length > 100))) return null;
+    const choice = message.choice === undefined ? undefined : parseChoice(message.choice);
+    return choice === null ? null : { type: 'login', name, ...(choice && { choice }), ...(version !== undefined && { version }) };
   }
   if (message.type === 'say') {
     const { text } = message;
-    return typeof text === 'string' && text.length > 0 && text.length <= MAX_SPEECH
-      && text === cleanSpeech(text) ? { type: 'say', text } : null;
+    return isSpeech(text) ? { type: 'say', text } : null;
+  }
+  if (message.type === 'tell') {
+    const { to, text } = message;
+    return isSpeech(text) && (to === undefined || isName(to)) ? { type: 'tell', text, ...(to !== undefined && { to }) } : null;
+  }
+  if (message.type === 'mute' || message.type === 'unmute') {
+    return isName(message.name) ? { type: message.type, name: message.name } : null;
+  }
+  if (message.type === 'report') {
+    const { name, reason } = message;
+    return isName(name) && isSpeech(reason) ? { type: 'report', name, reason } : null;
   }
   if (message.type === 'step') {
     const { direction, run, epoch } = message;
@@ -252,6 +314,14 @@ const MAX_ID = 2 ** 31 - 1;
 
 function isWhole(value: unknown, low: number, high: number): value is number {
   return Number.isInteger(value) && (value as number) >= low && (value as number) <= high;
+}
+
+function isName(value: unknown): value is string {
+  return typeof value === 'string' && isValidName(value);
+}
+
+function isSpeech(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= MAX_SPEECH && value === cleanSpeech(value);
 }
 
 function parseChoice(value: unknown): Choice | null {

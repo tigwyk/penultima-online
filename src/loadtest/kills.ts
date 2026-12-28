@@ -17,6 +17,7 @@ import { CORPSE_MS, GROUND_MS, type ItemRecord } from '../server/items.ts';
 import { loadMap } from '../server/load-map.ts';
 import { createTestDatabase } from '../server/test-database.ts';
 import { character } from '../server/test-people.ts';
+import { createSessions } from '../server/test-sessions.ts';
 import { ITEM_KINDS, type ItemKind } from '../shared/items.ts';
 import { tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
@@ -95,9 +96,10 @@ const problems: string[] = [];
 const tally = newTally();
 try {
   const seeding = await ShardDatabase.open(database.url);
+  await createSessions(database.url, homes.map((_, i) => botName(i)));
   await seeding.save({
     time: 0, items, removedItems: [], resources: [], gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS }],
-    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), ...home, ...(i >= BOTS && fighter(i)) })),
+    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && fighter(i)) })),
   });
   await seeding.close();
   await look.connect();

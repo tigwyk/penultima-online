@@ -5,7 +5,11 @@
   "scripts": {
     "dev": "vite",
     "db": "docker compose up --wait",
-    "server": "node --watch src/server/main.ts --dev-login",
+    "server": "node --watch src/server/main.ts --vite",
+    "build": "vite build",
+    "start": "node src/server/main.ts",
+    "claim": "node src/server/claim.ts",
+    "admin": "node src/server/make-admin.ts",
     "gold": "node src/server/gold.ts",
     "test": "vitest run",
     "loadtest": "node src/loadtest/main.ts",

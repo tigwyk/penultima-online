@@ -1,6 +1,6 @@
 # First Playable
 
-Vocabulary: `GLOSSARY.md`. Decisions behind this spec: `docs/adr/0001` to `0007`.
+Vocabulary: `GLOSSARY.md`. Decisions behind this spec: `docs/adr/0001` to `0008`.
 Items marked **[default]** were chosen while writing the spec, not agreed in the design interview. Change them freely.
 
 ## Goal
@@ -9,7 +9,7 @@ Prove the game is worth continuing. In one small town and its surrounding wilder
 
 ## Out of scope
 
-Real accounts, moderation tools and public access (stage 4). Houses, upkeep and vendors (stage 5). Magic, reagents and mana use (stage 6). Lawless Lands, PvP, crime and guilds (stage 7). Also: ground height, visible equipment, sound, phones, player theft, and any global chat or auction house.
+Houses, upkeep and vendors (stage 5). Magic, reagents and mana use (stage 6). Lawless Lands, PvP, crime and guilds (stage 7). Also: ground height, visible equipment, sound, phones, player theft, and any global chat or auction house.
 
 The whole first-playable map is Heartland, so players cannot attack each other.
 
@@ -88,6 +88,26 @@ The whole first-playable map is Heartland, so players cannot attack each other.
 - Closing the browser mid-fight does not save the character.
 - The bot test still passes with all spawn areas full and bots fighting.
 - **The real test:** a handful of friends play for an evening and want to come back. This needs stage 4's accounts if they are not on your local machine.
+
+## Stage 4: accounts, moderation, a small public test
+
+Not part of the first playable itself, but needed before anyone else can play it. Agreed in the design interview, except what is marked.
+
+- **Accounts:** sign in with a link sent by email. No passwords. Two characters per account, one online at a time. That some people make extra accounts is accepted.
+- **Talking:** private messages and mute, beside overhead speech. No global channel.
+- **Moderation:** players can report. A simple admin tool can kick, ban and show chat logs.
+- **Invitation only [default]:** only invited addresses can sign in during the test.
+- **Privacy [default]:** chat logs are kept for 30 days. Players can read what is stored about them and why, and delete their account.
+- **Hosting:** one Node.js service and PostgreSQL on Railway, with a daily backup. A planned restart is announced in the game with a countdown. Nothing is created there until the user asks.
+
+### Done when
+
+- Someone invited, on another network, signs in by email, makes a character and plays, with no development login anywhere.
+- Nobody can enter as someone else's character, and nobody who is banned can enter.
+- A deployment is announced, saves the world, and brings everyone back without anyone reloading the page.
+- A backup has been restored and holds the world it should.
+- The bot test passes on the real host, or the number of players it can carry is known and enforced.
+- **The real test:** a handful of friends play for an evening and want to come back.
 
 ## Testing
 

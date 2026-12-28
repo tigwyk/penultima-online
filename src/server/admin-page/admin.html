@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Admin – Penultima Online</title>
+    <style>
+      body { margin: 0 auto; max-width: 1000px; padding: 16px; background: #1a110a; color: #f3ebe0; font: 16px/1.5 system-ui, sans-serif; }
+      h1 { font-size: 24px; } h2 { margin: 32px 0 8px; font-size: 19px; } h3 { margin: 16px 0 4px; font-size: 16px; }
+      table { width: 100%; border-collapse: collapse; } td, th { padding: 4px 12px 4px 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+      tr + tr { border-top: 1px solid #5a3a1e; }
+      form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 8px 0; }
+      label { display: grid; font-size: 14px; }
+      input, button { font: inherit; min-height: 36px; padding: 4px 10px; box-sizing: border-box; background: #2a1c10; color: inherit; border: 1px solid #8a5a2e; }
+      button { background: #5a3a1e; cursor: pointer; }
+      :focus-visible { outline: 2px solid #ffe28a; }
+      #message { position: sticky; top: 0; margin: 0; padding: 8px 0; background: #1a110a; color: #ffd98a; min-height: 24px; }
+      .lines { max-height: 16em; overflow-y: auto; padding: 8px; background: #000b; }
+      .lines p { margin: 0; overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <h1>Admin</h1>
+    <p id="message" role="status"></p>
+    <button id="refresh" type="button">Refresh</button>
+
+    <h2>Open reports</h2>
+    <div id="reports"></div>
+
+    <h2>In the world</h2>
+    <table id="present"></table>
+
+    <h2>Account</h2>
+    <form id="find"><label>Character, address or number <input name="of" required /></label><button>Show</button></form>
+    <div id="account"></div>
+
+    <h2>Kick, ban and rename</h2>
+    <form data-action="kick">
+      <label>Character <input name="character" required /></label>
+      <label>Reason, which the player reads <input name="reason" required maxlength="200" /></label><button>Kick</button>
+    </form>
+    <form data-action="ban">
+      <label>Character, address or number <input name="account" required /></label>
+      <label>Reason, which the player reads <input name="reason" required maxlength="200" /></label>
+      <label>Until; empty for good <input name="until" type="datetime-local" /></label><button>Ban</button>
+    </form>
+    <form data-action="unban"><label>Character, address or number <input name="account" required /></label><button>Lift the ban</button></form>
+    <form data-action="rename">
+      <label>Character <input name="character" required /></label><label>New name <input name="name" required maxlength="16" /></label>
+      <label>Reason, which the player reads <input name="reason" required maxlength="200" /></label><button>Rename</button>
+    </form>
+
+    <h2>Tell everyone</h2>
+    <form data-action="announce"><label>Text <input name="text" required maxlength="200" size="60" /></label><button>Announce</button></form>
+
+    <h2>Restart</h2>
+    <p id="restart"></p>
+    <form id="plan"><label>In so many minutes <input name="minutes" type="number" min="0.1" max="1440" step="any" value="10" required /></label><button>Announce a restart</button></form>
+    <button id="cancel" type="button">Cancel the restart</button>
+
+    <h2>Chat log</h2>
+    <form id="chat">
+      <label>Character; empty for all <input name="name" /></label>
+      <label>From <input name="from" type="datetime-local" required /></label><label>To <input name="to" type="datetime-local" required /></label>
+      <button>Show</button>
+    </form>
+    <div id="lines" class="lines" hidden></div>
+
+    <h2>Invitations</h2>
+    <form data-action="invite"><label>Address <input name="email" type="email" required /></label><button>Invite</button></form>
+    <h3>Asked without an invitation</h3>
+    <table id="uninvited"></table>
+    <h3>Invited</h3>
+    <table id="invitations"></table>
+
+    <h2>What admins did lately</h2>
+    <table id="log"></table>
+    <script type="module" src="/admin.js"></script>
+  </body>
+</html>

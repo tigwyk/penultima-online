@@ -10,7 +10,7 @@ const KIT: [ItemKind, number][] = [
 export function character(id: number, name: string): CharacterRecord {
   const attributes = { strength: 50, dexterity: 10, intelligence: 10 };
   return {
-    id, name, tint: 5, x: 128, y: 128, z: 0, direction: 2, template: 'smith', skills: noSkills(),
+    id, name, account: null, tint: 5, x: 128, y: 128, z: 0, direction: 2, template: 'smith', skills: noSkills(),
     attributes, health: maxHealth(attributes),
   };
 }

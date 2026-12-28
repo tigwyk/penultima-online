@@ -38,7 +38,7 @@ export interface Item extends ItemView {
 /** Why gold came to be or ceased to exist, and who did it, if anyone. */
 export interface Cause {
   who: number | null;
-  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot';
+  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot' | 'deleted';
 }
 
 /** Gold that came to be, or ceased to exist when the amount is negative. */
@@ -228,15 +228,38 @@ export class Items {
     for (const sameLifetime of this.aging.values()) {
       for (const item of sameLifetime) {
         if (item.expires! > time) break;
-        this.logVanished(item, time);
-        this.remove(item);
+        this.destroy(item, time, { who: null, reason: 'vanished' });
       }
     }
   }
 
-  private logVanished(item: Item, time: number): void {
-    this.logGold(item.kind, -item.amount, time, { who: null, reason: 'vanished' });
-    for (const inside of this.inBag(item.id)) this.logVanished(inside, time);
+  /** Destroys what a character has, and its corpses with what is left in them. */
+  removeAllOf(character: number, time: number): void {
+    const corpses = [...this.aging.get(CORPSE_MS.person) ?? []].filter(({ corpse }) => corpse!.owner === character);
+    for (const item of [...this.ownedBy(character), ...corpses]) this.destroy(item, time, { who: character, reason: 'deleted' });
+  }
+
+  /** Replaces a name wherever items show it. */
+  rename(from: string, to: string): void {
+    for (const item of this.byId.values()) {
+      const { corpse } = item;
+      if (item.maker !== from && corpse?.name !== from && corpse?.heir !== from) continue;
+      if (item.maker === from) item.maker = to;
+      if (corpse?.of === 'person' && corpse.name === from) corpse.name = to;
+      if (corpse?.heir === from) corpse.heir = to;
+      this.changed.add(item.id);
+      this.listener(item, item.place, item.place);
+    }
+  }
+
+  /** Destroys an item and everything in it. */
+  private destroy(item: Item, time: number, cause: Cause): void {
+    const log = (each: Item) => {
+      this.logGold(each.kind, -each.amount, time, cause);
+      for (const inside of this.inBag(each.id)) log(inside);
+    };
+    log(item);
+    this.remove(item);
   }
 
   /** Every creation and destruction of gold comes through here. Moving it, or splitting a pile, is neither. */

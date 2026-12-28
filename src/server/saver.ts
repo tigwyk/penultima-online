@@ -16,8 +16,8 @@ export class Saver {
   private readonly database: Pick<ShardDatabase, 'save'>;
   private readonly intervalMs: number;
   /** Changes not yet safely written. Newer ones replace older ones. */
-  private readonly characters = new Map<number, CharacterRecord>();
-  /** Null for an item that no longer exists. */
+  /** Null for a character or item that no longer exists. */
+  private readonly characters = new Map<number, CharacterRecord | null>();
   private readonly items = new Map<number, ItemRecord | null>();
   private readonly resources = new Map<string, ResourceRecord>();
   /** Unlike the rest, each of these is written once and never again. */
@@ -65,16 +65,18 @@ export class Saver {
 
   /** The changes are taken in one go between ticks, so they all belong to the same moment. */
   private async snapshot(): Promise<boolean> {
-    const { time, characters, items, removedItems, resources, gold } = this.simulation.takeChanges();
+    const { time, characters, items, removedItems, removedCharacters = [], resources, gold } = this.simulation.takeChanges();
     for (const record of characters) this.characters.set(record.id, record);
     for (const record of items) this.items.set(record.id, record);
     for (const id of removedItems) this.items.set(id, null);
+    for (const id of removedCharacters) this.characters.set(id, null);
     for (const record of resources) this.resources.set(keyOf(record), record);
     this.gold.push(...gold);
     try {
       await this.database.save({
         time,
-        characters: [...this.characters.values()],
+        characters: [...this.characters.values()].filter((record) => record !== null),
+        removedCharacters: [...this.characters].filter(([, record]) => record === null).map(([id]) => id),
         items: [...this.items.values()].filter((record) => record !== null),
         removedItems: [...this.items].filter(([, record]) => record === null).map(([id]) => id),
         resources: [...this.resources.values()],

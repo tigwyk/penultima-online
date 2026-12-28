@@ -11,6 +11,7 @@ import { WebSocket } from 'ws';
 import { loadMap } from '../server/load-map.ts';
 import { SNAPSHOT_MS } from '../server/saver.ts';
 import { createTestDatabase } from '../server/test-database.ts';
+import { createSessions, testCookie } from '../server/test-sessions.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { tilesIn } from '../shared/world-map.ts';
 import type { Sighting } from './bot.ts';
@@ -34,7 +35,7 @@ async function startServer(databaseUrl: string) {
 
 function login(port: number, name: string): Promise<Welcome> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { origin: 'http://loadtest' });
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { origin: 'http://loadtest', headers: { cookie: testCookie(name) } });
     socket.on('error', reject);
     socket.on('close', () => reject(new Error(`${name} was disconnected`)));
     socket.on('open', () => socket.send(JSON.stringify({ type: 'login', name })));
@@ -56,6 +57,7 @@ async function run(kind: 'normal' | 'kill'): Promise<boolean> {
   const witnessOf = (i: number) => (i < CROWD ? (i + 1) % CROWD : i ^ 1);
   const database = await createTestDatabase();
   const first = await startServer(database.url);
+  await createSessions(database.url, homes.map((_, i) => botName(i)));
   const players = new Players();
   let second: Awaited<ReturnType<typeof startServer>> | undefined;
   try {

@@ -12,13 +12,14 @@ import {
   type Destination, type ItemKind, type ItemView, type Offer, type Place,
 } from '../shared/items.ts';
 import { MONSTERS } from '../shared/monsters.ts';
-import type { ClientMessage, HealingEnd, Hindrance, Refusal, ServerMessage, TradeEnd, TradeSide } from '../shared/protocol.ts';
+import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
 import { attempt, learn, maxHealth, noSkills, type Attribute, type Sheet, type Skill, type Task } from '../shared/skills.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { templateOf, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
 import { sightOf, type Ground } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
+import type { ChatLine } from './accounts.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord } from './items.ts';
 import { Monsters, lootOf, type Monster } from './monsters.ts';
 import { Resources, type ResourceRecord } from './resources.ts';
@@ -45,6 +46,8 @@ const ASK_MS = 3_000;
 export const LINGER_MS = 120_000;
 /** After striking or being struck, a character lingers in the inn too. */
 export const FIGHT_MS = 30_000;
+/** On one account. */
+export const MAX_CHARACTERS = 2;
 /** For how long only one character may open the corpse of a monster. */
 export const CLAIM_MS = 120_000;
 /** How long a ghost can think about an offer to bring it back. */
@@ -67,6 +70,8 @@ export interface CharacterRecord extends CharacterView, Sheet {
   template: Template | null;
   /** 0 for a ghost. */
   health: number;
+  /** Null for characters older than accounts, whom nobody can enter. */
+  account: number | null;
 }
 
 /** The whole world, as loaded when the server starts. */
@@ -77,11 +82,14 @@ export interface World {
   items: ItemRecord[];
   /** Resource areas that are not full, or were not for a while. */
   resources: ResourceRecord[];
+  /** The highest id that any character ever had, because deleted ones may live on in logs. */
+  lastCharacter?: number;
 }
 
 /** What differs from the last snapshot. */
 export interface Changes extends World {
   removedItems: number[];
+  removedCharacters?: number[];
   /** Happened since the last snapshot. */
   gold: GoldRecord[];
 }
@@ -145,7 +153,10 @@ type Container = { in: 'pack'; owner: number } | { in: 'bag'; bag: number };
 
 export interface Character extends Sheet {
   readonly id: number;
-  readonly name: string;
+  name: string;
+  readonly account: number | null;
+  /** The accounts it does not hear. */
+  muted: Set<number>;
   tint: number;
   template: Template | null;
   tile: Position;
@@ -220,6 +231,11 @@ export class Simulation {
   private readonly roster = new Map<string, Character>();
   /** Those who differ from what `takeChanges` last returned. */
   private readonly changed = new Set<Character>();
+  private readonly removed: number[] = [];
+  private lines: ChatLine[] = [];
+  private lastCharacter: number;
+  /** Set shortly before a restart, when no new trade may begin. */
+  closing = false;
   private readonly grid = new SpatialGrid<Character>(VIEW_RANGE);
   private now = 0;
   private outbox: Outgoing[] = [];
@@ -236,7 +252,7 @@ export class Simulation {
   private ticked = false;
   private lastTradeVersion = 0;
 
-  constructor({ random, map, characters = [], items = [], resources = [], time = 0 }: {
+  constructor({ random, map, characters = [], items = [], resources = [], time = 0, lastCharacter = 0 }: {
     random: () => number; map: Ground;
   } & Partial<World>) {
     this.timeOffset = time;
@@ -250,6 +266,7 @@ export class Simulation {
         ...rest, skills: { ...skills }, attributes: { ...attributes }, tile: { x, y, z }, ...atRest(),
       });
     }
+    this.lastCharacter = characters.reduce((highest, { id }) => Math.max(highest, id), lastCharacter);
     const world = this;
     this.monsters = new Monsters({
       map, random,
@@ -271,6 +288,66 @@ export class Simulation {
     return character && this.present.has(character.id) ? character.id : null;
   }
 
+  /** The characters of an account. */
+  charactersOf(account: number): { id: number; name: string; tint: number; present: boolean; /** Until it vanishes. */ seconds: number | null }[] {
+    return [...this.roster.values()].filter((character) => character.account === account)
+      .map(({ id, name, tint, lingerUntil }) => ({
+        id, name, tint, present: this.present.has(id),
+        seconds: lingerUntil === null || !this.present.has(id) ? null : Math.max(0, Math.ceil((lingerUntil - this.now) / 1_000)),
+      }));
+  }
+
+  /** A character by its name, whether it is in the world or not. */
+  find(name: string): Pick<Character, 'id' | 'name' | 'account'> | null {
+    return this.roster.get(name.toLowerCase()) ?? null;
+  }
+
+  /** Why an account cannot enter the world as this character, or make it if nobody has the name. */
+  whyNotEnter(account: number, name: string): { reason: Denial; name?: string; seconds?: number } | null {
+    const character = this.find(name);
+    if (character && character.account !== account) return { reason: 'taken' };
+    const own = this.charactersOf(account);
+    const playing = own.find(({ id, present }) => present && id !== character?.id);
+    if (playing) return { reason: 'playing', name: playing.name, ...(playing.seconds !== null && { seconds: playing.seconds }) };
+    if (character) return null;
+    return isReservedName(name) ? { reason: 'reserved' } : own.length >= MAX_CHARACTERS ? { reason: 'full' } : null;
+  }
+
+  /** Makes a character and all it has disappear for ever, out of the world if it is there. */
+  remove(id: number): void {
+    const character = [...this.roster.values()].find((other) => other.id === id);
+    if (!character) return;
+    if (this.present.has(id)) {
+      this.interrupt(character);
+      this.vanish(character);
+    }
+    this.items.removeAllOf(id, this.time);
+    this.roster.delete(character.name.toLowerCase());
+    this.changed.delete(character);
+    this.removed.push(id);
+  }
+
+  /** Gives a character another name, which must be free. */
+  rename(id: number, name: string): void {
+    const character = [...this.roster.values()].find((other) => other.id === id)!;
+    this.roster.delete(character.name.toLowerCase());
+    this.items.rename(character.name, name);
+    character.name = name;
+    this.roster.set(name.toLowerCase(), character);
+    this.changed.add(character);
+    for (const other of character.known) {
+      this.send(other, { type: 'leave', id });
+      this.send(other, arrival(character));
+    }
+  }
+
+  /** Everyone in the world. `seconds` is how long one stays whose player is gone. */
+  everyone(): { id: number; name: string; account: number | null; x: number; y: number; seconds: number | null }[] {
+    return [...this.present.values()].map(({ id, name, account, tile, lingerUntil }) => ({
+      id, name, account, x: tile.x, y: tile.y, seconds: lingerUntil === null ? null : Math.ceil((lingerUntil - this.now) / 1_000),
+    }));
+  }
+
   /** What is known of a character whose player must still make a choice, or null when there is none to make. */
   undecided(name: string): { tint: number | null } | null {
     const character = this.roster.get(name.toLowerCase());
@@ -280,15 +357,16 @@ export class Simulation {
   /**
    * Gives a player control of a character and returns its id. One that is still in the world,
    * lingering or played from elsewhere, carries on from where it is. The choice is needed for one
-   * that is `undecided` and does nothing for any other, so nobody can start twice.
+   * that is `undecided` and does nothing for any other, so nobody can start twice. Whether the
+   * account may do this is for `whyNotEnter` to say.
    */
-  join(name: string, choice?: Choice): number {
+  join(name: string, choice?: Choice, account: number | null = null, muted: Iterable<number> = []): number {
     const key = name.toLowerCase();
     let character = this.roster.get(key);
     if (!character?.template && !choice) throw new Error(`${name} has no starting template`);
     if (!character) {
       character = {
-        id: this.roster.size + 1, name, tint: 0, template: null, skills: noSkills(),
+        id: ++this.lastCharacter, name, account, tint: 0, template: null, skills: noSkills(),
         attributes: { strength: 0, dexterity: 0, intelligence: 0 },
         tile: this.spawnTile(), direction: 2, health: 0, ...atRest(),
       };
@@ -296,6 +374,7 @@ export class Simulation {
     }
     if (!character.template) this.begin(character, choice!);
     character.epoch = 0;
+    character.muted = new Set(muted);
     this.interrupt(character);
     character.lingerUntil = null;
     if (this.present.has(character.id)) {
@@ -438,24 +517,83 @@ export class Simulation {
     else character.queue.push(action);
   }
 
-  /** Says something to everyone in hearing range. The text must be clean and short enough already. */
-  say(id: number, text: string): void {
-    const speaker = this.present.get(id);
-    if (!speaker) return;
+  /** Whether someone has not said too much lately. Saying something then counts. */
+  private maySpeak(speaker: Character): boolean {
     const until = Math.max(speaker.speechUntil, this.now) + SPEECH_MS;
     if (until > this.now + SPEECH_BURST * SPEECH_MS) {
       this.send(speaker, { type: 'unheard' });
-      return;
+      return false;
     }
     speaker.speechUntil = until;
+    return true;
+  }
+
+  /** Changes whom a character does not hear. */
+  mute(id: number, account: number, muted: boolean): void {
+    const character = this.present.get(id);
+    if (muted) character?.muted.add(account);
+    else character?.muted.delete(account);
+  }
+
+  /** Says something to one player, wherever that is. Without a name, the text begins with it. Both must be clean and short enough already. */
+  tell(id: number, text: string, to?: string): void {
+    const speaker = this.present.get(id);
+    if (!speaker || !this.maySpeak(speaker)) return;
+    let name = to ?? null;
+    if (!name) {
+      // Names may contain spaces. The longest that is in the world is meant, or else the longest that exists.
+      const beginnings = [...text.matchAll(/ |$/g)].map(({ index }) => text.slice(0, index)).filter((words) => this.find(words));
+      name = beginnings.findLast((words) => this.isPlayed(words)) ?? beginnings.at(-1) ?? null;
+      if (!name) {
+        this.send(speaker, { type: 'unknown', name: text.split(' ')[0]!.slice(0, 16) });
+        return;
+      }
+      text = text.slice(name.length).trim();
+      if (!text) return;
+    }
+    const listener = this.roster.get(name.toLowerCase());
+    if (!listener || !this.isPlayed(name)) {
+      this.send(speaker, { type: 'absent', name: listener?.name ?? name });
+      return;
+    }
+    // Whoever is muted is not told so.
+    this.send(speaker, { type: 'told', name: listener.name, text });
+    const heard = !hasMuted(listener, speaker);
+    if (heard) this.send(listener, { type: 'tell', name: speaker.name, text });
+    this.log(speaker, text, listener.name, heard ? [speaker.id, listener.id] : [speaker.id]);
+  }
+
+  private isPlayed(name: string): boolean {
+    const character = this.roster.get(name.toLowerCase());
+    return character !== undefined && this.present.has(character.id) && character.lingerUntil === null;
+  }
+
+  private log({ id, name, tile: { x, y } }: Character, text: string, receiver: string | null, heard: number[]): void {
+    this.lines.push({ speaker: id, name, x, y, receiver, text, heard });
+  }
+
+  /** What was said since the last call. */
+  takeLines(): ChatLine[] {
+    const { lines } = this;
+    this.lines = [];
+    return lines;
+  }
+
+  /** Says something to everyone in hearing range. The text must be clean and short enough already. */
+  say(id: number, text: string): void {
+    const speaker = this.present.get(id);
+    if (!speaker || !this.maySpeak(speaker)) return;
+    const understood: number[] = [];
     for (const listener of [speaker, ...speaker.known]) {
       const away = Math.max(
         Math.abs(listener.tile.x - speaker.tile.x), Math.abs(listener.tile.y - speaker.tile.y),
       );
-      if (away > HEARING_RANGE) continue;
+      if (away > HEARING_RANGE || hasMuted(listener, speaker)) continue;
       const heard = speaker.health > 0 || listener.health === 0;
+      if (heard) understood.push(listener.id);
       this.send(listener, { type: 'say', id, text: heard ? text : GHOSTLY });
     }
+    this.log(speaker, text, null, understood);
   }
 
   /** A character tries something. Returns whether it succeeds, and tells the player what it learned. */
@@ -484,7 +622,7 @@ export class Simulation {
     this.changed.clear();
     const { items, removed, gold } = this.items.takeChanges();
     return {
-      time: this.time, characters, items, removedItems: removed, resources: this.resources.takeChanges(), gold,
+      time: this.time, characters, removedCharacters: this.removed.splice(0), items, removedItems: removed, resources: this.resources.takeChanges(), gold,
     };
   }
 
@@ -1085,13 +1223,17 @@ export class Simulation {
     const { trade } = character;
     if (trade && trade.sides.some((side) => side.character === other) && other !== character) {
       if (trade.open || trade.sides[0].character === character) return;
+      if (this.closing) {
+        this.refuse(character, 'restarting');
+        return;
+      }
       trade.open = true;
       this.tellTrade(trade);
       return;
     }
-    const reason = !other || !character.known.has(other) || other.lingerUntil !== null ? 'absent'
+    const reason = this.closing ? 'restarting' : !other || !character.known.has(other) || other.lingerUntil !== null ? 'absent'
       : other.health === 0 ? 'dead'
-      : trade || other.trade ? 'trading'
+      : trade || other.trade || hasMuted(other, character) ? 'trading' // the muted are not told
       : !canReach(this.map, character.tile, other.tile) ? 'far'
       : this.now < character.askAfter ? 'soon' : null;
     if (reason) {
@@ -1616,6 +1758,10 @@ function isMonster(fighter: Fighter): fighter is Monster {
   return 'kind' in fighter;
 }
 
+function hasMuted(listener: Character, speaker: Character): boolean {
+  return speaker.account !== null && listener.muted.has(speaker.account);
+}
+
 /** What everyone in view of a newcomer is told, and a newcomer about everyone in view. */
 function arrival(who: Fighter): ServerMessage & { type: 'enter' } {
   if (isMonster(who)) {
@@ -1631,7 +1777,7 @@ function atRest() {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
     open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, foughtAt: -Infinity, toldNoArrows: false,
-    healing: null, healer: null,
+    healing: null, healer: null, muted: new Set<number>(),
   };
 }
 
@@ -1640,6 +1786,6 @@ function describe({ id, name, tint, direction, tile }: Character): CharacterView
 }
 
 function record(character: Character): CharacterRecord {
-  const { template, skills, attributes, health } = character;
-  return { ...describe(character), template, health, skills: { ...skills }, attributes: { ...attributes } };
+  const { template, skills, attributes, health, account } = character;
+  return { ...describe(character), account, template, health, skills: { ...skills }, attributes: { ...attributes } };
 }

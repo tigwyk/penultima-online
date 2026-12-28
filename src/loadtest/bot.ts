@@ -1,6 +1,7 @@
 import { WebSocket } from 'ws';
 import { Walker, type Step } from '../client/walker.ts';
 import { Life, placeAt, type Place, type Work } from './life.ts';
+import { testCookie } from '../server/test-sessions.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
@@ -77,7 +78,7 @@ export class Bot {
   }
 
   private connect(): WebSocket {
-    const socket = new WebSocket(this.url, { origin: 'http://loadtest' });
+    const socket = new WebSocket(this.url, { origin: 'http://loadtest', headers: { cookie: testCookie(this.name) } });
     socket.on('open', () => this.send({ type: 'login', name: this.name, choice: this.life ? { tint: 0, template: this.life.role === 'worker' ? 'smith' : this.life.role } : randomChoice() }));
     let problem = '';
     socket.on('error', (error) => { problem = ` after ${error.message}`; }); // a close always follows

@@ -34,7 +34,7 @@ To sign in, type any email address. On this machine nothing is sent: the link ap
 
 `/health` says how the server is doing. A second one waits until the first has stopped.
 
-On Railway (project `penultima-online`): `npm run pack` gathers what the host needs in `.deploy/`, and `npx @railway/cli up .deploy --path-as-root --no-gitignore --service game` uploads it. Announce a restart on the admin page first. `/health` waits until the old server has saved and stopped.
+On Railway (project `penultima-online`): `npm run pack` gathers what the host needs in `.deploy/`, and `npx @railway/cli up .deploy --path-as-root --no-gitignore --service "Penultima Game Server"` uploads it. Announce a restart on the admin page first. `/health` waits until the old server has saved and stopped.
 
 `npm run backup` copies the live world into `backups/` and proves that the copy can be restored. The Windows task "Penultima Online backup" runs it every day at noon through `scripts/daily-backup.ps1`, or as soon as the computer is on again, and shows a message if it fails. Copies older than a month are deleted, as the privacy page promises; do the same with those you keep elsewhere. Keep copies somewhere besides this computer. They hold players' addresses and everything said: never share them.
 

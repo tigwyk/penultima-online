@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { WEAPONS } from '../shared/combat.ts';
 import { isCraftable, makesOf, recipeOf, recycled } from '../shared/crafting.ts';
-import { ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place } from '../shared/items.ts';
+import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place } from '../shared/items.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { rankOf } from '../shared/materials.ts';
 import { strideOf, type MonsterKind } from '../shared/monsters.ts';
@@ -59,6 +59,7 @@ const SHEETS = {
   bear: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   shopkeeper: { idle: 'Idle' },
   healer: { idle: 'Idle' },
+  banker: { idle: 'Idle' },
 } as const;
 type Look = keyof typeof SHEETS;
 type Sheet = 'idle' | 'walk' | 'run' | 'strike' | 'shoot' | 'die' | 'lie';
@@ -96,6 +97,7 @@ const REFUSALS: Record<Refusal, string> = {
   gone: 'That is no longer there.',
   far: 'That is too far away.',
   full: 'There is no room for that.',
+  bankFull: `There is no room for that. Your bank box holds ${BANK_ITEMS} items, counting what is inside bags.`,
   busy: 'You are moving things too fast.',
   inside: 'A bag cannot go inside itself.',
   deep: 'There are too many bags inside each other already.',
@@ -489,6 +491,7 @@ export class WorldScene extends Phaser.Scene {
     this.avatar = this.addFigure('player');
     this.addResident('shopkeeper');
     this.addResident('healer');
+    this.addResident('banker');
 
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,SHIFT', false) as typeof this.keys;
     this.setTyping(this.typing);
@@ -577,7 +580,7 @@ export class WorldScene extends Phaser.Scene {
       },
       residentUnder: (screen) => {
         const point = worldAt(screen);
-        return (['shopkeeper', 'healer'] as const)
+        return (['shopkeeper', 'healer', 'banker'] as const)
           .find((who) => this.residentAtHand(who) && isOnPerson(point, tileToScreen(this.map[who]!))) ?? null;
       },
       residentAtHand: (who) => this.residentAtHand(who),
@@ -779,7 +782,7 @@ export class WorldScene extends Phaser.Scene {
 
   /** Whether the character may be unable to walk after a move, so that walking on must wait for the answer. */
   private mayOverload({ id, amount, to }: ClientMessage & { type: 'move' }): boolean {
-    if (to.in === 'ground') return false;
+    if (to.in === 'ground' || to.in === 'bank') return false;
     const item = this.items.get(id)?.item ?? this.inventory.get(id);
     // What is in a bag, and so its weight, is not known here.
     return !item || kindOf(item).bag === true

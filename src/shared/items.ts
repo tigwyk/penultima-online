@@ -105,6 +105,10 @@ export function newDurability(kind: ItemKind, exceptional: boolean, material?: M
 export const MAX_STACK = 60_000;
 /** How many items, counting a stack as one, fit in a backpack or bag. */
 export const MAX_ITEMS = 125;
+/** How many fit in a bank box, also counting what is inside its bags. */
+export const BANK_ITEMS = 60;
+/** What a bank box is called where bags are opened and closed. No item has this id. */
+export const BANK_BOX = 0;
 /** How many bags can be inside each other. */
 export const MAX_NESTING = 5;
 /** The inside of a backpack or bag, in pixels. Items are squares of `ITEM_SIZE`. */
@@ -121,6 +125,8 @@ export type Place =
   | ({ in: 'ground' } & Position)
   /** The backpack of a character. */
   | ({ in: 'pack'; owner: number } & Point)
+  /** The bank box of a character. */
+  | ({ in: 'bank'; owner: number } & Point)
   | ({ in: 'bag'; bag: number } & Point)
   | { in: 'worn'; owner: number; slot: Slot };
 
@@ -155,7 +161,7 @@ export interface ItemView {
 /** Where a player wants an item. A container without a spot means wherever there is room in it. */
 export type Destination =
   | ({ in: 'ground' } & Point)
-  | { in: 'pack'; at: Point | null }
+  | { in: 'pack' | 'bank'; at: Point | null }
   | { in: 'bag'; id: number; at: Point | null }
   /** Added to another stack in a container. */
   | { in: 'stack'; id: number }

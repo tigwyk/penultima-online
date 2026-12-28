@@ -54,6 +54,14 @@ _Avoid_: Auction house, shopkeeper, merchant
 A figure of the game itself that sells basic goods and buys materials and crafted goods at fixed prices, in a town.
 _Avoid_: Vendor, merchant
 
+**Bank Box**:
+What one character keeps at the bank: safe from death, weighing nothing, and open to nobody else.
+_Avoid_: Vault, stash, storage
+
+**Banker**:
+A figure of the game itself, in a town, beside whom a character can open its bank box.
+_Avoid_: Teller, clerk
+
 **Trade**:
 An exchange between two players who stand close together, in which everything offered changes hands at once after both have accepted.
 _Avoid_: Barter, deal, sale

@@ -51,7 +51,7 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer` or `monsters`. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker` or `monsters`. */
   kind: string;
   /** How many live there. Only for `monsters`, whose name is what lives there. */
   limit?: number;
@@ -70,6 +70,7 @@ export interface Ground extends Terrain {
   /** Where the shopkeeper stands, if there is one. */
   readonly shopkeeper: Point | null;
   readonly healer: Point | null;
+  readonly banker: Point | null;
   readonly spawnAreas: readonly SpawnArea[];
   buildingAt(tile: Point): { name: string } | null;
   /** What can be worked on at a tile. */
@@ -95,6 +96,7 @@ export class WorldMap implements Ground {
   readonly spawn: Rect;
   readonly shopkeeper: Point | null;
   readonly healer: Point | null;
+  readonly banker: Point | null;
   readonly spawnAreas: readonly SpawnArea[];
   readonly areas: readonly Area[];
   readonly layers: readonly Layer[];
@@ -159,7 +161,8 @@ export class WorldMap implements Ground {
     }
     this.shopkeeper = areas.find((area) => area.kind === 'shopkeeper') ?? null;
     this.healer = areas.find((area) => area.kind === 'healer') ?? null;
-    for (const who of ['shopkeeper', 'healer'] as const) {
+    this.banker = areas.find((area) => area.kind === 'banker') ?? null;
+    for (const who of ['shopkeeper', 'healer', 'banker'] as const) {
       if (this[who] && !this.isOpen(this[who])) throw new Error(`Something stands where the ${who} is`);
     }
     this.spawnAreas = areas.filter((area) => area.kind === 'monsters').map(({ name, limit, x, y, width, height }) => {

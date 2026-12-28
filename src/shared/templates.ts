@@ -51,6 +51,7 @@ export const FIRST_STEPS = {
   weave: { what: 'Weave cloth for bandages', how: 'Sheep graze 20 steps down and left of the square and leave wool. Double-click the loom in the workshop, across the road from the smithy.' },
   bandage: { what: 'Bandage your wounds', how: 'Press H when you are hurt. The shopkeeper sells more bandages.' },
   shop: { what: 'Visit the shop', how: 'It is to the right of the square. Click the shopkeeper.' },
+  bank: { what: 'Visit the bank', how: 'It is up and right of the square. Click the banker. What you put in your bank box stays yours when you die.' },
 } as const satisfies Record<string, { what: string; how: string }>;
 export type FirstStep = keyof typeof FIRST_STEPS;
 
@@ -97,7 +98,7 @@ const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; 
   },
 };
 
-const STEPS_FOR_ALL: readonly FirstStep[] = ['greet', 'bandage', 'shop'];
+const STEPS_FOR_ALL: readonly FirstStep[] = ['greet', 'bandage', 'shop', 'bank'];
 
 /** What a new character with these skills has. Two of them do not give it two shields. */
 export function gearOf(skills: Start['skills']): (readonly [ItemKind, number])[] {

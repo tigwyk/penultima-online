@@ -20,14 +20,14 @@ import { createTestDatabase } from '../server/test-database.ts';
 import { character } from '../server/test-people.ts';
 import { createSessions } from '../server/test-sessions.ts';
 import { recycled } from '../shared/crafting.ts';
-import { ITEM_KINDS, type ItemKind } from '../shared/items.ts';
+import { BANK_ITEMS, ITEM_KINDS, type ItemKind } from '../shared/items.ts';
 import { tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
 import { findTown, newTally } from './life.ts';
 import { Players, botName, huntingGrounds, spreadOut } from './run.ts';
 
 const TRADERS = 20;
-/** Of the others, a third lives by the forge, a third at the shop and a third on the square. */
+/** Of the others, a quarter lives by the forge, a quarter at the shop, a quarter at the bank and a quarter on the square. */
 const BOTS = 140;
 /** Besides those: warriors among skeletons, most of them about to die. The last are ghosts at the healer's. */
 const FIGHTERS = 80;
@@ -45,12 +45,12 @@ const map = await loadMap();
 const open = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile));
 const square = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
 const town = findTown(map);
-const STARTS = ['smithy', 'shop', 'home'] as const;
+const STARTS = ['smithy', 'shop', 'home', 'bank'] as const;
 const homes = [
   // Where no monster comes.
   ...spreadOut(map, square, 100).filter((home) => map.spawnAreas.every((area) => tilesIn(area).every((tile) => distance(tile, home) > 25)))
     .slice(0, TRADERS / 2).flatMap((home) => [home, home]),
-  ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square][i % 3]!),
+  ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square, town.bank.tile][i % 4]!),
   ...huntingGrounds(map, square, FIGHTERS - GHOSTS),
   ...Array.from({ length: GHOSTS }, () => town.healer.tile),
 ];
@@ -119,6 +119,7 @@ try {
   let before = '';
   let exchanged = 0;
   let recycledSteel = 0;
+  let banked = 0;
   const returned = new Set<number>(Array.from({ length: GHOSTS }, (_, i) => ALL - i));
   const died = new Set<number>();
 
@@ -131,7 +132,7 @@ try {
         restless: false, arrive: false,
         work: (i) => ({
           town, tally,
-          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i < BOTS ? { start: STARTS[(i - TRADERS) % 3]! } : { role: 'warrior' as const }),
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : { role: 'warrior' as const }),
         }),
       });
       // Long enough, now and then, to get far on the way to the healer.
@@ -165,7 +166,12 @@ try {
         OR (owner IS NOT NULL AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.id = i.owner))
         OR (owner IS NOT NULL AND bag IS NOT NULL) OR (owner IS NULL AND bag IS NULL AND expires IS NULL)
         OR amount < 1`);
-    const [equipped] = await query<{ count: number }>('SELECT count(*)::int AS count FROM items i JOIN characters c ON c.id = i.owner WHERE c.health = 0');
+    const [equipped] = await query<{ count: number }>('SELECT count(*)::int AS count FROM items i JOIN characters c ON c.id = i.owner WHERE c.health = 0 AND NOT i.banked');
+    const [boxes] = await query<{ most: number; all: number }>(`
+      WITH RECURSIVE box AS (SELECT id, owner FROM items WHERE banked UNION ALL SELECT i.id, box.owner FROM items i JOIN box ON i.bag = box.id)
+      SELECT coalesce(max(count), 0)::int AS most, coalesce(sum(count), 0)::int AS all FROM (SELECT count(*) AS count FROM box GROUP BY owner) boxes`);
+    banked = boxes!.all;
+    if (boxes!.most > BANK_ITEMS) problems.push(`Kill ${kill}: a bank box holds ${boxes!.most} items`);
     check('things that ghosts have', equipped!.count, 0);
     check('items in no place or in two', lost!.count, 0);
     // Whose bow is where: with the living, or in a corpse of the dead and of those who have not come back for it.
@@ -192,6 +198,8 @@ try {
   }
   if (kills > 5 && exchanged < kills / 4) problems.push(`Saved armour changed hands between only ${exchanged} kills`);
   console.log(`Ingots from recycled rapiers in the end: ${recycledSteel}`);
+  console.log(`Items in bank boxes in the end: ${banked}`);
+  if (kills > 5 && banked === 0) problems.push('Nothing was saved in a bank box');
   if (kills > 5 && recycledSteel === 0) problems.push('No recycling was saved');
   if (kills > 5 && died.size < 10) problems.push(`Only ${died.size} fighters died`);
 } finally {

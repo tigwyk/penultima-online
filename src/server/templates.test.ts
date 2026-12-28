@@ -49,11 +49,11 @@ test('whoever starts with a craft, however little of it, can make something at o
 test('a newcomer is told to gather materials before making something of them', () => {
   const none = noSkills();
   expect(firstStepsFor({ ...none, mining: 500, lumberjacking: 200, blacksmithing: 500 }))
-    .toEqual(['greet', 'mine', 'chop', 'smelt', 'smith', 'bandage', 'shop']);
-  expect(firstStepsFor({ ...none, tinkering: 500 })).toEqual(['greet', 'tinker', 'bandage', 'shop']);
-  expect(firstStepsFor({ ...none, carpentry: 500 })).toEqual(['greet', 'carve', 'bandage', 'shop']);
-  expect(firstStepsFor({ ...none, tailoring: 500 })).toEqual(['greet', 'sew', 'weave', 'bandage', 'shop']);
-  expect(firstStepsFor(none)).toEqual(['greet', 'bandage', 'shop']);
+    .toEqual(['greet', 'mine', 'chop', 'smelt', 'smith', 'bandage', 'shop', 'bank']);
+  expect(firstStepsFor({ ...none, tinkering: 500 })).toEqual(['greet', 'tinker', 'bandage', 'shop', 'bank']);
+  expect(firstStepsFor({ ...none, carpentry: 500 })).toEqual(['greet', 'carve', 'bandage', 'shop', 'bank']);
+  expect(firstStepsFor({ ...none, tailoring: 500 })).toEqual(['greet', 'sew', 'weave', 'bandage', 'shop', 'bank']);
+  expect(firstStepsFor(none)).toEqual(['greet', 'bandage', 'shop', 'bank']);
 });
 
 test('a start put together by the player counts, with gear for its skills', () => {
@@ -72,7 +72,7 @@ test('several ways to fight give all weapons but only one shield', () => {
   expect(gearOf({ parrying: 50 })).toEqual([['gold', 100], ['shield', 1]]);
   expect(gearOf({ swordsmanship: 50, parrying: 50 })).toEqual([['gold', 100], ['sword', 1], ['shield', 1]]);
   expect(gearOf({ blacksmithing: 50, tinkering: 50 }).filter(([kind]) => kind === 'ingot')).toHaveLength(2);
-  expect(firstStepsFor({ ...noSkills(), fencing: 500 })).toEqual(['greet', 'holdDagger', 'fight', 'loot', 'bandage', 'shop']);
+  expect(firstStepsFor({ ...noSkills(), fencing: 500 })).toEqual(['greet', 'holdDagger', 'fight', 'loot', 'bandage', 'shop', 'bank']);
 });
 
 test('choosing again changes nothing and gives no second set of gear', () => {

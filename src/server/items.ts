@@ -26,6 +26,8 @@ export interface ItemRecord {
   /** Null or missing when it is plain. */
   material?: Material | null;
   corpse?: CorpseRecord | null;
+  /** Whether it is directly in the bank box of its owner. */
+  banked?: boolean;
 }
 
 export interface CorpseRecord extends Corpse {
@@ -54,7 +56,7 @@ export interface GoldRecord extends Cause {
   amount: number;
 }
 
-/** Everything directly in a bag, or carried and worn by a character. */
+/** Everything directly in a bag or bank box, or carried and worn by a character. */
 interface Contents {
   items: Set<Item>;
   /** Including what is in bags inside. */
@@ -74,6 +76,8 @@ export class Items {
   private readonly byId = new Map<number, Item>();
   private readonly byTile = new Map<number, Set<Item>>();
   private readonly byOwner = new Map<number, Contents>();
+  /** What is in bank boxes, apart from the rest, so that it weighs nothing and does not go into a corpse. */
+  private readonly byBank = new Map<number, Contents>();
   private readonly byBag = new Map<number, Contents>();
   /** Those on the ground, by how long they may lie there, the first to vanish first. New ones go last. */
   private readonly aging = new Map<number, Set<Item>>();
@@ -119,6 +123,11 @@ export class Items {
     return this.byOwner.get(owner)?.items ?? NOTHING;
   }
 
+  /** What is directly in the bank box of a character. */
+  inBank(owner: number): ReadonlySet<Item> {
+    return this.byBank.get(owner)?.items ?? NOTHING;
+  }
+
   inBag(bag: number): ReadonlySet<Item> {
     return this.byBag.get(bag)?.items ?? NOTHING;
   }
@@ -161,6 +170,13 @@ export class Items {
     let deepest = 0;
     for (const inside of this.inBag(item.id)) deepest = Math.max(deepest, this.nesting(inside));
     return 1 + deepest;
+  }
+
+  /** How many items these are, with all that is inside their bags. */
+  count(items: Iterable<Item>): number {
+    let count = 0;
+    for (const item of items) count += 1 + this.count(this.inBag(item.id));
+    return count;
   }
 
   /** Only gold needs a cause, here and below. */
@@ -243,7 +259,7 @@ export class Items {
   /** Destroys what a character has, and its corpses with what is left in them. */
   removeAllOf(character: number, time: number): void {
     const corpses = [...this.aging.get(CORPSE_MS.person) ?? []].filter(({ corpse }) => corpse!.owner === character);
-    for (const item of [...this.ownedBy(character), ...corpses]) this.destroy(item, time, { who: character, reason: 'deleted' });
+    for (const item of [...this.ownedBy(character), ...this.inBank(character), ...corpses]) this.destroy(item, time, { who: character, reason: 'deleted' });
   }
 
   /** Replaces a name wherever items show it. */
@@ -362,7 +378,8 @@ export class Items {
   }
 
   private contentsOf(place: Exclude<Place, { in: 'ground' }>): [Map<number, Contents>, number] {
-    return place.in === 'bag' ? [this.byBag, place.bag] : [this.byOwner, place.owner];
+    if (place.in === 'bag') return [this.byBag, place.bag];
+    return [place.in === 'bank' ? this.byBank : this.byOwner, place.owner];
   }
 
   private weigh(item: Item): number {
@@ -388,9 +405,10 @@ function tileKey({ x, y }: Point): number {
   return y * 2 ** 20 + x;
 }
 
-function placeOf({ owner, bag, slot, x, y, z }: ItemRecord): Place {
+function placeOf({ owner, bag, slot, x, y, z, banked }: ItemRecord): Place {
   if (bag !== null) return { in: 'bag', bag, x, y };
   if (owner === null) return { in: 'ground', x, y, z };
+  if (banked) return { in: 'bank', owner, x, y };
   return slot === null ? { in: 'pack', owner, x, y } : { in: 'worn', owner, slot };
 }
 
@@ -404,7 +422,7 @@ function record({ id, kind, amount, place, expires, maker, material, durability,
   return {
     id, kind, amount, expires, maker: maker ?? null, material: material ?? null,
     durability: durability ?? null, maximum: maximum ?? null, corpse: corpse ?? null,
-    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0,
+    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank',
     ...withoutKind(place),
   };
 }

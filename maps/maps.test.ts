@@ -20,7 +20,7 @@ test('in the committed map every town building can be reached from every startin
   const reached = (tile: { x: number; y: number }) => distances[tile.y * map.size + tile.x]! >= 0;
   expect(starts.every(reached)).toBe(true);
   const buildings = map.areas.filter((area) => area.kind === 'building');
-  expect(buildings.map((area) => area.name).sort()).toEqual(['healer', 'inn', 'shop', 'smithy', 'workshop']);
+  expect(buildings.map((area) => area.name).sort()).toEqual(['bank', 'healer', 'inn', 'shop', 'smithy', 'workshop']);
   for (const building of buildings) {
     const open = tilesIn(building).filter((tile) => map.isOpen(tile));
     expect(open.length, building.name).toBeGreaterThan(5);
@@ -122,6 +122,13 @@ test('the healer can be reached by a ghost at the door', async () => {
   const map = await loadMap();
   expect(map.buildingAt(map.healer!)?.name).toBe('healer');
   expect(canReach(map, { x: 139, y: 122 }, map.healer!, SHOP_REACH)).toBe(true);
+});
+
+test('the banker stands in the bank and can be reached from its door', async () => {
+  const map = await loadMap();
+  expect(map.buildingAt(map.banker!)?.name).toBe('bank');
+  expect(canReach(map, { x: 132, y: 119 }, map.banker!, SHOP_REACH)).toBe(true);
+  expect(canReach(map, { x: 132, y: 115 }, map.banker!, SHOP_REACH)).toBe(false); // behind the back wall
 });
 
 test('the shopkeeper stands in the shop and can be reached from its door', async () => {

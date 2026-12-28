@@ -67,14 +67,16 @@ const saved = async () => (await other.query<CharacterRecord>(
   'SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, locks, health FROM characters ORDER BY id',
 )).rows;
 
-test('metals and what areas hold are saved, and what is older than both still loads', async () => {
+test('metals, what areas hold and what is in the bank are saved, and what is older than all these still loads', async () => {
   const shard = await ShardDatabase.open(database.url);
   const world = { time: 0, ...people(['Ann']), removedItems: [], gold: [] };
   const resources = [{ x: 1, y: 2, source: 'rock' as const, full: 5, holds: 'silver' as const }];
   await shard.save({ ...world, items: world.items.map((one) => ({ ...one, material: one.kind === 'sword' ? 'copper' as const : null })), resources });
   await other.query(`INSERT INTO resources (x, y, source, "full") VALUES (3, 4, 'rock', 6)`);
   await other.query(`INSERT INTO items (id, kind, amount, owner, x, y, z) VALUES (900, 'ore', 3, 1, 0, 0, 0)`);
+  await shard.save({ ...world, characters: [], resources: [], items: [{ ...world.items[0]!, id: 901, banked: true }] });
   const loaded = await shard.load();
+  expect(loaded.items.filter(({ banked }) => banked).map(({ id, owner, slot }) => [id, owner, slot])).toEqual([[901, 1, null]]);
   expect(loaded.items.filter(({ material }) => material).map(({ kind, material }) => [kind, material])).toEqual([['sword', 'copper']]);
   expect(loaded.items.find(({ id }) => id === 900)).toMatchObject({ kind: 'ore', material: null });
   expect(loaded.resources).toEqual(expect.arrayContaining([...resources, { x: 3, y: 4, source: 'rock', full: 6, holds: null }]));
@@ -245,7 +247,7 @@ test('a character whose tile was built over is moved to the starting area', asyn
 });
 
 const savedItems = async () => (await other.query<ItemRecord>(
-  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse FROM items ORDER BY id',
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked FROM items ORDER BY id',
 )).rows;
 
 test('items stay where they were after a restart, and their time on the ground carries on', async () => {

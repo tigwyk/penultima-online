@@ -4,7 +4,7 @@ import {
   RECIPES, choicesFor, craftChances, isCraftable, makesOf, materialsOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need,
 } from '../shared/crafting.ts';
 import {
-  EXCEPTIONAL_DURABILITY, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, countLabel, effectOf, itemDetails, itemLabel, kindOf, nameOf, stacksWith, type Destination, type ItemKind, type ItemView,
+  BANK_BOX, EXCEPTIONAL_DURABILITY, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, countLabel, effectOf, itemDetails, itemLabel, kindOf, nameOf, stacksWith, type Destination, type ItemKind, type ItemView,
   type Corpse, type Slot,
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
@@ -34,7 +34,7 @@ export interface Person {
 }
 
 /** Those who are always there and answer a click. */
-export type Resident = 'shopkeeper' | 'healer';
+export type Resident = 'shopkeeper' | 'healer' | 'banker';
 
 /** Where a dragged item can go: also into a trade, with the person it was dropped on if that is how. */
 type Goal = Destination | { in: 'offer'; person?: Person };
@@ -106,6 +106,11 @@ interface Drag {
  * by mouse and keyboard. Nothing moves here until the server says so: a drag only shows a picture, and
  * dropping it only asks.
  */
+/** Which of the opened bags something is directly in, if any. */
+function bagOf(place: ItemView['place']): number | null {
+  return place.in === 'bag' ? place.bag : place.in === 'bank' ? BANK_BOX : null;
+}
+
 export class Inventory {
   private readonly tip = $('#tip');
   private readonly dialog = $<HTMLDialogElement>('#split');
@@ -246,6 +251,7 @@ export class Inventory {
     }, { signal });
     canvas.addEventListener('click', () => {
       if (this.hailing === 'shopkeeper') this.openShop();
+      else if (this.hailing === 'banker') this.send({ type: 'open', id: BANK_BOX });
       else if (this.hailing) this.send({ type: 'healer' });
       this.hailing = null;
     }, { signal });
@@ -341,16 +347,16 @@ export class Inventory {
   /** Bags and corpses that had nothing in them when they were closed. */
   private readonly emptied = new Set<number>();
 
-  /** Shows the inside of a bag, or of a corpse. */
+  /** Shows the inside of a bag, of a corpse or of the bank box. */
   opened(id: number, items: ItemView[], corpse?: Corpse): void {
     this.forgetInside(id);
     let bag = this.bags.get(id);
     if (!bag) {
-      bag = this.addContainer(corpse ? `Corpse of ${corpse.name}` : 'Bag', () => {
+      bag = this.addContainer(corpse ? `Corpse of ${corpse.name}` : id === BANK_BOX ? 'Bank box' : 'Bag', () => {
         this.closed(id);
         this.send({ type: 'close', id });
       });
-      if (!corpse) bag.element.classList.add('bag');
+      if (!corpse && id !== BANK_BOX) bag.element.classList.add('bag');
       const step = this.bags.size % 6;
       bag.moveTo(300 + step * 28, 130 + step * 28);
       this.bags.set(id, bag);
@@ -366,6 +372,7 @@ export class Inventory {
     }
     bag.raise();
     for (const item of items) this.show(item);
+    if (id === BANK_BOX) this.firstSteps.did('bank');
   }
 
   closed(id: number): void {
@@ -430,6 +437,7 @@ export class Inventory {
     else if (item) this.showTip(item, pointer!.at);
     else if (person) this.showText(person.ghost ? `The ghost of ${person.name}` : `${person.name}. Right-click to trade.`, pointer!.at);
     else if (resident === 'healer') this.showText('The healer. Click to be brought back to life.', pointer!.at);
+    else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (this.drag || pointer?.target === this.canvas) this.tip.hidden = true;
   }
 
@@ -477,12 +485,13 @@ export class Inventory {
   private parentOf({ place }: ItemView): HTMLElement | null {
     if (place.in === 'worn') return this.slots[place.slot];
     if (place.in === 'pack') return this.pack.content;
-    return place.in === 'bag' ? this.bags.get(place.bag)?.content ?? null : null;
+    const bag = bagOf(place);
+    return bag === null ? null : this.bags.get(bag)?.content ?? null;
   }
 
   private forgetInside(bag: number): void {
     for (const { item } of [...this.items.values()]) {
-      if (item.place.in === 'bag' && item.place.bag === bag) this.remove(item.id);
+      if (bagOf(item.place) === bag) this.remove(item.id);
     }
   }
 
@@ -903,7 +912,9 @@ export class Inventory {
     if (this.worn.element.contains(target)) return { in: 'worn' };
     if (this.pack.content.contains(target)) return { in: 'pack', at: spotIn(this.pack.content, screen, grip) };
     for (const [id, { content }] of this.bags) {
-      if (content.contains(target)) return { in: 'bag', id, at: spotIn(content, screen, grip) };
+      if (!content.contains(target)) continue;
+      const spot = spotIn(content, screen, grip);
+      return id === BANK_BOX ? { in: 'bank', at: spot } : { in: 'bag', id, at: spot };
     }
     return null;
   }
@@ -933,7 +944,7 @@ export class Inventory {
 
   private offer(item: ItemView, amount: number, person?: Person): void {
     const { current } = this.trade;
-    if (item.place.in === 'ground') this.ground.notice('Pick it up first.');
+    if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
     else if (current?.state === 'open' && (!person || person.id === current.id)) {
       this.send({ type: 'offer', id: item.id, amount });
     } else if (person) {
@@ -1027,7 +1038,7 @@ export class Inventory {
   private use(item: ItemView, byKeyboard = false): void {
     const place = item.kind === 'bandage' ? 'person' : useOf(item)?.at;
     this.aiming = null;
-    if (place && item.place.in === 'ground') this.ground.notice('Pick it up first.');
+    if (place && (item.place.in === 'ground' || item.place.in === 'bank')) this.ground.notice('Take it into your backpack first.');
     else if (place === 'person' && byKeyboard) this.bandage(this.ground.personAtHand()?.id ?? this.ground.ownId());
     else if (place === 'person') {
       this.aiming = { tool: item, at: place };
@@ -1040,7 +1051,7 @@ export class Inventory {
       this.aiming = { tool: item, at: place };
       this.ground.notice(`Click a ${place} next to you. Escape cancels.`);
     } else if (item.kind === 'sewingkit') {
-      if (item.place.in === 'ground') this.ground.notice('Pick it up first.');
+      if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
       else this.openCraft('anywhere');
     } else if (kindOf(item).bag) this.send({ type: 'open', id: item.id });
     else if (item.place.in === 'worn') this.move(item, 1, { in: 'pack', at: null });
@@ -1101,7 +1112,8 @@ export class Inventory {
         else if (station) this.openCraft(station);
         else if (this.ground.residentAtHand('shopkeeper')) this.openShop();
         else if (this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
-        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper or the healer.');
+        else if (this.ground.residentAtHand('banker')) this.send({ type: 'open', id: BANK_BOX });
+        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer or the banker.');
         break;
       }
       case 'r': {

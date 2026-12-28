@@ -49,21 +49,21 @@ const refused = (reason: string) => [{ type: 'refused', reason }];
 const sum = (log: GoldRecord[]) => log.reduce((total, { amount }) => total + amount, 0);
 
 test('gold and goods change hands together, and the log says who, why and how much', () => {
-  const { buy, sell, count, log } = world([item(1, 'gold', { amount: 100 }), item(2, 'ingot', { amount: 8 })]);
-  expect(buy('pickaxe')).toEqual([{ type: 'bought', kind: 'pickaxe', amount: 1, gold: 50 }]);
+  const { buy, sell, count, log } = world([item(1, 'gold', { amount: 80 }), item(2, 'ingot', { amount: 8 })]);
+  expect(buy('pickaxe')).toEqual([{ type: 'bought', kind: 'pickaxe', amount: 1, gold: 30 }]);
   expect(buy('arrow', 246)).toEqual([{ type: 'bought', kind: 'arrow', amount: 246, gold: 50 }]); // the last coin, for one of five
   expect([count('gold'), count('pickaxe'), count('arrow')]).toEqual([0, 1, 246]);
   expect(sell(2, 3)).toEqual([{ type: 'sold', kind: 'ingot', amount: 3, gold: 9 }]);
   expect(sell(2, 5)).toEqual([{ type: 'sold', kind: 'ingot', amount: 5, gold: 15 }]);
   expect([count('gold'), count('ingot')]).toEqual([24, 0]);
   expect(log.map(({ who, reason, amount }) => [who, reason, amount])).toEqual([
-    [1, 'purchase', -50], [1, 'purchase', -50], [1, 'sale', 9], [1, 'sale', 15],
+    [1, 'purchase', -30], [1, 'purchase', -50], [1, 'sale', 9], [1, 'sale', 15],
   ]);
 });
 
 test('what cannot be bought or sold changes nothing and says why', () => {
   const { sim, run, buy, sell, contents, log } = world([
-    item(1, 'gold', { amount: 49 }), item(2, 'arrow', { amount: 5 }), item(3, 'ore', { amount: 4 }),
+    item(1, 'gold', { amount: 29 }), item(2, 'arrow', { amount: 5 }), item(3, 'ore', { amount: 4 }),
     item(4, 'sword', { slot: 'right' }), item(5, 'bag'), item(6, 'ore', { bag: 5, owner: null }),
     item(7, 'ore', { owner: 2 }), item(8, 'ore', { owner: null, x: 128, y: 128, expires: 1e9 }),
     item(9, 'gold', { amount: 500, bag: 5, owner: null }), // does not count, or the window would be wrong
@@ -88,11 +88,11 @@ test('a full backpack only takes what stacks or what fits where something left',
     item(1, 'gold', { amount: gold }), item(2, 'ore', { amount: 2 }),
     ...Array.from({ length: MAX_ITEMS - 2 }, (_, i) => item(3 + i, others)),
   ];
-  const { buy, contents } = world(full(51));
+  const { buy, contents } = world(full(31));
   const before = contents();
   expect(buy('pickaxe')).toEqual(refused('full'));
   expect(contents()).toEqual(before);
-  expect(world(full(50)).buy('pickaxe')).toMatchObject([{ type: 'bought' }]); // where the gold was
+  expect(world(full(30)).buy('pickaxe')).toMatchObject([{ type: 'bought' }]); // where the gold was
 
   // More gold than fits on the stack needs a place of its own.
   const rich = world(full(MAX_STACK));
@@ -135,7 +135,7 @@ test('there is no way to earn gold from the shop alone', () => {
       if (back) lower(back.kind, cost(kind) / back.amount);
     }
   }
-  expect([cost('ingot'), cost('log')]).toEqual([15, 20]); // from maces and bows
+  expect([cost('ingot'), cost('log')]).toEqual([44 / 3, 20]); // from axes and bows
   for (const kind of KINDS) {
     const best = offerFor({ kind, durability: newDurability(kind, true) });
     if (best !== null) expect(best, kind).toBeLessThan(cost(kind));

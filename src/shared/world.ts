@@ -42,6 +42,17 @@ function canCross(terrain: Terrain, from: Point, to: Point): boolean {
     && !(terrain.wallsAt(from) & leaving) && !(terrain.wallsAt(to) & entering);
 }
 
+/** How many steps away a character can reach things. */
+const REACH = 2;
+
+/** Whether a character can pick up from or put down on a tile: only where it could walk in two steps. */
+export function canReach(terrain: Terrain, from: Point, to: Point, steps = REACH): boolean {
+  if (from.x === to.x && from.y === to.y) return true;
+  if (Math.max(Math.abs(from.x - to.x), Math.abs(from.y - to.y)) > steps) return false;
+  return STEPS.some((_, i) => canStep(terrain, from, i as Direction)
+    && canReach(terrain, neighbour(from, i as Direction), to, steps - 1));
+}
+
 export function stepDuration(run: boolean): number {
   return run ? RUN_MS : WALK_MS;
 }

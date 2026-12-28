@@ -8,8 +8,10 @@ import { WebSocket } from 'ws';
 import { testMap } from '../shared/test-map.ts';
 import { ShardDatabase, WRITE_TIMEOUT_MS } from './database.ts';
 import { SNAPSHOT_MS, Saver } from './saver.ts';
-import { Simulation, type CharacterRecord } from './simulation.ts';
+import { GROUND_MS, type ItemRecord } from './items.ts';
+import { Simulation, type Changes, type CharacterRecord } from './simulation.ts';
 import { startShard } from './start-shard.ts';
+import { character, people } from './test-people.ts';
 import { createTestDatabase } from './test-database.ts';
 
 const ORIGIN = 'http://game.test';
@@ -30,6 +32,13 @@ afterEach(async () => {
   await database.drop();
 });
 
+/** Saves Ann, who has one of everything, before a server starts. */
+async function seedAnn(): Promise<void> {
+  const seeding = await ShardDatabase.open(database.url);
+  await seeding.save({ time: 0, ...people(['Ann']), removedItems: [] });
+  await seeding.close();
+}
+
 const start = (snapshotMs?: number) => startShard({
   host: '127.0.0.1', port: 0, origins: [ORIGIN], devLogin: true,
   databaseUrl: database.url, map: testMap(), ...(snapshotMs && { snapshotMs }),
@@ -40,14 +49,14 @@ async function play(port: number, name: string) {
   const messages: { type: string }[] = [];
   socket.on('message', (data) => messages.push(...JSON.parse(data.toString())));
   await once(socket, 'open');
-  socket.send(JSON.stringify({ type: 'login', name }));
+  socket.send(JSON.stringify({ type: 'login', name, choice: { tint: 180, template: 'warrior' } }));
   const find = (type: string) => messages.find((message) => message.type === type);
   await expect.poll(() => find('welcome')).toBeTruthy();
   return { welcome: find('welcome')!, send: (message: object) => socket.send(JSON.stringify(message)) };
 }
 
 const saved = async () => (await other.query<CharacterRecord>(
-  'SELECT id, name, tint, x, y, z, direction FROM characters ORDER BY id',
+  'SELECT id, name, tint, x, y, z, direction, template, skills, attributes FROM characters ORDER BY id',
 )).rows;
 
 test('a crash can cost at most a minute', () => {
@@ -87,6 +96,12 @@ test('after a forced kill, everyone is back at one shared, recent moment', async
   expect(ann!.x).toBe(bob!.x);
   expect(ann!.x).toBeLessThanOrEqual(last + 1); // the final report may not have arrived
   expect(ann!.x).toBeGreaterThan(last / 2);
+  const items = await savedItems();
+  const total = (kind: string) => items.filter((item) => item.kind === kind)
+    .reduce((sum, { amount }) => sum + amount, 0);
+  expect([total('gold'), total('bag'), total('sword')]).toEqual([200, 4, 2]);
+  expect(items.find(({ id }) => id === 7)).toMatchObject({ bag: 5, owner: null }); // still in the bag
+  expect(items.length).toBeGreaterThan(20); // the trail
 }, 15_000);
 
 test('a kill during a write leaves the previous snapshot, and the lock is freed', async () => {
@@ -107,7 +122,7 @@ test('a kill during a write leaves the previous snapshot, and the lock is freed'
   await other.query('COMMIT');
   const next = await ShardDatabase.open(database.url);
   expect(before[0]!.x).toBe(before[1]!.x);
-  expect(await next.load()).toEqual(before);
+  expect((await next.load()).characters).toEqual(before);
   await next.close();
 }, 20_000);
 
@@ -153,10 +168,10 @@ test('losing the lock stops the shard without another write', async () => {
 
 test('only one snapshot is written at a time, and later changes go into the next', async () => {
   const sim = new Simulation({ random: () => 0.5, map: testMap() });
-  const ann = sim.join('Ann');
-  const writes: { records: CharacterRecord[]; done: () => void }[] = [];
+  const ann = sim.join('Ann', { tint: 180, template: 'warrior' });
+  const writes: { changes: Changes; done: () => void }[] = [];
   const saver = new Saver(sim, {
-    save: (records) => new Promise((done) => writes.push({ records, done })),
+    save: (changes) => new Promise((done) => writes.push({ changes, done })),
   }, 10);
   await expect.poll(() => writes.length).toBe(1);
   sim.step(ann, 1, true, 0);
@@ -165,19 +180,182 @@ test('only one snapshot is written at a time, and later changes go into the next
   expect(writes).toHaveLength(1);
   writes[0]!.done();
   await expect.poll(() => writes.length).toBe(2);
-  expect(writes.map(({ records }) => records.map(({ x }) => x))).toEqual([[128], [129]]);
+  expect(writes.map(({ changes }) => changes.characters.map(({ x }) => x))).toEqual([[128], [129]]);
   const finished = saver.finish();
   writes[1]!.done();
+  await expect.poll(() => writes.length).toBe(3);
+  writes[2]!.done();
   expect(await finished).toBe(true);
-  expect(writes).toHaveLength(2); // nothing changed since
+  expect(writes[2]!.changes).toMatchObject({ characters: [], items: [], removedItems: [] });
 });
 
 test('a character whose tile was built over is moved to the starting area', async () => {
-  const record: CharacterRecord = { id: 1, name: 'Ann', tint: 5, x: 40, y: 40, z: 0, direction: 1 };
+  const record: CharacterRecord = { ...character(1, 'Ann'), x: 40, y: 40, direction: 1 };
   const sim = new Simulation({
     random: () => 0.5, map: testMap({ blocked: [[40, 40]] }), characters: [record],
   });
   sim.join('Ann');
-  expect(sim.takeChanges()).toEqual([{ ...record, x: 128, y: 128 }]);
-  expect(sim.takeChanges()).toEqual([]);
+  expect(sim.takeChanges().characters).toEqual([{ ...record, x: 128, y: 128 }]);
+  expect(sim.takeChanges().characters).toEqual([]);
+});
+
+const savedItems = async () => (await other.query<ItemRecord>(
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires FROM items ORDER BY id',
+)).rows;
+
+test('items stay where they were after a restart, and their time on the ground carries on', async () => {
+  await seedAnn();
+  const first = await start();
+  const ann = await play(first.port, 'Ann');
+  await sleep(200);
+  ann.send({ type: 'move', id: 1, amount: 30, to: { in: 'ground', x: 129, y: 128 } });
+  ann.send({ type: 'move', id: 2, amount: 50, to: { in: 'pack', at: { x: 7, y: 9 } } });
+  ann.send({ type: 'move', id: 4, amount: 1, to: { in: 'bag', id: 6, at: null } });
+  ann.send({ type: 'move', id: 6, amount: 1, to: { in: 'bag', id: 5, at: { x: 3, y: 4 } } });
+  ann.send({ type: 'move', id: 7, amount: 1, to: { in: 'worn' } });
+  await sleep(300);
+  await first.stop();
+  const before = await savedItems();
+  expect(before.map(({ kind, amount, owner, bag, slot }) => [kind, amount, owner, bag, slot])).toEqual([
+    ['gold', 70, 1, null, null], ['ore', 50, 1, null, null], ['log', 20, 1, null, null],
+    ['pickaxe', 1, null, 6, null], ['bag', 1, 1, null, null], ['bag', 1, null, 5, null],
+    ['sword', 1, 1, null, 'right'], ['shield', 1, 1, null, null], ['bow', 1, 1, null, null],
+    ['armour', 1, 1, null, null], ['gold', 30, null, null, null],
+  ]);
+  expect(before[5]).toMatchObject({ x: 3, y: 4 });
+  expect(before[1]).toMatchObject({ x: 7, y: 9 });
+
+  const database2 = await ShardDatabase.open(database.url);
+  const world = await database2.load();
+  await database2.close();
+  expect(world.items.toSorted((a, b) => a.id - b.id)).toEqual(before);
+  // The clock of the new process starts anywhere; only time in the world counts.
+  const sim = new Simulation({ random: () => 0.5, map: testMap(), ...world });
+  sim.tick(5_000_000);
+  const left = before[10]!.expires! - world.time;
+  expect(left).toBeGreaterThan(GROUND_MS - 5_000);
+  sim.tick(5_000_000 + left - 1);
+  expect(sim.takeChanges().removedItems).toEqual([]);
+  // Not at the exact moment: these are fractions, and rounding can make it a hair too early.
+  sim.tick(5_000_000 + left + 1);
+  expect(sim.takeChanges().removedItems).toEqual([11]);
+  sim.join('Ann');
+  expect(sim.tick(5_000_000 + left + 1).find(({ message }) => message.type === 'load')?.message)
+    .toMatchObject({ weight: 20_300 - 60 }); // without the gold on the ground
+});
+
+test('an item that no longer exists is removed from the database', async () => {
+  await seedAnn();
+  const shard = await start(100);
+  const ann = await play(shard.port, 'Ann');
+  ann.send({ type: 'move', id: 1, amount: 30, to: { in: 'ground', x: 129, y: 128 } });
+  await expect.poll(savedItems).toHaveLength(11);
+  ann.send({ type: 'move', id: 11, amount: 30, to: { in: 'stack', id: 1 } });
+  await expect.poll(savedItems).toHaveLength(10);
+  expect((await savedItems())[0]).toMatchObject({ id: 1, amount: 100, owner: 1 });
+  await shard.stop();
+});
+
+test('failed writes lose no moved or removed item', async () => {
+  const saves: Changes[] = [];
+  let works = false;
+  const sim = new Simulation({ random: () => 0.5, map: testMap(), ...people(['Ann']) });
+  const ann = sim.join('Ann');
+  sim.move(ann, 1, 30, { in: 'ground', x: 129, y: 128 });
+  sim.tick(100);
+  const saver = new Saver(sim, {
+    save: async (changes) => {
+      if (!works) throw new Error('No');
+      saves.push(changes);
+    },
+  }, 10);
+  await expect.poll(() => vi.mocked(console.error).mock.calls.length).toBeGreaterThan(1);
+  sim.move(ann, 11, 30, { in: 'stack', id: 1 });
+  sim.tick(200);
+  works = true;
+  expect(await saver.finish()).toBe(true);
+  expect(saves[0]!.removedItems).toEqual([11]);
+  expect(saves[0]!.items.map(({ id, amount }) => [id, amount]).slice(0, 3)).toEqual([[1, 100]]);
+});
+
+test('worn items that change places between two snapshots are saved', async () => {
+  await seedAnn();
+  const shard = await start(150);
+  const ann = await play(shard.port, 'Ann');
+  const wear = (id: number) => ann.send({ type: 'move', id, amount: 1, to: { in: 'worn' } });
+  const takeOff = (id: number) => ann.send({ type: 'move', id, amount: 1, to: { in: 'pack', at: null } });
+  const worn = async () => (await savedItems()).filter(({ slot }) => slot).map(({ kind }) => kind);
+  wear(9);
+  await expect.poll(worn).toEqual(['bow']);
+  takeOff(9);
+  wear(7);
+  await expect.poll(worn).toEqual(['sword']);
+  takeOff(7);
+  wear(9);
+  await expect.poll(worn).toEqual(['bow']);
+  expect(console.error).not.toHaveBeenCalled();
+  await shard.stop();
+});
+
+test('skills, attributes and gear survive a restart, and the choice is not offered again', async () => {
+  const first = await ShardDatabase.open(database.url);
+  const sim = new Simulation({ random: () => 0, map: testMap(), ...await first.load() });
+  const ann = sim.join('Ann', { tint: 77, template: 'smith' });
+  for (let i = 0; i < 25; i++) sim.useSkill(ann, 'mining', { from: 0, sure: 100 });
+  const before = sim.takeChanges();
+  await first.save(before);
+  // As if a skill had been added to the game after this save.
+  await other.query("UPDATE characters SET skills = skills - 'archery'");
+  await first.close();
+
+  const second = await ShardDatabase.open(database.url);
+  const world = await second.load();
+  await second.close();
+  expect(world.characters).toEqual(before.characters);
+  expect(world.characters[0]).toMatchObject({
+    template: 'smith', skills: { mining: 525, archery: 0 }, attributes: { strength: 75 },
+  });
+  expect(world.items.toSorted((a, b) => a.id - b.id)).toEqual(before.items);
+  const again = new Simulation({ random: () => 0, map: testMap(), ...world });
+  expect(again.undecided('Ann')).toBeNull();
+  again.join('Ann', { tint: 1, template: 'archer' });
+  expect(again.takeChanges()).toMatchObject({ characters: [], items: [] });
+});
+
+test('areas stay used and carry on regrowing after a restart, also when a write failed', async () => {
+  const map = testMap({ sources: [[129, 128, 'rock']] });
+  const first = await ShardDatabase.open(database.url);
+  const sim = new Simulation({ random: () => 0, map, ...await first.load() });
+  const ann = sim.join('Ann', { tint: 77, template: 'smith' });
+  const PICKAXE = 2; // after the gold
+  sim.use(ann, PICKAXE, { x: 129, y: 128 });
+  let now = 0;
+  while (now < 60_000) sim.tick(now += 100); // until it is empty
+  let works = false;
+  const saver = new Saver(sim, {
+    save: async (changes) => {
+      if (!works) throw new Error('No');
+      await first.save(changes);
+    },
+  }, 10);
+  await expect.poll(() => vi.mocked(console.error).mock.calls.length).toBeGreaterThan(1);
+  works = true;
+  expect(await saver.finish()).toBe(true);
+  await first.close();
+
+  const second = await ShardDatabase.open(database.url);
+  const world = await second.load();
+  await second.close();
+  expect(world.resources).toMatchObject([{ x: 16, y: 16, source: 'rock' }]);
+  const { full } = world.resources[0]!;
+  expect(full).toBeGreaterThan(world.time + 18 * 60_000);
+  const again = new Simulation({ random: () => 0, map, ...world });
+  expect(again.join('Ann')).toBe(ann);
+  again.tick(9_000_000);
+  const why = (time: number) => {
+    again.use(ann, PICKAXE, { x: 129, y: 128 });
+    return again.tick(time).find(({ message }) => message.type === 'rest' || message.type === 'work')?.message;
+  };
+  expect(why(9_000_100)).toMatchObject({ type: 'rest', reason: 'empty' });
+  expect(why(9_000_000 + 5 * 60_000)).toMatchObject({ type: 'work' });
 });

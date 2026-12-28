@@ -6,6 +6,7 @@ import { startServer } from './server.ts';
 import { Simulation } from './simulation.ts';
 
 const ORIGIN = 'http://game.test';
+const CHOICE = { tint: 180, template: 'warrior' } as const;
 const options = {
   host: '127.0.0.1', port: 0, origins: [ORIGIN], devLogin: true,
   heartbeatMs: 50,
@@ -45,7 +46,7 @@ async function connect(origin = ORIGIN, autoPong = true) {
 
 async function login(name: string) {
   const client = await connect();
-  client.send({ type: 'login', name });
+  client.send({ type: 'login', name, choice: CHOICE });
   await client.receive('welcome').toBeDefined();
   return client;
 }
@@ -111,7 +112,7 @@ test('when logins arrive together there is still one character, played by one of
   let replaced = 0;
   for (const client of clients) {
     void client.closed.then(({ code }) => { if (code === 4001) replaced++; });
-    client.send({ type: 'login', name: 'Ann' });
+    client.send({ type: 'login', name: 'Ann', choice: CHOICE });
   }
   await expect.poll(() => replaced).toBe(4);
   await login('Cid');
@@ -124,7 +125,7 @@ test('a connection that no longer answers is closed, and others are not', async 
   let annClosed = false;
   void ann.closed.then(() => { annClosed = true; });
   const dead = await connect(ORIGIN, false);
-  dead.send({ type: 'login', name: 'Dee' });
+  dead.send({ type: 'login', name: 'Dee', choice: CHOICE });
   expect((await dead.closed).code).toBe(1006);
   expect(annClosed).toBe(false);
 });
@@ -135,4 +136,25 @@ test('pages from elsewhere cannot connect', async () => {
 
 test('the development login needs a local address', async () => {
   await expect(startServer({ ...options, host: '0.0.0.0' })).rejects.toThrow('development login');
+});
+
+test('an unknown name is asked for a choice first, and only once', async () => {
+  const ann = await connect();
+  ann.send({ type: 'login', name: 'Ann' });
+  await ann.receive('choose').toEqual({ type: 'choose', tint: null });
+  expect(ann.count('welcome')).toBe(0);
+  ann.send({ type: 'login', name: 'Ann', choice: { tint: 12, template: 'smith' } });
+  await ann.receive('welcome').toMatchObject({ name: 'Ann', tint: 12 });
+  const again = await connect();
+  again.send({ type: 'login', name: 'Ann' });
+  await again.receive('welcome').toMatchObject({ tint: 12 });
+  expect(again.count('choose')).toBe(0);
+});
+
+test('nothing can be done before the choice is made', async () => {
+  const ann = await connect();
+  ann.send({ type: 'login', name: 'Ann' });
+  await ann.receive('choose').toBeDefined();
+  ann.send({ type: 'say', text: 'Hello' });
+  expect(await ann.closed).toEqual({ code: 1008, reason: 'Log in first' });
 });

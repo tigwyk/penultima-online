@@ -1,6 +1,6 @@
 # 09: Pick up and drop
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 08
 
 Spec: `../spec.md`, Stage 2 (Items, Ground items) and Saving. Decision: `docs/adr/0005-in-memory-world-with-consistent-snapshots.md`. Read it first.
@@ -24,10 +24,26 @@ The item system from end to end, with one kind of container: every character has
 
 ## Done when
 
-- [ ] Two players grabbing the same ground item in the same tick: exactly one gets it, and the other is told why not.
-- [ ] A test makes thousands of random moves, splits and merges with a fixed random source. No item is ever lost, duplicated or in two places, and stack totals stay the same.
-- [ ] Moves out of range, through walls, of someone else's items, or with impossible amounts are refused and change nothing.
-- [ ] After a normal restart and after a forced kill, items are where the snapshot had them, and an item's remaining time carries on.
-- [ ] The database never keeps an item that was removed from the world.
-- [ ] A one-minute bot run with 20,000 ground items keeps the 95th percentile tick under 50 ms. This is an early warning; ticket 17 does the full test.
-- [ ] Two browsers: one drops an item, the other picks it up.
+- [x] Two players grabbing the same ground item in the same tick: exactly one gets it, and the other is told why not.
+- [x] A test makes thousands of random moves, splits and merges with a fixed random source. No item is ever lost, duplicated or in two places, and stack totals stay the same.
+- [x] Moves out of range, through walls, of someone else's items, or with impossible amounts are refused and change nothing.
+- [x] After a normal restart and after a forced kill, items are where the snapshot had them, and an item's remaining time carries on.
+- [x] The database never keeps an item that was removed from the world.
+- [x] A one-minute bot run with 20,000 ground items keeps the 95th percentile tick under 50 ms. This is an early warning; ticket 17 does the full test.
+- [x] Two browsers: one drops an item, the other picks it up.
+
+## Comments
+
+### Built on 2026-12-27
+
+- `src/server/items.ts` holds every item. Its private `put` and `remove` are the only code that changes a place. The rules for players are in `Simulation.moveItem`.
+- A move waits its turn behind the steps sent before it, so a player can walk to something and take it. Otherwise the server, a little behind the browser, would call it too far away.
+- Reach is wherever the character could walk in two steps (`canReach` in `src/shared/world.ts`).
+- Items need no record of who has seen them: a step only looks at the edges of the view that changed.
+- Added now, because without it one player could fill the server's memory: at most 125 items in a backpack and 60,000 on a stack. Dropping on a tile with the same kind adds to that pile, and restarts its hour.
+- Every snapshot now writes, even when only time has passed. Snapshot writes stay in one transaction.
+- Test characters from stage 1 have empty backpacks; new names get 100 gold, 10 ore, 5 logs and a pickaxe until ticket 11.
+- One minute with 300 bots and 20,000 ground items, both at once: 95% of ticks under 6.6 ms spread out and 7.5 ms crowded. Sent per player: 6.9 and 15.7 KB/s, up from 1.7 and 9.7, because so many items come into view.
+- `npm run loadtest` now always puts 20,000 items on the ground.
+- Restart checks with 300 bots, normal and forced: 300 of 300. The forced-kill test also counts gold and a pickaxe that keeps changing hands.
+- Checked in two browser tabs: one dropped a pickaxe, the other took it. Not tried: a screen reader, and dragging with touch.

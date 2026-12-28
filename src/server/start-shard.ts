@@ -15,7 +15,7 @@ export async function startShard({ databaseUrl, map, snapshotMs, ...options }: S
   const database = await ShardDatabase.open(databaseUrl);
   try {
     const simulation = new Simulation({
-      random: Math.random, map, characters: await database.load(),
+      random: Math.random, map, ...await database.load(),
     });
     const server = await startServer({ ...options, simulation });
     const saver = new Saver(simulation, database, snapshotMs);

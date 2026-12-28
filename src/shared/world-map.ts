@@ -1,3 +1,4 @@
+import type { Source } from './gathering.ts';
 import type { Point } from './tiles.ts';
 import { EDGE, type Terrain } from './world.ts';
 
@@ -55,6 +56,8 @@ export interface Ground extends Terrain {
   /** Where new characters appear. */
   readonly spawn: Rect;
   buildingAt(tile: Point): { name: string } | null;
+  /** What can be worked on at a tile. */
+  sourceAt(tile: Point): Source | null;
 }
 
 export interface Layer {
@@ -79,6 +82,7 @@ export class WorldMap implements Ground {
   readonly tiles: ReadonlyMap<number, Tile>;
   private readonly blocked: Uint8Array;
   private readonly walls: Uint8Array;
+  private readonly sources = new Map<number, Source>();
 
   /** Throws a readable error for mistakes that are easy to make in the editor. */
   constructor(map: TiledMap, tileset: TiledTileset) {
@@ -111,6 +115,7 @@ export class WorldMap implements Ground {
         }
         if (tile.blocks) this.blocked[index] = 1;
         this.walls[index]! |= tile.walls;
+        if (tile.kind === 'rock' || tile.kind === 'tree') this.sources.set(index, tile.kind);
       });
       layers.push({
         name: layer.name, tiles: Uint16Array.from(layer.data), lift: -(layer.offsety ?? 0),
@@ -140,6 +145,10 @@ export class WorldMap implements Ground {
 
   wallsAt({ x, y }: Point): number {
     return x >= 0 && y >= 0 && x < this.size && y < this.size ? this.walls[y * this.size + x]! : 0;
+  }
+
+  sourceAt({ x, y }: Point): Source | null {
+    return x >= 0 && x < this.size ? this.sources.get(y * this.size + x) ?? null : null;
   }
 
   buildingAt(tile: Point): Area | null {

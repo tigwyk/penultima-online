@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { loadMap } from '../src/server/load-map.ts';
 import { WorldMap, contains, tilesIn, type TiledMap } from '../src/shared/world-map.ts';
+import { canWorkOn } from '../src/shared/gathering.ts';
 import { distancesTo } from '../src/shared/world.ts';
 import { generate, makeTileset } from './generate.ts';
 
@@ -22,6 +23,18 @@ test('in the committed map every town building can be reached from every startin
     const open = tilesIn(building).filter((tile) => map.isOpen(tile));
     expect(open.length, building.name).toBeGreaterThan(5);
     expect(open.filter((tile) => !reached(tile)), building.name).toEqual([]);
+  }
+});
+
+test('there is rock and wood to work on, with somewhere to stand', async () => {
+  const map = await loadMap();
+  const all = tilesIn({ x: 0, y: 0, width: map.size, height: map.size });
+  for (const source of ['rock', 'tree'] as const) {
+    const tiles = all.filter((tile) => map.sourceAt(tile) === source);
+    expect(tiles.some((tile) => map.isOpen(tile))).toBe(false);
+    const workable = tiles.filter((tile) => tilesIn({ x: tile.x - 2, y: tile.y - 2, width: 5, height: 5 })
+      .some((from) => map.isOpen(from) && canWorkOn(map, from, tile)));
+    expect(workable.length).toBeGreaterThan(1_000);
   }
 });
 

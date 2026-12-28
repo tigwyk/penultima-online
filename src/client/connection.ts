@@ -11,7 +11,7 @@ const SILENCE_MS = 4 * HEARTBEAT_MS;
 
 /** Connects, logs in and passes on everything the server says. */
 export function connect(
-  name: string,
+  login: ClientMessage & { type: 'login' },
   onMessage: (message: ServerMessage) => void,
   onClose: (code: number, reason: string) => void,
 ): Connection {
@@ -37,7 +37,7 @@ export function connect(
     end(0, '');
   };
   listen();
-  socket.addEventListener('open', () => send({ type: 'login', name }));
+  socket.addEventListener('open', () => send(login));
   socket.addEventListener('message', (event) => {
     if (ended) return;
     listen();

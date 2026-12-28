@@ -22,16 +22,18 @@ export interface Scenario {
   /** How many of the bots share one screen; the others spread out over the map. */
   crowd: number;
   seconds: number;
+  /** Items lying on the ground, spread over the map. */
+  items?: number;
   /** Delays every server tick, to prove that the test notices. */
   slowMs?: number;
 }
 
-export async function runScenario({ name, bots: count, crowd, seconds, slowMs = 0 }: Scenario) {
+export async function runScenario({ name, bots: count, crowd, seconds, items = 0, slowMs = 0 }: Scenario) {
   const map = await loadMap();
   const square = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
   const homes = [...Array<Point>(crowd).fill(square), ...spreadOut(map, square, count - crowd)];
   const database = await createTestDatabase();
-  const shard = fork(fileURLToPath(new URL('./shard.ts', import.meta.url)), [database.url, String(slowMs)], {
+  const shard = fork(fileURLToPath(new URL('./shard.ts', import.meta.url)), [database.url, String(slowMs), String(items)], {
     execArgv: ['--expose-gc'],
   });
   let players: Players | undefined;
@@ -62,6 +64,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, slowMs = 
       name,
       seconds,
       bots: count,
+      items,
       disconnected,
       mostNeighbours: Math.max(...neighbours),
       averageNeighbours: neighbours.reduce((a, b) => a + b, 0) / count,

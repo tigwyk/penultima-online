@@ -11,6 +11,49 @@ test('valid messages are accepted', () => {
   }
 });
 
+test('a login may carry a choice, which must be complete', () => {
+  const login = (choice: unknown) => parseClientMessage(JSON.stringify({ type: 'login', name: 'Ann', choice }));
+  const choice = { tint: 359, template: 'smith' };
+  expect(login({ ...choice, gold: 1_000 })).toEqual({ type: 'login', name: 'Ann', choice });
+  for (const bad of [
+    null, 'smith', {}, { tint: 1 }, { template: 'smith' }, { ...choice, tint: 360 }, { ...choice, tint: -1 },
+    { ...choice, tint: 1.5 }, { ...choice, template: 'king' }, { ...choice, template: 'toString' },
+  ]) expect(login(bad)).toBeNull();
+});
+
+test('work needs an item and a tile', () => {
+  const use = { type: 'use', id: 3, x: 0, y: 255 };
+  expect(parseClientMessage(JSON.stringify({ ...use, extra: 1 }))).toEqual(use);
+  expect(parseClientMessage('{"type":"stop","id":1}')).toEqual({ type: 'stop' });
+  for (const bad of [{ id: 0 }, { x: -1 }, { y: 1.5 }, { x: null }]) {
+    expect(parseClientMessage(JSON.stringify({ ...use, ...bad }))).toBeNull();
+  }
+});
+
+test('item moves are accepted without extras', () => {
+  for (const to of [
+    { in: 'ground', x: 3, y: 0 }, { in: 'pack', at: null }, { in: 'pack', at: { x: 0, y: 128 } },
+    { in: 'stack', id: 7 }, { in: 'worn' }, { in: 'bag', id: 7, at: null }, { in: 'bag', id: 7, at: { x: 1, y: 2 } },
+  ]) {
+    const message = { type: 'move', id: 1, amount: 60_000, to };
+    expect(parseClientMessage(JSON.stringify({ ...message, to: { ...to, owner: 2 } }))).toEqual(message);
+  }
+});
+
+test.each([
+  { id: 0, amount: 1 }, { id: 1.5, amount: 1 }, { id: 2 ** 40, amount: 1 }, { id: '1', amount: 1 },
+  { id: 1, amount: 0 }, { id: 1, amount: -5 }, { id: 1, amount: 0.5 }, { id: 1, amount: 60_001 }, { id: 1 },
+  { id: 1, amount: 1, to: null }, { id: 1, amount: 1, to: { in: 'pocket' } },
+  { id: 1, amount: 1, to: { in: 'pack' } }, { id: 1, amount: 1, to: { in: 'pack', at: { x: -1, y: 0 } } },
+  { id: 1, amount: 1, to: { in: 'pack', at: { x: 225, y: 0 } } },
+  { id: 1, amount: 1, to: { in: 'pack', at: { x: 0 } } },
+  { id: 1, amount: 1, to: { in: 'ground', x: -1, y: 0 } }, { id: 1, amount: 1, to: { in: 'ground', x: 1 } },
+  { id: 1, amount: 1, to: { in: 'stack', id: null } },
+  { id: 1, amount: 1, to: { in: 'bag', id: 7 } }, { id: 1, amount: 1, to: { in: 'bag', at: null } },
+])('rejects the move %o', (move) => {
+  expect(parseClientMessage(JSON.stringify({ type: 'move', to: { in: 'pack', at: null }, ...move }))).toBeNull();
+});
+
 test('speech is cleaned the same way as the server checks it', () => {
   expect(cleanSpeech('  one\n two\t\u202ethree ')).toBe('one two three');
   for (const nothing of ['', '  ', '\n', '\u200b', '\u202e', '\u3164']) expect(cleanSpeech(nothing)).toBe('');

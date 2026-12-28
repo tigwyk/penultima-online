@@ -21,7 +21,7 @@ for (const image of tiles) {
   const name = path.basename(image);
   await copyFile(path.join(pack, 'Environment', name), path.join(target, 'tiles', name));
 }
-for (const name of ['Idle.png', 'Walk.png', 'Run.png']) {
+for (const name of ['Idle.png', 'Walk.png', 'Run.png', 'Attack1.png']) {
   await copyFile(path.join(pack, 'Characters/Player', name), path.join(target, 'player', name));
 }
 console.log(`Copied ${tiles.length} tiles and the player character`);

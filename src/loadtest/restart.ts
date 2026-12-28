@@ -39,7 +39,9 @@ function login(port: number, name: string): Promise<Welcome> {
     socket.on('close', () => reject(new Error(`${name} was disconnected`)));
     socket.on('open', () => socket.send(JSON.stringify({ type: 'login', name })));
     socket.on('message', (data) => {
-      const welcome = (JSON.parse(data.toString()) as ServerMessage[]).find((m) => m.type === 'welcome');
+      const messages = JSON.parse(data.toString()) as ServerMessage[];
+      const welcome = messages.find((m) => m.type === 'welcome');
+      if (messages.some((m) => m.type === 'choose')) reject(new Error(`${name} was not saved`));
       if (welcome) resolve(welcome);
     });
   });

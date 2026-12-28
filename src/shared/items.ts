@@ -1,0 +1,84 @@
+import type { Point, Position } from './tiles.ts';
+
+/** Where things are worn or held. */
+export const SLOTS = { right: 'Right hand', left: 'Left hand', body: 'Body' } as const;
+export type Slot = keyof typeof SLOTS;
+
+interface KindOfItem {
+  one: string;
+  many: string;
+  /** Of one, in hundredths of a stone, so that sums stay exact. */
+  weight: number;
+  stacks?: boolean;
+  slot?: Slot;
+  /** Held in the right hand, and keeps the left one busy too. */
+  bothHands?: boolean;
+  /** Can hold other items. */
+  bag?: boolean;
+}
+
+/** Everything that can be carried. */
+export const ITEM_KINDS = {
+  gold: { one: 'gold coin', many: 'gold coins', weight: 2, stacks: true },
+  ore: { one: 'lump of iron ore', many: 'lumps of iron ore', weight: 200, stacks: true },
+  log: { one: 'log', many: 'logs', weight: 200, stacks: true },
+  pickaxe: { one: 'pickaxe', many: 'pickaxes', weight: 1000 },
+  bag: { one: 'bag', many: 'bags', weight: 300, bag: true },
+  axe: { one: 'axe', many: 'axes', weight: 800 },
+  ingot: { one: 'iron ingot', many: 'iron ingots', weight: 100, stacks: true },
+  arrow: { one: 'arrow', many: 'arrows', weight: 10, stacks: true },
+  bandage: { one: 'bandage', many: 'bandages', weight: 10, stacks: true },
+  sword: { one: 'sword', many: 'swords', weight: 600, slot: 'right' },
+  shield: { one: 'shield', many: 'shields', weight: 800, slot: 'left' },
+  bow: { one: 'bow', many: 'bows', weight: 600, slot: 'right', bothHands: true },
+  armour: { one: 'suit of armour', many: 'suits of armour', weight: 2500, slot: 'body' },
+} as const satisfies Record<string, KindOfItem>;
+export type ItemKind = keyof typeof ITEM_KINDS;
+
+export function kindOf({ kind }: { kind: ItemKind }): KindOfItem {
+  return ITEM_KINDS[kind];
+}
+
+export const MAX_STACK = 60_000;
+/** How many items, counting a stack as one, fit in a backpack or bag. */
+export const MAX_ITEMS = 125;
+/** How many bags can be inside each other. */
+export const MAX_NESTING = 5;
+/** The inside of a backpack or bag, in pixels. Items are squares of `ITEM_SIZE`. */
+export const ITEM_SIZE = 32;
+export const PACK_SIZE = { width: 256, height: 160 };
+
+/** What a character can carry and still walk, in hundredths of a stone. */
+export function carryLimit(strength: number): number {
+  return 4_000 + 350 * strength;
+}
+
+/** Every item is in exactly one of these. Inside a container, x and y are the item's top left corner. */
+export type Place =
+  | ({ in: 'ground' } & Position)
+  /** The backpack of a character. */
+  | ({ in: 'pack'; owner: number } & Point)
+  | ({ in: 'bag'; bag: number } & Point)
+  | { in: 'worn'; owner: number; slot: Slot };
+
+export interface ItemView {
+  id: number;
+  kind: ItemKind;
+  amount: number;
+  place: Place;
+}
+
+/** Where a player wants an item. A container without a spot means wherever there is room in it. */
+export type Destination =
+  | ({ in: 'ground' } & Point)
+  | { in: 'pack'; at: Point | null }
+  | { in: 'bag'; id: number; at: Point | null }
+  /** Added to another stack in a container. */
+  | { in: 'stack'; id: number }
+  /** In the slot that belongs to this kind of item. */
+  | { in: 'worn' };
+
+export function itemLabel({ kind, amount }: Pick<ItemView, 'kind' | 'amount'>): string {
+  const { one, many } = ITEM_KINDS[kind];
+  return amount === 1 ? one : `${amount.toLocaleString('en')} ${many}`;
+}

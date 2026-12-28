@@ -99,15 +99,25 @@ export async function startServer({
         if (id !== null) return refuse('Already logged in');
         if (!devLogin) return refuse('Login is not available');
         clearTimeout(loginTimer);
+        const undecided = message.choice ? null : simulation.undecided(message.name);
+        if (undecided) {
+          socket.send(JSON.stringify([{ type: 'choose', ...undecided } satisfies ServerMessage]));
+          return;
+        }
         const existing = simulation.idOf(message.name);
         if (existing !== null) {
           players.get(existing)?.close(CLOSE.replaced, 'This character logged in elsewhere');
         }
-        id = simulation.join(message.name);
+        id = simulation.join(message.name, message.choice);
         players.set(id, socket);
       } else {
         if (id === null) return refuse('Log in first');
         if (message.type === 'say') simulation.say(id, message.text);
+        else if (message.type === 'move') simulation.move(id, message.id, message.amount, message.to);
+        else if (message.type === 'open') simulation.open(id, message.id);
+        else if (message.type === 'close') simulation.close(id, message.id);
+        else if (message.type === 'use') simulation.use(id, message.id, { x: message.x, y: message.y });
+        else if (message.type === 'stop') simulation.stop(id);
         else simulation.step(id, message.direction, message.run, message.epoch);
       }
     });

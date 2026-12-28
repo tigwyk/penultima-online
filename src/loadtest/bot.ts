@@ -1,6 +1,7 @@
 import { WebSocket } from 'ws';
 import { Walker, type Step } from '../client/walker.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
+import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
 import { canStep, distancesTo, neighbour, type Terrain } from '../shared/world.ts';
 
@@ -68,7 +69,7 @@ export class Bot {
 
   private connect(): WebSocket {
     const socket = new WebSocket(this.url, { origin: 'http://loadtest' });
-    socket.on('open', () => this.send({ type: 'login', name: this.name }));
+    socket.on('open', () => this.send({ type: 'login', name: this.name, choice: randomChoice() }));
     socket.on('error', () => {}); // a close always follows
     socket.on('close', () => { if (socket === this.socket && !this.away) this.disconnected = true; });
     socket.on('message', (data) => {
@@ -201,6 +202,12 @@ export class Bot {
   private send(message: ClientMessage): void {
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
+}
+
+/** Only counts the first time a name is used. */
+export function randomChoice(): Choice {
+  const templates = Object.keys(TEMPLATES) as Template[];
+  return { tint: randomBetween(0, 359), template: templates[randomBetween(0, templates.length - 1)]! };
 }
 
 function distance(a: Point, b: Point): number {

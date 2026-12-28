@@ -1,7 +1,10 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
-import type { CharacterRecord } from './simulation.ts';
+import { noSkills } from '../shared/skills.ts';
+import type { ItemRecord } from './items.ts';
+import type { ResourceRecord } from './resources.ts';
+import type { Changes, CharacterRecord, World } from './simulation.ts';
 
 /** A write that takes longer is given up, so that it cannot push the loss from a crash past a minute. */
 export const WRITE_TIMEOUT_MS = 25_000;
@@ -54,27 +57,56 @@ export class ShardDatabase {
     }
   }
 
-  async load(): Promise<CharacterRecord[]> {
-    const { rows } = await this.client.query<CharacterRecord>(
-      'SELECT id, name, tint, x, y, z, direction FROM characters ORDER BY id',
+  async load(): Promise<World> {
+    const world = await this.client.query<{ time: number }>('SELECT time FROM world');
+    const characters = await this.client.query<CharacterRecord>(
+      'SELECT id, name, tint, x, y, z, direction, template, skills, attributes FROM characters ORDER BY id',
     );
-    return rows;
+    const items = await this.client.query<ItemRecord>(
+      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires FROM items',
+    );
+    const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full" FROM resources');
+    return {
+      time: world.rows[0]!.time,
+      // Skills added to the game since the last save start at 0.
+      characters: characters.rows.map((row) => ({ ...row, skills: { ...noSkills(), ...row.skills } })),
+      items: items.rows,
+      resources: resources.rows,
+    };
   }
 
   /** Writes everything or nothing. */
-  async save(characters: CharacterRecord[]): Promise<void> {
+  async save({ time, characters, items, removedItems, resources }: Changes): Promise<void> {
     const deadline = setTimeout(
       () => this.lose(new Error('Writing a snapshot took too long')), WRITE_TIMEOUT_MS,
     );
     try {
-      await this.transaction(() => this.client.query(`
-        INSERT INTO characters (id, name, tint, x, y, z, direction)
-        SELECT id, name, tint, x, y, z, direction
-        FROM jsonb_populate_recordset(NULL::characters, $1)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name, tint = EXCLUDED.tint, direction = EXCLUDED.direction,
-          x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z
-      `, [JSON.stringify(characters)]));
+      await this.transaction(async () => {
+        await this.client.query(`
+          INSERT INTO characters (id, name, tint, x, y, z, direction, template, skills, attributes)
+          SELECT id, name, tint, x, y, z, direction, template, skills, attributes
+          FROM jsonb_populate_recordset(NULL::characters, $1)
+          ON CONFLICT (id) DO UPDATE SET
+            name = EXCLUDED.name, tint = EXCLUDED.tint, direction = EXCLUDED.direction,
+            x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, template = EXCLUDED.template,
+            skills = EXCLUDED.skills, attributes = EXCLUDED.attributes
+        `, [JSON.stringify(characters)]);
+        await this.client.query(`
+          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires)
+          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires
+          FROM jsonb_populate_recordset(NULL::items, $1)
+          ON CONFLICT (id) DO UPDATE SET
+            kind = EXCLUDED.kind, amount = EXCLUDED.amount, owner = EXCLUDED.owner,
+            bag = EXCLUDED.bag, slot = EXCLUDED.slot,
+            x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, expires = EXCLUDED.expires
+        `, [JSON.stringify(items)]);
+        await this.client.query('DELETE FROM items WHERE id = ANY($1)', [removedItems]);
+        await this.client.query(`
+          INSERT INTO resources SELECT * FROM jsonb_populate_recordset(NULL::resources, $1)
+          ON CONFLICT (x, y, source) DO UPDATE SET "full" = EXCLUDED."full"
+        `, [JSON.stringify(resources)]);
+        await this.client.query('UPDATE world SET time = $1', [time]);
+      });
     } finally {
       clearTimeout(deadline);
     }

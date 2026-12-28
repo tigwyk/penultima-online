@@ -1,8 +1,10 @@
 import Phaser from 'phaser';
 import { CLOSE } from '../shared/protocol.ts';
+import type { Choice } from '../shared/templates.ts';
 import type { WorldMap } from '../shared/world-map.ts';
 import { Chat } from './chat.ts';
 import { connect } from './connection.ts';
+import { askChoice, hideChoice } from './create.ts';
 import { loadMap } from './load-map.ts';
 import { showTitle } from './title.ts';
 import { WorldScene } from './world-scene.ts';
@@ -36,17 +38,32 @@ form.addEventListener('submit', async (event) => {
 
 function showLogin(message: string): void {
   retrying.hidden = true;
+  hideChoice();
   form.hidden = false;
   hideTitle ??= showTitle();
   status.textContent = message;
 }
 
-/** Connects and runs the game. Once that has worked, a lost connection is retried until it works again. */
-function play(name: string, map: WorldMap, failures: number | null = null): void {
+/**
+ * Connects and runs the game. Once that has worked, a lost connection is retried until it works again.
+ * A choice made for a new character is sent again each time, in case the server crashed before saving it.
+ */
+function play(name: string, map: WorldMap, failures: number | null = null, choice?: Choice): void {
   let game: Phaser.Game | null = null;
   let scene: WorldScene | null = null;
   let chat: Chat | null = null;
-  const connection = connect(name, (message) => {
+  const connection = connect({ type: 'login', name, choice }, (message) => {
+    if (message.type === 'choose') {
+      status.textContent = '';
+      askChoice(name, message.tint, (made) => {
+        choice = made;
+        connection.send({ type: 'login', name, choice });
+      }, () => {
+        connection.close();
+        showLogin('');
+      });
+      return;
+    }
     if (message.type !== 'welcome') {
       scene?.receive(message);
       return;
@@ -80,7 +97,7 @@ function play(name: string, map: WorldMap, failures: number | null = null): void
     } else if (failures === null) {
       showLogin('Cannot reach the server. Is it running?');
     } else {
-      retry(name, map, failures);
+      retry(name, map, failures, choice);
     }
   });
   stopButton.onclick = () => {
@@ -90,14 +107,14 @@ function play(name: string, map: WorldMap, failures: number | null = null): void
   };
 }
 
-function retry(name: string, map: WorldMap, failures: number): void {
+function retry(name: string, map: WorldMap, failures: number, choice?: Choice): void {
   // The random part keeps everyone from coming back in the same instant after a restart.
   const wait = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** failures) * (0.75 + Math.random() / 2);
   retrying.hidden = false;
   status.textContent = `The connection was lost. Trying again in ${Math.ceil(wait / 1000)} s…`;
   const timer = setTimeout(() => {
     status.textContent = 'The connection was lost. Reconnecting…';
-    play(name, map, failures + 1);
+    play(name, map, failures + 1, choice);
   }, wait);
   stopButton.onclick = () => {
     clearTimeout(timer);

@@ -18,9 +18,9 @@ if (scenarios.length === 0) throw new Error(`Unknown scenario ${process.argv[3]}
 
 let passed = true;
 for (const { name, crowd } of scenarios) {
-  console.log(`\n${name}: 300 bots for ${minutes} minutes...`);
+  console.log(`\n${name}: 300 bots and 20,000 items on the ground for ${minutes} minutes...`);
   const { heapMb, ...result } = await runScenario({
-    name, crowd, bots: 300, seconds: minutes * 60,
+    name, crowd, bots: 300, items: 20_000, seconds: minutes * 60,
   });
   console.table(Object.fromEntries(Object.entries(result).map(
     ([key, value]) => [key, typeof value === 'number' ? Number(value.toFixed(2)) : value],

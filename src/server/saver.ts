@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ShardDatabase } from './database.ts';
+import type { ItemRecord } from './items.ts';
+import { keyOf, type ResourceRecord } from './resources.ts';
 import type { CharacterRecord, Simulation } from './simulation.ts';
 
 /** From the start of one snapshot to the start of the next. */
@@ -14,7 +16,10 @@ export class Saver {
   private readonly database: Pick<ShardDatabase, 'save'>;
   private readonly intervalMs: number;
   /** Changes not yet safely written. Newer ones replace older ones. */
-  private readonly unsaved = new Map<number, CharacterRecord>();
+  private readonly characters = new Map<number, CharacterRecord>();
+  /** Null for an item that no longer exists. */
+  private readonly items = new Map<number, ItemRecord | null>();
+  private readonly resources = new Map<string, ResourceRecord>();
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<void> = Promise.resolve();
   private stopped = false;
@@ -58,14 +63,26 @@ export class Saver {
 
   /** The changes are taken in one go between ticks, so they all belong to the same moment. */
   private async snapshot(): Promise<boolean> {
-    for (const record of this.simulation.takeChanges()) this.unsaved.set(record.id, record);
-    if (this.unsaved.size === 0) return true;
+    const { time, characters, items, removedItems, resources } = this.simulation.takeChanges();
+    for (const record of characters) this.characters.set(record.id, record);
+    for (const record of items) this.items.set(record.id, record);
+    for (const id of removedItems) this.items.set(id, null);
+    for (const record of resources) this.resources.set(keyOf(record), record);
     try {
-      await this.database.save([...this.unsaved.values()]);
-      this.unsaved.clear();
+      await this.database.save({
+        time,
+        characters: [...this.characters.values()],
+        items: [...this.items.values()].filter((record) => record !== null),
+        removedItems: [...this.items].filter(([, record]) => record === null).map(([id]) => id),
+        resources: [...this.resources.values()],
+      });
+      this.characters.clear();
+      this.items.clear();
+      this.resources.clear();
       return true;
     } catch (error) {
-      console.error(`Saving ${this.unsaved.size} characters failed and will be retried:`, error);
+      console.error(`Saving ${this.characters.size} characters and ${this.items.size} items failed `
+        + 'and will be retried:', error);
       return false;
     }
   }

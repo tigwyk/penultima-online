@@ -34,6 +34,7 @@ export class Chat {
       if (event.isComposing) return;
       if (event.key === 'Escape' && !this.form.hidden) this.close();
       if (event.key !== 'Enter') return;
+      if (event.target instanceof Element && event.target.closest('dialog, .close')) return;
       if (event.repeat || event.target !== this.input) event.preventDefault();
       if (!event.repeat && event.target !== this.input) this.open();
     }, { signal });

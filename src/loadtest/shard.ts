@@ -1,12 +1,14 @@
 /**
  * The server under test, in its own process so that the bots cannot distort its timing.
- * Arguments: database address, milliseconds by which to slow every tick.
+ * Arguments: database address, milliseconds by which to slow every tick, items on the ground.
  */
 import { ShardDatabase } from '../server/database.ts';
+import { GROUND_MS, type ItemRecord } from '../server/items.ts';
 import { loadMap } from '../server/load-map.ts';
 import { Saver } from '../server/saver.ts';
 import { startServer, type TickTiming } from '../server/server.ts';
 import { Simulation, type Outgoing } from '../server/simulation.ts';
+import { tilesIn } from '../shared/world-map.ts';
 
 export interface ShardReport {
   ticks: (TickTiming & { duringSnapshot: boolean })[];
@@ -37,7 +39,13 @@ const sampleHeap = () => {
   heapMb.push(process.memoryUsage().heapUsed / 1024 / 1024);
 };
 
-const simulation = new SlowSimulation({ random: Math.random, map: await loadMap() });
+const map = await loadMap();
+const open = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile));
+const items = Array.from({ length: Number(process.argv[4]) }, (_, i): ItemRecord => ({
+  id: i + 1, kind: 'gold', amount: 5, owner: null, bag: null, slot: null,
+  ...open[Math.floor(Math.random() * open.length)]!, z: 0, expires: GROUND_MS,
+}));
+const simulation = new SlowSimulation({ random: Math.random, map, items });
 const database = await ShardDatabase.open(process.argv[2]!);
 let saving = false;
 /** Stays set until the next tick, which is the one a slow snapshot would delay. */

@@ -19,11 +19,30 @@
       #scene, #logo { image-rendering: pixelated; }
       #scene { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
       #logo { width: min(96vw, 960px, 105vh); }
-      #login {
-        display: grid; gap: 8px; width: 260px; padding: 16px; pointer-events: auto;
+      #login, #create {
+        box-sizing: border-box; display: grid; gap: 8px; width: 296px; padding: 16px; pointer-events: auto;
         background: #0c0a10d9; border: 2px solid #b9623a;
       }
       #retrying { pointer-events: auto; }
+      #create { width: min(560px, 96vw); max-height: 96vh; overflow-y: auto; }
+      #create h2 { margin: 0; font-size: 20px; }
+      #looks { display: flex; gap: 16px; align-items: center; }
+      #looks label { flex: 1; display: grid; gap: 6px; }
+      #welcome:has(#create:not([hidden])) #logo { display: none; }
+      #preview { width: 120px; height: 144px; background: #7f8a78; image-rendering: pixelated; }
+      #tint {
+        width: 100%; height: 24px; margin: 0; appearance: none; background: linear-gradient(to right,
+          hsl(0 100% 75%), hsl(60 100% 75%), hsl(120 100% 75%), hsl(180 100% 75%),
+          hsl(240 100% 75%), hsl(300 100% 75%), hsl(359 100% 75%));
+      }
+      #templates { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+      #templates label {
+        display: grid; grid-template-columns: auto 1fr; column-gap: 10px; padding: 8px 10px;
+        background: #1a110a; border: 1px solid #5a3a1e; cursor: pointer;
+      }
+      #templates label:has(:checked) { border-color: #ffe28a; }
+      #templates span { grid-column: 2; font-size: 14px; }
+      #create > div:last-child { display: flex; gap: 8px; }
       #login input, #welcome button { font: inherit; padding: 8px 12px; }
       #status { margin: 0; padding: 4px 12px; background: #0c0a10d9; }
       #status:empty { visibility: hidden; }
@@ -44,6 +63,51 @@
       }
       #overhead div { position: absolute; left: 0; top: 0; width: max-content; max-width: 260px; }
       #overhead p { margin: 0; overflow-wrap: anywhere; }
+      #windows { position: fixed; left: 0; top: 0; }
+      .window {
+        position: absolute; padding: 8px; background: #2a1c10f2; border: 2px solid #8a5a2e;
+        color: #fff; font: 15px/1.4 system-ui, sans-serif; user-select: none;
+      }
+      .window header {
+        display: flex; justify-content: space-between; align-items: center;
+        cursor: move; touch-action: none;
+      }
+      .window h2 { margin: 0; font: inherit; font-weight: 600; }
+      .close { min-width: 32px; min-height: 32px; background: none; border: 0; color: inherit; font: inherit; }
+      .container { position: relative; background: #1a110a; border: 1px solid #5a3a1e; }
+      .item {
+        width: 32px; height: 32px; padding: 0; background: none; border: 0; cursor: grab; touch-action: none;
+      }
+      .container .item { position: absolute; }
+      .slot .item { position: relative; display: block; }
+      .window button:focus { outline: 2px solid #ffe28a; }
+      .item span {
+        position: absolute; right: 0; bottom: -4px; color: #fff; font: 600 11px/1.2 system-ui, sans-serif;
+        text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 2px #000; pointer-events: none;
+      }
+      .item canvas, #dragged { width: 32px; height: 32px; image-rendering: pixelated; }
+      .worn { display: grid; gap: 6px; width: 258px; }
+      .worn > div { display: flex; gap: 10px; align-items: center; }
+      .slot { width: 32px; height: 32px; padding: 3px; background: #1a110a; border: 1px solid #5a3a1e; }
+      .busy { background: #5a3a1e; }
+      .worn p { margin: 0; }
+      .skills { width: 258px; }
+      .skills dl, .skills ul, .skills h3 { margin: 0; }
+      .skills dl > div { display: flex; justify-content: space-between; }
+      .skills dd { margin: 0; font-variant-numeric: tabular-nums; }
+      .skills h3 { margin-top: 8px; font: inherit; font-weight: 600; }
+      .skills ul { padding-left: 18px; font-size: 14px; }
+      .heavy { color: #ffb0a0; font-weight: 600; }
+      #dragged { position: fixed; left: 0; top: 0; pointer-events: none; }
+      #tip {
+        position: fixed; left: 0; top: 0; padding: 2px 8px; background: #000d; color: #fff;
+        font: 14px/1.5 system-ui, sans-serif; white-space: nowrap; pointer-events: none;
+      }
+      #split {
+        padding: 16px; background: #2a1c10; border: 2px solid #8a5a2e; color: #fff; font: 16px/1.5 system-ui, sans-serif;
+      }
+      #split form { display: grid; gap: 10px; }
+      #split input, #split button { font: inherit; padding: 6px 10px; }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -59,10 +123,24 @@
           title="2 to 16 letters; spaces, hyphens and apostrophes may go between them" />
         <button>Enter the world</button>
       </form>
+      <form id="create" hidden>
+        <h2></h2>
+        <div id="looks">
+          <canvas id="preview" width="40" height="48" aria-hidden="true"></canvas>
+          <label>Colour <input id="tint" type="range" min="0" max="359" /></label>
+        </div>
+        <fieldset id="templates">
+          <legend>Start as</legend>
+        </fieldset>
+        <div><button>Enter the world</button> <button id="back" type="button">Back</button></div>
+      </form>
       <p id="status" role="status"></p>
       <div id="retrying" hidden><button id="stop" type="button">Stop trying</button></div>
     </div>
-    <p id="help" hidden>Walk: hold a mouse button, or WASD. Run: also hold Shift. Talk: press Enter.</p>
+    <p id="help" hidden>Walk: hold a mouse button, or WASD. Run: also hold Shift. Talk: press Enter.<br />
+      Items: drag them to and from your backpack; hold Shift to choose how many.<br />
+      Take the nearest: E. Drop the selected: Q. Open a bag, put on or take off, or use a tool: double-click or F.<br />
+      Show or hide the backpack: I, what you wear: C, and your skills: K.</p>
     <!-- Hidden from screen readers, because the log says the same. -->
     <div id="overhead" aria-hidden="true"></div>
     <section id="chat" aria-label="Chat" hidden>
@@ -72,6 +150,16 @@
           placeholder="Enter to say it, Escape to cancel" />
       </form>
     </section>
+    <div id="windows" hidden></div>
+    <div id="tip" role="tooltip" hidden></div>
+    <dialog id="split" aria-labelledby="split-label">
+      <form method="dialog">
+        <label id="split-label" for="split-amount"></label>
+        <input id="split-amount" type="number" min="1" step="1" required />
+        <button value="move">Move</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+      </form>
+    </dialog>
     <script type="module" src="/src/client/main.ts"></script>
   </body>
 </html>

@@ -46,7 +46,7 @@ export type Make = Pick<ItemView, 'maker' | 'material'>;
 /** Why gold came to be or ceased to exist, and who did it, if anyone. */
 export interface Cause {
   who: number | null;
-  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot' | 'deleted';
+  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot' | 'deleted' | 'lesson';
 }
 
 /** Gold that came to be, or ceased to exist when the amount is negative. */

@@ -5,7 +5,7 @@ import {
   BANK_BOX, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Destination, type ItemKind, type ItemView, type Offer,
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
-import { ATTRIBUTES, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
+import { ATTRIBUTES, LESSON_MOST, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
 import { TEMPLATES, isAllowedStart, type Choice, type Template } from './templates.ts';
 import type { Direction, Point, Position } from './tiles.ts';
 
@@ -48,6 +48,8 @@ export type ClientMessage =
   | { type: 'buy'; kind: Ware; amount: number }
   /** To the shopkeeper: some or all of an item directly in the backpack. */
   | { type: 'sell'; id: number; amount: number }
+  /** Pays the shopkeeper to teach a skill up to so many tenths of a point. */
+  | { type: 'learn'; skill: Skill; to: number }
   /** Asks someone to trade, or says yes to whoever asked. */
   | { type: 'trade'; id: number }
   /** Offers so many of an item in the open trade, instead of any offered before. None takes it back. */
@@ -72,7 +74,7 @@ export type ClientMessage =
   | { type: 'stop' };
 
 /** Why something the player asked for did not happen. */
-export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted'
+export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted' | 'untaught' | 'unwilling' | 'capped'
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting';
 
@@ -104,7 +106,11 @@ export type ServerMessage =
   | ({
     type: 'enter'; id: number; name: string; tint: number; direction: Direction; working: boolean;
     monster?: MonsterKind; ghost?: boolean;
+    /** What its highest skill makes it, if that is high enough. */
+    title?: string;
   } & Position)
+  /** The title of someone in view changed. */
+  | { type: 'title'; id: number; title: string | null }
   /** A monster that died leaves in its own way. */
   | { type: 'leave'; id: number; died?: boolean }
   | ({ type: 'step'; id: number; direction: Direction; run: boolean } & Position)
@@ -147,6 +153,8 @@ export type ServerMessage =
   | { type: 'wear'; kind: ItemKind; broken: boolean }
   /** The receiver bought or sold this for so much gold in all. */
   | { type: 'bought' | 'sold'; kind: ItemKind; material?: Material; amount: number; gold: number }
+  /** The receiver paid for a lesson. What it learned came before, as `learned`. */
+  | { type: 'taught'; skill: Skill; gold: number }
   /** The receiver's trade as it is now: sent when it is asked for, when it opens and after every change. */
   | {
     type: 'trade'; id: number; name: string; state: 'asking' | 'asked' | 'open';
@@ -188,7 +196,7 @@ export type ServerMessage =
   | { type: 'lock'; what: Skill | Attribute; lock: Lock }
   /** What the receiver carries and could carry, in hundredths of a stone. */
   | { type: 'load'; weight: number; limit: number }
-  /** Every `move`, `buy` and `sell` is answered by this or, when it worked, by `load`. */
+  /** Every `move`, `buy`, `sell` and `learn` is answered by this or, when it worked, by `load`. */
   | { type: 'refused'; reason: Refusal; /** Until it would be possible. */ seconds?: number }
   /** The receiver's own character is here, whatever its client predicted. */
   | ({ type: 'correct'; epoch: number; direction: Direction } & Position);
@@ -301,6 +309,10 @@ export function parseClientMessage(text: string): ClientMessage | null {
     const { kind, amount } = message;
     return typeof kind === 'string' && isWare(kind) && isWhole(amount, 1, kindOf({ kind }).stacks ? MAX_STACK : 1)
       ? { type: 'buy', kind, amount } : null;
+  }
+  if (message.type === 'learn') {
+    const { skill, to } = message;
+    return typeof skill === 'string' && Object.hasOwn(SKILLS, skill) && isWhole(to, 1, LESSON_MOST) ? { type: 'learn', skill: skill as Skill, to } : null;
   }
   if (message.type === 'sell') {
     const { id, amount } = message;

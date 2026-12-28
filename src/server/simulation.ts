@@ -15,7 +15,7 @@ import {
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, strideOf } from '../shared/monsters.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
-import { attempt, learn, maxHealth, noLocks, noSkills, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { attempt, learn, lesson, maxHealth, noLocks, noSkills, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
@@ -133,6 +133,7 @@ type Command =
   | { type: 'work'; job: Job }
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
+  | { type: 'learn'; skill: Skill; to: number }
   | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' })
   | { type: 'stop' };
 
@@ -161,6 +162,8 @@ export interface Character extends Sheet {
   muted: Set<number>;
   tint: number;
   template: Choice['template'] | null;
+  /** As `titleOf` has it, and as others were told. */
+  title: string | null;
   tile: Position;
   direction: Direction;
   /** Steps planned before the latest correction carry an older epoch and are ignored. */
@@ -381,6 +384,7 @@ export class Simulation {
       this.roster.set(key, character);
     }
     if (!character.template) this.begin(character, choice!);
+    character.title = titleOf(character.skills);
     character.epoch = 0;
     character.muted = new Set(muted);
     this.interrupt(character);
@@ -505,6 +509,11 @@ export class Simulation {
   /** Queues selling some or all of an item to the shopkeeper. */
   sell(id: number, item: number, amount: number): void {
     this.queueAction(id, { type: 'sell', id: item, amount });
+  }
+
+  /** Queues a lesson with the shopkeeper. */
+  learn(id: number, skill: Skill, to: number): void {
+    this.queueAction(id, { type: 'learn', skill, to });
   }
 
   /** Queues asking for a trade, or something in the one under way. */
@@ -637,6 +646,10 @@ export class Simulation {
       this.sendLoad(character);
       this.tellHealth(character);
     }
+    const title = titleOf(character.skills);
+    if (title === character.title) return;
+    character.title = title;
+    for (const other of character.known) this.send(other, { type: 'title', id: character.id, title });
   }
 
   /** Everything that changed since the last call, as it is now. */
@@ -690,8 +703,9 @@ export class Simulation {
         else if (command.type === 'open') this.openBag(character, command.id);
         else if (command.type === 'close') this.closeBag(character, command.id);
         else if (command.type === 'work') this.beginWork(character, command.job);
-        else if (command.type === 'buy' || command.type === 'sell') {
-          const reason = command.type === 'buy' ? this.purchase(character, command) : this.sale(character, command);
+        else if (command.type === 'buy' || command.type === 'sell' || command.type === 'learn') {
+          const reason = command.type === 'buy' ? this.purchase(character, command)
+            : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
           if (reason) this.refuse(character, reason);
         } else if (command.type === 'trade') this.askTrade(character, command.id);
         else if (command.type === 'offer') this.offer(character, command.id, command.amount);
@@ -1312,6 +1326,22 @@ export class Simulation {
     return null;
   }
 
+  /** The lesson is paid and learned together, or this returns why neither happens. */
+  private study(character: Character, { skill, to }: Command & { type: 'learn' }): Refusal | null {
+    if (!this.atShop(character)) return 'far';
+    const after = lesson(character, skill, to);
+    if (typeof after === 'string') return after;
+    const price = to - character.skills[skill];
+    if (this.stacksOf(character, 'gold').reduce((sum, stack) => sum + stack.amount, 0) < price) return 'poor';
+    this.spend(character, { kind: 'gold', amount: price }, { who: character.id, reason: 'lesson' });
+    const learned = (Object.keys(after) as Skill[]).filter((one) => after[one] !== character.skills[one]);
+    Object.assign(character.skills, after);
+    this.tellLearned(character, learned);
+    this.send(character, { type: 'taught', skill, gold: price });
+    this.sendLoad(character);
+    return null;
+  }
+
   private atBank(character: Character): boolean {
     const { banker } = this.map;
     return banker !== null && canReach(this.map, character.tile, banker, SHOP_REACH);
@@ -1910,7 +1940,7 @@ function arrival(who: Fighter): ServerMessage & { type: 'enter' } {
     const { id, kind, direction, tile } = who;
     return { type: 'enter', id, name: MONSTERS[kind].name, tint: 0, direction, working: false, monster: kind, ...tile };
   }
-  return { type: 'enter', ...describe(who), working: who.work !== null, ...(who.health === 0 && { ghost: true }) };
+  return { type: 'enter', ...describe(who), working: who.work !== null, ...(who.health === 0 && { ghost: true }), ...(who.title && { title: who.title }) };
 }
 
 /** The part of a character that is not saved, for one that does nothing. */
@@ -1919,7 +1949,7 @@ function atRest() {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
     open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
-    healing: null, healer: null, muted: new Set<number>(),
+    healing: null, healer: null, title: null, muted: new Set<number>(),
   };
 }
 

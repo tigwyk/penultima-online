@@ -1,22 +1,22 @@
 export const ATTRIBUTES = { strength: 'Strength', dexterity: 'Dexterity', intelligence: 'Intelligence' } as const;
 export type Attribute = keyof typeof ATTRIBUTES;
 
-/** Every skill, with the attribute that rises by using it. */
+/** Every skill, with what its title calls someone and the attribute that rises by using it. */
 export const SKILLS = {
-  swordsmanship: { name: 'Swordsmanship', raises: 'strength' },
-  fencing: { name: 'Fencing', raises: 'dexterity' },
-  macefighting: { name: 'Mace Fighting', raises: 'strength' },
-  archery: { name: 'Archery', raises: 'dexterity' },
-  parrying: { name: 'Parrying', raises: 'dexterity' },
-  tactics: { name: 'Tactics', raises: 'dexterity' },
-  healing: { name: 'Healing', raises: 'dexterity' },
-  mining: { name: 'Mining', raises: 'strength' },
-  lumberjacking: { name: 'Lumberjacking', raises: 'strength' },
-  blacksmithing: { name: 'Blacksmithing', raises: 'strength' },
-  tinkering: { name: 'Tinkering', raises: 'dexterity' },
-  carpentry: { name: 'Carpentry', raises: 'strength' },
-  tailoring: { name: 'Tailoring', raises: 'dexterity' },
-} as const satisfies Record<string, { name: string; raises: Attribute }>;
+  swordsmanship: { name: 'Swordsmanship', title: 'Swordfighter', raises: 'strength' },
+  fencing: { name: 'Fencing', title: 'Fencer', raises: 'dexterity' },
+  macefighting: { name: 'Mace Fighting', title: 'Mace Fighter', raises: 'strength' },
+  archery: { name: 'Archery', title: 'Archer', raises: 'dexterity' },
+  parrying: { name: 'Parrying', title: 'Shieldbearer', raises: 'dexterity' },
+  tactics: { name: 'Tactics', title: 'Tactician', raises: 'dexterity' },
+  healing: { name: 'Healing', title: 'Healer', raises: 'dexterity' },
+  mining: { name: 'Mining', title: 'Miner', raises: 'strength' },
+  lumberjacking: { name: 'Lumberjacking', title: 'Lumberjack', raises: 'strength' },
+  blacksmithing: { name: 'Blacksmithing', title: 'Smith', raises: 'strength' },
+  tinkering: { name: 'Tinkering', title: 'Tinker', raises: 'dexterity' },
+  carpentry: { name: 'Carpentry', title: 'Carpenter', raises: 'strength' },
+  tailoring: { name: 'Tailoring', title: 'Tailor', raises: 'dexterity' },
+} as const satisfies Record<string, { name: string; title: string; raises: Attribute }>;
 export type Skill = keyof typeof SKILLS;
 
 /** What a player lets a skill or attribute do. */
@@ -37,6 +37,11 @@ export const MAX_ATTRIBUTE = 100;
 /** What a new character has at least, and below which nothing falls. */
 export const LEAST_ATTRIBUTE = 10;
 export const ATTRIBUTE_CAP = 225;
+
+/** How far the shopkeeper teaches a skill, in tenths. A lesson costs 1 gold for each. */
+export const LESSON_MOST = 300;
+/** From how many points a skill gives which title, the highest first. */
+const RANKS = [[100, 'Grandmaster'], [90, 'Master'], [80, 'Adept'], [70, 'Expert'], [60, 'Journeyman'], [50, 'Apprentice']] as const;
 
 /** Something to try, in points of skill: where it becomes possible, and where it cannot fail any more. */
 export interface Task {
@@ -112,6 +117,27 @@ export function raise<K extends string>(
   if (falling === undefined) return [what];
   values[falling]--;
   return [what, falling];
+}
+
+/**
+ * What the skills are after a lesson that raises one to so many tenths, as if it had risen by use. Or why there is none:
+ * the shopkeeper has nothing to teach there, it is not set to rise, or nothing gives way at the cap.
+ */
+export function lesson({ skills, locks }: Pick<Sheet, 'skills' | 'locks'>, skill: Skill, to: number): Sheet['skills'] | 'untaught' | 'unwilling' | 'capped' {
+  if (to > LESSON_MOST || to <= skills[skill]) return 'untaught';
+  if (locks[skill] !== 'rise') return 'unwilling';
+  const after = { ...skills };
+  while (after[skill] < to) {
+    if (raise(after, locks, skill, { least: 0, most: MAX_SKILL, cap: SKILL_CAP }, () => true).length === 0) return 'capped';
+  }
+  return after;
+}
+
+/** What the highest skill makes someone, such as "Master Tailor", if it is high enough. At a tie, the one listed first counts. */
+export function titleOf(skills: Sheet['skills']): string | null {
+  const [best] = (Object.keys(SKILLS) as Skill[]).sort((a, b) => skills[b] - skills[a]);
+  const rank = RANKS.find(([from]) => skills[best!] >= from * 10);
+  return rank ? `${rank[1]} ${SKILLS[best!].title}` : null;
 }
 
 export function maxHealth({ strength }: Sheet['attributes']): number {

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import {
-  ATTRIBUTES, ATTRIBUTE_CAP, LEAST_ATTRIBUTE, LOCKS, MAX_ATTRIBUTE, MAX_SKILL, SKILLS, SKILL_CAP, attempt, learn, noLocks, noSkills, raise,
+  ATTRIBUTES, ATTRIBUTE_CAP, LEAST_ATTRIBUTE, LOCKS, MAX_ATTRIBUTE, MAX_SKILL, SKILLS, SKILL_CAP, attempt, learn, lesson, noLocks, noSkills, raise,
   successChance, type Lock, type Sheet, type Skill,
 } from './skills.ts';
 import { START_ATTRIBUTES, START_SKILLS, TEMPLATES, isAllowedStart, rebalance } from './templates.ts';
@@ -115,7 +115,7 @@ test('at the cap a gain is taken from the highest that is set to fall and can, o
   expect(values).toEqual({ a: 100, b: 59, c: 56, d: 10 });
 });
 
-test('with thirteen skills and changing locks, no limit is ever passed', () => {
+test('with thirteen skills, lessons and changing locks, no limit is ever passed', () => {
   for (const luck of [() => 0, seeded()]) {
     const random = seeded(77);
     const pick = <T>(all: readonly T[]) => all[Math.floor(random() * all.length)]!;
@@ -127,13 +127,18 @@ test('with thirteen skills and changing locks, no limit is ever passed', () => {
     expect(names).toHaveLength(13);
     let falls = 0;
     let most = 0;
+    let lessons = 0;
     for (let i = 0; i < 150_000; i++) {
       if (i % 50 === 0) locks[pick([...names, ...Object.keys(ATTRIBUTES)])] = pick([...LOCKS, 'rise']);
       const before = { ...skills, ...now.attributes };
       // A few at a time, so that some get to the top.
       const name = random() < 0.9 ? names[Math.floor(i / 10_000) % 13]! : pick(names);
-      if (name in SKILLS) learn(now, name as Skill, luck);
-      else raise(skills, locks, name, { least: 0, most: MAX_SKILL, cap: SKILL_CAP }, () => luck() < 0.5);
+      const taught = i % 20 === 0 ? lesson(now, pick(names) as Skill, 1 + Math.floor(random() * 300)) : 'untaught';
+      if (typeof taught === 'string') learn(now, name as Skill, luck);
+      else {
+        Object.assign(skills, taught);
+        lessons++;
+      }
       const after: Record<string, number> = { ...skills, ...now.attributes };
       for (const [what, value] of Object.entries(before)) {
         const change = after[what]! - value;
@@ -152,6 +157,7 @@ test('with thirteen skills and changing locks, no limit is ever passed', () => {
       most = Math.max(most, full);
     }
     expect(falls).toBeGreaterThan(1_000);
+    expect(lessons).toBeGreaterThan(20);
     if (luck() === 0) expect(most).toBeGreaterThan(2);
   }
 });

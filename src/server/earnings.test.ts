@@ -1,6 +1,11 @@
-/** What two kinds of players earn in the same time. The numbers are for the balance, so they are printed. */
+/** What hunters, gatherers and crafters earn in the same time, selling only to the shopkeeper. The numbers are for the balance, so they are printed. */
 import { expect, test } from 'vitest';
-import { offerFor } from '../shared/shop.ts';
+import { CRAFT_MS, RECIPES, craftChances, lossOf, makesOf, materialsOf, recipeOf, type Craftable } from '../shared/crafting.ts';
+import { GATHER_MS, useOf } from '../shared/gathering.ts';
+import { EXCEPTIONAL_DURABILITY, carryLimit, kindOf, newDurability, type ItemKind, type Slot } from '../shared/items.ts';
+import type { MonsterKind } from '../shared/monsters.ts';
+import { successChance } from '../shared/skills.ts';
+import { SELLS, offerFor, type Ware } from '../shared/shop.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import { distance, neighbour } from '../shared/world.ts';
 import type { Outgoing } from './simulation.ts';
@@ -12,16 +17,24 @@ const SESSION_MS = 20 * 60_000;
 const HOME = { x: 128, y: 128 };
 const SUPPLIES = 300;
 
-function hunt(template: 'warrior' | 'archer') {
+/** A warrior or archer who has come far, in plate. */
+const GROWN = {
+  skills: { swordsmanship: 900, archery: 900, tactics: 900, parrying: 900, healing: 900 },
+  attributes: { strength: 90, dexterity: 80, intelligence: 10 }, health: 95,
+};
+const PLATE: ItemKind[] = ['platetunic', 'plateleggings', 'platesleeves', 'platehelm', 'plategloves', 'plategorget'];
+
+function hunt(template: 'warrior' | 'archer', monster: MonsterKind = 'skeleton', grown = false) {
   const { record, items } = dressed(template);
   const w = fightWorld({
     people: ['Ann'],
     items: [
       ...items.filter(({ kind }) => kind !== 'bandage' && kind !== 'arrow'), item(900, 'bandage', { amount: SUPPLIES }), item(901, 'arrow', { amount: SUPPLIES }),
       ...Array.from({ length: 6 }, (_, i) => item(1_000 + i, template === 'archer' ? 'bow' : i % 2 ? 'sword' : 'shield')),
+      ...(grown ? PLATE.map((kind, i) => item(2_000 + i, kind, { slot: kindOf({ kind }).slot as Slot })) : []),
     ],
-    change: ([ann]) => { Object.assign(ann!, record); ann!.skills.tactics = 400; },
-    map: { spawnAreas: [{ ...lair(140, 112, 'skeleton', 10), width: 32, height: 32 }], healer: HOME },
+    change: ([ann]) => { Object.assign(ann!, record); ann!.skills.tactics = 400; if (grown) Object.assign(ann!, structuredClone({ ...GROWN, skills: { ...ann!.skills, ...GROWN.skills } })); },
+    map: { spawnAreas: [{ ...lair(140, 112, monster, monster === 'skeleton' ? 10 : monster === 'knight' ? 5 : 8), width: monster === 'knight' ? 24 : 32, height: monster === 'knight' ? 24 : 32 }], healer: HOME },
   });
   const foes = new Map<number, Point>();
   let me: Point = HOME;
@@ -47,9 +60,15 @@ function hunt(template: 'warrior' | 'archer') {
   };
   const reach = template === 'archer' ? 9 : 1;
   const start = w.count('gold');
+  const own = new Set(w.known.keys());
+  let loot = 0;
+  let prey = 0;
+  let search: Point = { x: 145, y: 128 };
   while (w.now < SESSION_MS) {
     const { health } = w.saved.get(ANN)!;
-    const near = [...foes].sort((a, b) => distance(me, a[1]) - distance(me, b[1]))[0];
+    // Stays with the one it began with, or a deer that runs would be forgotten for the next.
+    const near = [...foes].sort((a, b) => Number(b[0] === prey) - Number(a[0] === prey) || distance(me, a[1]) - distance(me, b[1]))[0];
+    prey = near && (monster === 'deer' || monster === 'boar') ? near[0] : 0;
     const away = near ? distance(me, near[1]) : Infinity;
     const store = [...w.known.values()];
     const corpse = w.corpses().filter(({ corpse: who, id }) => who!.owner === ANN && store.some(({ bag }) => bag === id))
@@ -70,17 +89,26 @@ function hunt(template: 'warrior' | 'archer') {
     } else if (near) {
       w.do(ANN, { type: 'attack', id: near[0] });
       if (away > reach) walk(near[1]);
-    } else walk({ x: 145, y: 128 });
+    } else {
+      if (distance(me, search) < 2) search = { x: 142 + Math.floor(Math.random() * 20), y: 114 + Math.floor(Math.random() * 20) };
+      walk(search);
+    }
     for (const kind of template === 'archer' ? ['bow'] : ['sword', 'shield']) {
       if (health > 0 && !store.some((one) => one.owner === ANN && one.slot && one.kind === kind)) {
         const spare = store.find((one) => one.owner === ANN && one.kind === kind);
         if (spare) w.sim.move(ANN, spare.id, 1, { in: 'worn' });
       }
     }
+    // What else was looted is worth what the shopkeeper pays, and is put down before it gets too heavy.
+    for (const one of store) {
+      if (one.owner !== ANN || one.slot || own.has(one.id) || ['gold', 'bandage', 'arrow'].includes(one.kind)) continue;
+      loot += one.amount * (offerFor({ kind: one.kind, durability: one.durability ?? undefined, material: one.material ?? undefined }) ?? 0);
+      w.sim.move(ANN, one.id, one.amount, { in: 'ground', x: me.x, y: me.y });
+    }
     listen(w.run(200));
   }
   return {
-    gold: w.count('gold', ANN) - start, kills, deaths,
+    gold: w.count('gold', ANN) - start + loot, kills, deaths,
     bandages: SUPPLIES - w.count('bandage', ANN), arrows: SUPPLIES - w.count('arrow', ANN),
   };
 }
@@ -121,8 +149,74 @@ function perHour(session: () => Record<string, number>) {
   return Object.fromEntries(Object.keys(all[0]!).map((key) => [key, Math.round(all.reduce((sum, one) => sum + one[key]!, 0) / hours)]));
 }
 
+/** Steps from the shop to where a hundred tiles of rock or trees are close, on the real map. */
+const WAY = 33;
+const RUN_MS = 200;
+
+/** Seconds and gold for tools that one unit of a material takes on average, with a skill in tenths and all of it gathered by oneself. */
+function costOf(kind: ItemKind, skill: number, hidesPerHour: number, strength = 80): { seconds: number; tools: number } {
+  if (kind === 'hide') return { seconds: 3_600 / hidesPerHour, tools: 0 };
+  if (kind === 'ingot') {
+    const ore = costOf('ore', skill, hidesPerHour, strength);
+    const { task, uses } = useOf({ kind: 'ore' }) as { task: { from: number; sure: number }; uses: number };
+    const chance = successChance(skill, task);
+    const used = (chance * uses + (1 - chance) * lossOf(uses)) / chance;
+    return { seconds: used * ore.seconds + GATHER_MS / 1_000 / chance, tools: used * ore.tools };
+  }
+  const tool = kind === 'ore' ? 'pickaxe' : 'axe';
+  const chance = successChance(skill, useOf({ kind: tool })!.task);
+  const load = carryLimit(strength) / kindOf({ kind }).weight;
+  return { seconds: (GATHER_MS / chance + 2 * WAY * RUN_MS / load) / 1_000, tools: wearOf(tool) / chance };
+}
+
+/** What one use of a tool costs, bought from the shopkeeper. */
+function wearOf(tool: ItemKind): number {
+  return SELLS[tool as Ware] / newDurability(tool, false)!;
+}
+
+function craftPerHour(kind: Craftable, skill: number, hidesPerHour: number): number {
+  const { success, exceptional } = craftChances(skill, kind);
+  if (success === 0) return 0;
+  let [seconds, tools] = [CRAFT_MS / 1_000, wearOf(recipeOf(kind).tool)];
+  for (const [of, amount] of materialsOf(kind)) {
+    const used = success * amount + (1 - success) * lossOf(amount);
+    const each = costOf(of, skill, hidesPerHour);
+    seconds += used * each.seconds;
+    tools += used * each.tools;
+  }
+  const price = (durability: number | undefined) => offerFor({ kind, durability })!;
+  const usual = newDurability(kind, false);
+  const income = makesOf(kind) * (usual === undefined ? success * price(undefined)
+    : (success - exceptional) * price(usual) + exceptional * price(Math.round(usual * EXCEPTIONAL_DURABILITY)));
+  return Math.round((income - tools) / seconds * 3_600);
+}
+
+test('no craft or gathering earns far more from the shopkeeper than another', () => {
+  const hides = 580; // what the archer below gets from deer
+  const report: Record<string, Record<string, number | string>> = {};
+  for (const skill of [500, 750, 1_000]) {
+    const raw = (kind: ItemKind) => { const { seconds, tools } = costOf(kind, skill, hides); return Math.round((offerFor({ kind })! - tools) / seconds * 3_600); };
+    const column = `skill ${skill / 10}`;
+    const earned: number[] = [];
+    for (const kind of ['ore', 'ingot', 'log'] as const) earned.push((report[`selling ${kind}`] ??= {})[column] = raw(kind));
+    for (const craft of ['blacksmithing', 'tinkering', 'carpentry', 'tailoring'] as const) {
+      const all = (Object.keys(RECIPES) as Craftable[]).filter((kind) => recipeOf(kind).skill === craft && offerFor({ kind }) !== null
+        && !materialsOf(kind).some(([of]) => ['wool', 'cloth', 'feather'].includes(of)))
+        .map((kind) => [craftPerHour(kind, skill, hides), kind] as const).sort((a, b) => b[0] - a[0]);
+      earned.push(all[0]![0]);
+      (report[craft] ??= {})[column] = `${all[0]![0]} (${all[0]![1]})`;
+    }
+    expect(Math.max(...earned) / Math.min(...earned), column).toBeLessThan(2.5);
+  }
+  console.table(report);
+});
+
 test('skeletons and rocks earn a newcomer about the same', () => {
-  const report = { 'Warrior on skeletons': perHour(() => hunt('warrior')), 'Archer on skeletons': perHour(() => hunt('archer')), 'Smith selling ore': perHour(mine) };
+  const report = { 'Warrior on skeletons': perHour(() => hunt('warrior')), 'Archer on skeletons': perHour(() => hunt('archer')), 'Smith selling ore': perHour(mine),
+    'Archer on deer': perHour(() => hunt('archer', 'deer')), 'Warrior on boars': perHour(() => hunt('warrior', 'boar')),
+    'Grown warrior on knights': perHour(() => hunt('warrior', 'knight', true)), 'Grown archer on knights': perHour(() => hunt('archer', 'knight', true)),
+    'Grown warrior on skeletons': perHour(() => hunt('warrior', 'skeleton', true)),
+  };
   console.table(report);
   expect(report['Warrior on skeletons']!.gold).toBeGreaterThan(200);
   expect(report['Smith selling ore']!.gold).toBeGreaterThan(200);

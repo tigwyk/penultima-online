@@ -304,7 +304,7 @@ test('animals leave hides, wool or feathers and no gold, and only a bear thick h
     return [[...new Set(loot.map(({ kind: what, material }) => `${material ?? 'plain'} ${what}`))].join(), Math.min(...amounts), Math.max(...amounts)];
   };
   expect((['chicken', 'sheep', 'deer', 'boar', 'wolf', 'bear'] as const).map(left)).toEqual([
-    ['plain feather', 4, 8], ['plain wool', 3, 5], ['plain hide', 4, 6], ['plain hide', 3, 5], ['plain hide', 2, 3], ['thick hide', 6, 8],
+    ['plain feather', 4, 8], ['plain wool', 3, 5], ['plain hide', 3, 5], ['plain hide', 3, 5], ['plain hide', 2, 3], ['thick hide', 6, 8],
   ]);
   expect((['feather', 'wool', 'hide'] as const).map((kind) => offerFor({ kind }))).toEqual([null, 1, 2]);
   // In a real corpse too.

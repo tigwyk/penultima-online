@@ -2,7 +2,7 @@ import { newDurability, type ItemKind, type ItemView } from './items.ts';
 
 /** What the shopkeeper sells, in gold for one lot, which is one unless `LOTS` says more. The supply never ends. */
 export const SELLS = {
-  pickaxe: 50, axe: 70, hammer: 30, tinkertools: 20, saw: 30, sewingkit: 20, dagger: 25, mace: 45, bow: 60, arrow: 1, bandage: 2, bag: 20,
+  pickaxe: 30, axe: 44, hammer: 30, tinkertools: 20, saw: 30, sewingkit: 20, dagger: 25, mace: 45, bow: 60, arrow: 1, bandage: 2, bag: 20,
 } as const satisfies Partial<Record<ItemKind, number>>;
 export type Ware = keyof typeof SELLS;
 

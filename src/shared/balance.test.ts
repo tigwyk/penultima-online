@@ -15,8 +15,8 @@ const STAGES = {
 };
 const DUELS = 4_000;
 
-/** Both stand still and strike until one is dead, without bandages. One-handed weapons go with a shield. Bows and crossbows get nothing for their range. */
-function wins(kind: ItemKind, monster: MonsterKind, stage: keyof typeof STAGES, lumberjacking: number): number {
+/** All stand still and strike until one side is dead, one foe after the other, without bandages. One-handed weapons go with a shield. Bows and crossbows get nothing for their range. */
+function wins(kind: ItemKind, monster: MonsterKind, count: number, stage: keyof typeof STAGES, lumberjacking: number): number {
   const { skill, tactics, strength, dexterity, armour } = STAGES[stage];
   const weapon = WEAPONS[kind]!;
   const foe = MONSTERS[monster];
@@ -25,13 +25,14 @@ function wins(kind: ItemKind, monster: MonsterKind, stage: keyof typeof STAGES, 
   const pace = { own: swingMs(weapon, dexterity), foe: swingMs({ seconds: 3 }, foe.dexterity) };
   let won = 0;
   for (let i = 0; i < DUELS; i++) {
-    let [health, left, next, struck] = [maxHealth({ strength, dexterity, intelligence: 10 }), foe.health, 0, 0];
-    while (health > 0 && left > 0) {
+    let [health, left, next, struck, foes] = [maxHealth({ strength, dexterity, intelligence: 10 }), foe.health, 0, 0, count];
+    while (health > 0 && foes > 0) {
       if (next <= struck) {
         if (Math.random() < hitChance(skill * 10, foe.skill)) left -= damageOf(weapon, own, foe.armour, Math.random());
+        if (left <= 0) [foes, left] = [foes - 1, foe.health];
         next += pace.own;
       } else {
-        if (Math.random() < hitChance(foe.skill, skill * 10) && Math.random() >= blocks) health -= damageOf(foe, foe, armour, Math.random());
+        for (let one = 0; one < foes; one++) if (Math.random() < hitChance(foe.skill, skill * 10) && Math.random() >= blocks) health -= damageOf(foe, foe, armour, Math.random());
         struck += pace.foe;
       }
     }
@@ -44,16 +45,16 @@ test('no weapon is far behind the others against any creature at any stage', () 
   const rows = [...(Object.keys(WEAPONS) as ItemKind[]).map((kind) => [kind, 0] as const), ['waraxe', 100] as const];
   const report: Record<string, Record<string, string>> = {};
   for (const stage of Object.keys(STAGES) as (keyof typeof STAGES)[]) {
-    for (const monster of Object.keys(MONSTERS) as MonsterKind[]) {
+    for (const [monster, count] of [...(Object.keys(MONSTERS) as MonsterKind[]).map((kind) => [kind, 1] as const), ['wolf', 3] as const]) {
       const shares = rows.map(([kind, lumberjacking]) => {
-        const share = wins(kind, monster, stage, lumberjacking);
-        (report[kindOf({ kind }).one + (lumberjacking ? `, Lumberjacking ${lumberjacking}` : '')] ??= {})[`${stage}, ${monster}`] = `${Math.round(share * 100)}%`;
+        const share = wins(kind, monster, count, stage, lumberjacking);
+        (report[kindOf({ kind }).one + (lumberjacking ? `, Lumberjacking ${lumberjacking}` : '')] ??= {})[`${stage}, ${count > 1 ? `${count} ` : ''}${monster}`] = `${Math.round(share * 100)}%`;
         return share;
       });
       const behind = (kind: ItemKind) => Math.max(...shares) - shares[rows.findIndex(([other]) => other === kind)]!;
       // An archer can shoot at a bear for longer than here, because it is slower than someone who walks.
       const ranged = MONSTERS[monster].strideMs > WALK_MS ? 0.45 : 0.35;
-      for (const [kind] of rows) expect(behind(kind), `${kind}: ${stage}, ${monster}`).toBeLessThan(WEAPONS[kind]!.range > 1 ? ranged : 0.2);
+      for (const [kind] of rows) expect(behind(kind), `${kind}: ${stage}, ${count} ${monster}`).toBeLessThan(WEAPONS[kind]!.range > 1 ? ranged : count > 1 ? 0.25 : 0.2);
     }
   }
   console.table(report);

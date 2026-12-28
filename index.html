@@ -19,7 +19,7 @@
       #scene, #logo { image-rendering: pixelated; }
       #scene { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
       #logo { width: min(96vw, 960px, 105vh); }
-      #login, #create, #confirm, #account {
+      #login, #confirm, #account {
         box-sizing: border-box; display: grid; gap: 8px; width: 296px; padding: 16px; pointer-events: auto;
         background: #0c0a10d9; border: 2px solid #b9623a;
       }
@@ -50,27 +50,69 @@
       #muted li { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
       #log .private { color: #c9b3ff; }
       #log .announcement { color: #ffd98a; font-weight: 700; }
-      #create { width: min(560px, 96vw); max-height: 96vh; overflow-y: auto; }
-      #create h2 { margin: 0; font-size: 20px; }
-      #looks { display: flex; gap: 16px; align-items: center; }
       body { cursor: var(--arrow, default); }
       button, label { cursor: var(--point, pointer); }
-      #looks label { flex: 1; display: grid; gap: 6px; }
       #welcome:has(#create:not([hidden])) #logo { display: none; }
-      #preview { width: 120px; height: 144px; background: #7f8a78; image-rendering: pixelated; }
       #tint {
         width: 100%; height: 24px; margin: 0; appearance: none; background: linear-gradient(to right,
           hsl(0 100% 75%), hsl(60 100% 75%), hsl(120 100% 75%), hsl(180 100% 75%),
           hsl(240 100% 75%), hsl(300 100% 75%), hsl(359 100% 75%));
       }
-      #templates { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
-      #templates label {
-        display: grid; grid-template-columns: auto 1fr; column-gap: 10px; padding: 8px 10px;
-        background: #1a110a; border: 1px solid #5a3a1e;
+      /* Gold on dark stone, after the character screens of Ultima Online. */
+      #create {
+        --gold: #e8cf94; --slate: repeating-linear-gradient(0deg, #0002 0 1px, #fff1 1px 2px), #7d817c;
+        box-sizing: border-box; position: relative; width: min(760px, 96vw); max-height: 96vh; overflow-y: auto; padding: 28px 32px 24px;
+        pointer-events: auto; color: var(--gold); font: 18px/1.4 Luminari, "Book Antiqua", "Palatino Linotype", Palatino, Georgia, serif;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.035 .05' numOctaves='4' stitchTiles='stitch'/%3E%3CfeDiffuseLighting lighting-color='%233f393c' surfaceScale='2.2'%3E%3CfeDistantLight azimuth='235' elevation='38'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='256' height='256' filter='url(%23s)'/%3E%3C/svg%3E") #28242a;
+        border: 6px double var(--gold); outline: 2px solid #17120a; box-shadow: 0 0 0 5px #8d6d33, 0 12px 40px #000a;
       }
-      #templates label:has(:checked) { border-color: #ffe28a; }
-      #templates span { grid-column: 2; font-size: 14px; }
-      #create > div:last-child { display: flex; gap: 8px; }
+      #create h2, #create h3, #create h4, #create p { margin: 0; text-shadow: 1px 2px 2px #000; }
+      #create h2 { font-size: 26px; font-weight: 600; text-align: center; text-wrap: balance; }
+      #create h3 { font-size: 22px; font-weight: 600; text-align: center; }
+      #create h4 { font-size: 20px; font-weight: 600; }
+      #create p { font-size: 16px; text-align: center; }
+      #looks, #abilities { display: grid; gap: 16px; }
+      #looks { justify-items: center; }
+      #looks label { width: min(360px, 100%); display: grid; gap: 8px; font-size: 20px; }
+      #preview { width: 200px; height: 240px; image-rendering: pixelated; background: #7f8a78; border: 3px double var(--gold); }
+      #presets { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+      #create #presets button { min-height: 36px; padding: 4px 16px; font-size: 16px; color: var(--gold); background: #1a1417cc; border: 1px solid #8d6d33; }
+      #create #presets button:hover { border-color: var(--gold); }
+      #sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 24px 72px; }
+      #sheet section { display: grid; gap: 8px; align-content: start; }
+      #sheet h3 { margin-bottom: 4px; }
+      .slider { display: grid; grid-template-columns: 1fr 2.2ch; gap: 10px; align-items: center; margin-bottom: 8px; font-size: 22px; font-variant-numeric: lining-nums tabular-nums; }
+      .slider.unused { opacity: .35; }
+      .slider input {
+        appearance: none; width: 100%; height: 30px; margin: 0; border: 1px solid #17120a; border-top-color: #b9bcb3; cursor: var(--point, pointer);
+        background: linear-gradient(#33312f, #33312f) center / calc(100% - 14px) 2px no-repeat, var(--slate);
+      }
+      .slider input::-webkit-slider-thumb {
+        appearance: none; width: 22px; height: 22px; border: 1px solid #2b2212; border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #fffbe0, #cdb878 35%, #7a6535 70%, #3b2e14);
+      }
+      .slider input::-moz-range-thumb {
+        width: 20px; height: 20px; border: 1px solid #2b2212; border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #fffbe0, #cdb878 35%, #7a6535 70%, #3b2e14);
+      }
+      #skills select {
+        width: 100%; height: 40px; padding: 4px 8px; font: inherit; color: #1c1a16; background: #c9ccbd; border: 2px solid #8e9284; border-radius: 3px 5px 2px 6px;
+        cursor: var(--point, pointer);
+      }
+      #create :is(input, select):focus-visible, #presets button:focus-visible { outline: 3px solid #fff3b8; outline-offset: 2px; }
+      #steps { display: flex; justify-content: center; gap: clamp(24px, 20vw, 200px); margin-top: 20px; }
+      #welcome #steps button {
+        position: relative; isolation: isolate; width: 142px; height: 60px; padding: 0; border: 0; background: var(--gold);
+        color: #fff1c9; font-size: 22px; text-shadow: 1px 2px 1px #0009;
+      }
+      #steps button::before { content: ""; position: absolute; inset: 3px; z-index: -1; clip-path: inherit; }
+      #back { clip-path: polygon(18% 0, 100% 0, 100% 100%, 18% 100%, 0 50%); }
+      #next { clip-path: polygon(0 0, 82% 0, 100% 50%, 82% 100%, 0 100%); }
+      #back::before { background: linear-gradient(#c8372a, #7d130c); }
+      #next::before { background: linear-gradient(#2a4fc0, #0c1f6b); }
+      #steps button:hover::before { filter: brightness(1.25); }
+      #welcome #steps button:focus-visible { background: #fff; outline: 0; text-decoration: underline; }
+      #steps button:disabled { filter: grayscale(1) brightness(.6); }
       #login input, #welcome button { font: inherit; padding: 8px 12px; }
       #status { margin: 0; padding: 4px 12px; background: #0c0a10d9; }
       #status:empty { visibility: hidden; }
@@ -244,15 +286,22 @@
         </div>
       </section>
       <form id="create" hidden>
-        <h2></h2>
         <div id="looks">
+          <h2></h2>
           <canvas id="preview" width="40" height="48" aria-hidden="true"></canvas>
           <label>Colour <input id="tint" type="range" min="0" max="359" /></label>
         </div>
-        <fieldset id="templates">
-          <legend>Start as</legend>
-        </fieldset>
-        <div><button>Enter the world</button> <button id="back" type="button">Back</button></div>
+        <div id="abilities" hidden>
+          <h2>Choose Your Attributes and Skills</h2>
+          <div id="presets" role="group" aria-label="Start from"></div>
+          <div id="sheet">
+            <section id="attributes"><h3>Attributes</h3></section>
+            <section id="skills"><h3>Skills</h3></section>
+          </div>
+          <p id="left" role="status"></p>
+          <p id="gear"></p>
+        </div>
+        <div id="steps"><button id="back" type="button">Back</button> <button id="next">Next</button></div>
       </form>
       <p id="status" role="status"></p>
       <div id="retrying" hidden><button id="stop" type="button">Stop trying</button></div>

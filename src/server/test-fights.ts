@@ -2,7 +2,7 @@ import type { ItemKind } from '../shared/items.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { maxHealth } from '../shared/skills.ts';
-import { TEMPLATES, type Template } from '../shared/templates.ts';
+import { TEMPLATES, gearOf, type Template } from '../shared/templates.ts';
 import { testMap } from '../shared/test-map.ts';
 import type { ItemRecord } from './items.ts';
 import { Simulation, TICK_MS, type CharacterRecord, type Outgoing } from './simulation.ts';
@@ -70,7 +70,7 @@ export const told = <T extends ServerMessage['type']>(messages: Outgoing[], id: 
 
 /** What a new character of a template is, wearing what it starts with. */
 export function dressed(template: Template, id = ANN): { record: Partial<CharacterRecord>; items: ItemRecord[] } {
-  const { skills, attributes, gear } = TEMPLATES[template];
+  const { skills, attributes } = TEMPLATES[template];
   const { skills: none } = character(id, 'Nobody');
   const slots: Partial<Record<ItemKind, ItemRecord['slot']>> = { sword: 'right', shield: 'left', bow: 'right' };
   return {
@@ -78,6 +78,6 @@ export function dressed(template: Template, id = ANN): { record: Partial<Charact
       template, attributes: { ...attributes }, health: maxHealth(attributes),
       skills: { ...none, ...Object.fromEntries(Object.entries(skills).map(([skill, points]) => [skill, points * 10])) },
     },
-    items: gear.map(([kind, amount], i) => item(id * 100 + i, kind, { amount, owner: id, x: i * 32, slot: slots[kind] ?? null })),
+    items: gearOf(skills).map(([kind, amount], i) => item(id * 100 + i, kind, { amount, owner: id, x: i * 32, slot: slots[kind] ?? null })),
   };
 }

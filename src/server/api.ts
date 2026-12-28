@@ -1,7 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import { CLOSE } from '../shared/protocol.ts';
 import { SESSION_MS, cleanEmail, type Account, type Accounts } from './accounts.ts';
-import type { SendLink } from './mail.ts';
+import { printLink, type SendLink } from './mail.ts';
 import type { GameServer } from './server.ts';
 import type { Simulation } from './simulation.ts';
 import { Limit, readBody, reply, sessionOf, setSession, type Route, type Web } from './web.ts';
@@ -62,6 +62,8 @@ export function accountRoutes({ web, accounts, simulation, game, sendLink, invit
       const account = session && await accounts.of(session);
       reply(response, 200, {
         inviteOnly,
+        /** While there is no mail service, on the machine of whoever runs the game. */
+        linksPrinted: sendLink === printLink,
         account: account && {
           email: account.email, admin: account.admin, agreed: account.agreed, ban: account.ban, characters: simulation.charactersOf(account.id),
         },

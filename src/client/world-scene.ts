@@ -356,7 +356,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'sheet':
         this.sheet = message;
-        this.inventory.showSheet(message, message.template);
+        this.inventory.showSheet(message, true);
         break;
       case 'risen': {
         const { skills, attributes } = this.sheet;

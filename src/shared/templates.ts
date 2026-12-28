@@ -1,57 +1,68 @@
 import type { ItemKind } from './items.ts';
-import type { Sheet, Skill } from './skills.ts';
+import { ATTRIBUTES, SKILLS, type Sheet, type Skill } from './skills.ts';
 
-interface StartingTemplate {
-  name: string;
-  /** In points. All other skills start at 0. */
+/** What a new character is good at, in points. All other skills start at 0. */
+export interface Start {
   skills: Partial<Record<Skill, number>>;
   attributes: Sheet['attributes'];
-  gear: readonly (readonly [ItemKind, number])[];
-  /** Suggestions for a newcomer. Only name what already works. */
-  tasks: readonly string[];
 }
 
-/** What a new character can start as. It has no effect later. */
+/** Ready-made starts. Like one that a player puts together, they have no effect later. */
 export const TEMPLATES = {
   warrior: {
     name: 'Warrior',
     skills: { swordsmanship: 50, tactics: 40, healing: 30 },
     attributes: { strength: 45, dexterity: 25, intelligence: 10 },
-    gear: [['gold', 100], ['sword', 1], ['shield', 1], ['bandage', 50]],
-    tasks: [
-      'Hold your sword and shield: double-click each.',
-      'Fight a skeleton, 50 steps down and left of the square: double-click it. Leave the knights alone for now.',
-      'Loot the corpse: double-click it.',
-    ],
   },
   archer: {
     name: 'Archer',
     skills: { archery: 50, tactics: 40, healing: 30 },
     attributes: { strength: 30, dexterity: 40, intelligence: 10 },
-    gear: [['gold', 100], ['bow', 1], ['arrow', 50], ['bandage', 50]],
-    tasks: [
-      'Hold your bow: double-click it. It needs both hands.',
-      'Shoot a skeleton, 50 steps down and left of the square: double-click it, then stand still. Leave the knights alone for now.',
-      'Loot the corpse: double-click it.',
-    ],
   },
   smith: {
     name: 'Smith',
-    skills: { blacksmithing: 50, mining: 50, lumberjacking: 30 },
+    skills: { mining: 50, lumberjacking: 20, blacksmithing: 50 },
     attributes: { strength: 50, dexterity: 20, intelligence: 10 },
-    gear: [['gold', 100], ['pickaxe', 1], ['axe', 1], ['ingot', 8]],
-    tasks: [
-      'Mine, straight up from the square: double-click the pickaxe, then a rock.',
-      'Chop a tree with your axe.',
-      'Smelt in the smithy, up and left: double-click the ore, then the forge.',
-      'Make or repair a pickaxe: double-click the anvil.',
-    ],
   },
-} as const satisfies Record<string, StartingTemplate>;
+} as const satisfies Record<string, Start & { name: string }>;
 export type Template = keyof typeof TEMPLATES;
 
-/** Suggested to everyone, after the tasks of their template. */
-export const COMMON_TASKS = [
+/** What a player may put together. The attributes must use up their points; skills need not. */
+export const START_SKILLS = { count: 3, least: 1, most: 50, total: 120 } as const;
+export const START_ATTRIBUTES = { least: 10, most: 60, total: 80 } as const;
+
+const LOOT = 'Loot the corpse: double-click it.';
+
+/** What a new character with a skill gets for it, and suggestions for a newcomer. Only name what already works. */
+const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; tasks: readonly string[] }> = {
+  swordsmanship: {
+    gear: [['sword', 1], ['shield', 1]],
+    tasks: [
+      'Hold your sword and shield: double-click each.',
+      'Fight a skeleton, 50 steps down and left of the square: double-click it. Leave the knights alone for now.',
+      LOOT,
+    ],
+  },
+  archery: {
+    gear: [['bow', 1], ['arrow', 50]],
+    tasks: [
+      'Hold your bow: double-click it. It needs both hands.',
+      'Shoot a skeleton, 50 steps down and left of the square: double-click it, then stand still. Leave the knights alone for now.',
+      LOOT,
+    ],
+  },
+  tactics: { gear: [], tasks: [] },
+  healing: { gear: [['bandage', 50]], tasks: [] },
+  mining: { gear: [['pickaxe', 1]], tasks: ['Mine, straight up from the square: double-click the pickaxe, then a rock.'] },
+  lumberjacking: { gear: [['axe', 1]], tasks: ['Chop a tree with your axe.'] },
+  blacksmithing: {
+    gear: [['ingot', 8]],
+    tasks: ['Smelt in the smithy, up and left: double-click the ore, then the forge.', 'Make or repair a pickaxe: double-click the anvil.'],
+  },
+};
+
+/** Suggested to everyone, after the tasks for their skills. */
+const COMMON_TASKS = [
   'Bandage your wounds: press H. The shopkeeper sells more bandages.',
   'If you die, click the healer, right of the square. Then fetch your belongings from your corpse.',
   'Greet someone: press Enter and type.',
@@ -59,13 +70,61 @@ export const COMMON_TASKS = [
   'Log off inside the inn: only there do you vanish at once.',
 ];
 
-export function templateOf(template: Template): StartingTemplate {
-  return TEMPLATES[template];
+/** What a new character with these skills has. */
+export function gearOf(skills: Start['skills']): (readonly [ItemKind, number])[] {
+  return [['gold', 100], ...(Object.keys(skills) as Skill[]).flatMap((skill) => BY_SKILL[skill].gear)];
+}
+
+/** What to suggest to a character: something for each of its best skills, then what suits everyone. */
+export function tasksFor(skills: Sheet['skills']): string[] {
+  const best = (Object.keys(SKILLS) as Skill[]).filter((skill) => skills[skill] > 0)
+    .sort((a, b) => skills[b] - skills[a]).slice(0, START_SKILLS.count);
+  return [...new Set([...best.flatMap((skill) => BY_SKILL[skill].tasks), ...COMMON_TASKS])];
 }
 
 /** What a player decides about a new character, besides its name. */
-export interface Choice {
+export type Choice = {
   /** Hue in degrees. */
   tint: number;
-  template: Template;
+} & ({ template: Template } | { template: 'custom' } & Start);
+
+export function startOf(choice: Choice): Start {
+  return choice.template === 'custom' ? choice : TEMPLATES[choice.template];
 }
+
+/** Whether a player may start like this. Neither the names nor the numbers can be trusted. */
+export function isAllowedStart(start: { skills: object; attributes: object }): start is Start {
+  const { count, least, most, total } = START_SKILLS;
+  const skills = Object.values(start.skills);
+  const attributes = Object.values(start.attributes);
+  const within = (values: unknown[], from: number, to: number) => values.every((value) => Number.isInteger(value) && Number(value) >= from && Number(value) <= to);
+  return Object.keys(start.skills).every((skill) => Object.hasOwn(SKILLS, skill)) && skills.length >= 1 && skills.length <= count
+    && within(skills, least, most) && sum(skills) <= total
+    && attributes.length === Object.keys(ATTRIBUTES).length && Object.keys(start.attributes).every((attribute) => Object.hasOwn(ATTRIBUTES, attribute))
+    && within(attributes, START_ATTRIBUTES.least, START_ATTRIBUTES.most) && sum(attributes) === START_ATTRIBUTES.total;
+}
+
+/**
+ * Makes room for the value that was just changed, by taking from the largest of the others. With
+ * `exact`, points that became free go to the smallest. What the others cannot balance, the changed one must.
+ */
+export function rebalance(
+  values: number[], changed: number, { least, most, total, exact }: { least: number; most: number; total: number; exact: boolean },
+): number[] {
+  const result = [...values];
+  const others = result.map((_, i) => i).filter((i) => i !== changed);
+  while (sum(result) > total) {
+    const [from] = others.filter((i) => result[i]! > least).sort((a, b) => result[b]! - result[a]!);
+    result[from ?? changed]!--;
+  }
+  while (exact && sum(result) < total) {
+    const [to] = others.filter((i) => result[i]! < most).sort((a, b) => result[a]! - result[b]!);
+    result[to ?? changed]!++;
+  }
+  return result;
+}
+
+export function sum(values: readonly number[]): number {
+  return values.reduce((all, value) => all + value, 0);
+}
+

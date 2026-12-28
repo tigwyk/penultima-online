@@ -21,6 +21,20 @@ test('a login may carry a choice, which must be complete', () => {
   ]) expect(login(bad)).toBeNull();
 });
 
+test('a start put together by the player must keep to the limits', () => {
+  const parse = (change: object) => parseClientMessage(JSON.stringify({ type: 'login', name: 'Ann', choice: { ...custom, ...change } }));
+  const custom = { tint: 1, template: 'custom', skills: { mining: 50, healing: 50, tactics: 20 }, attributes: { strength: 60, dexterity: 10, intelligence: 10 } };
+  expect(parse({ gold: 1 })).toEqual({ type: 'login', name: 'Ann', choice: custom });
+  for (const skills of [
+    undefined, null, [], [50], {}, { mining: 51 }, { mining: 0 }, { mining: -5 }, { mining: 1.5 }, { mining: '50' }, { mining: null }, { magic: 5 }, { toString: 5 },
+    { mining: 50, healing: 50, tactics: 21 }, { mining: 1, healing: 1, tactics: 1, archery: 1 },
+  ]) expect(parse({ skills }), JSON.stringify(skills)).toBeNull();
+  for (const attributes of [
+    undefined, null, {}, [60, 10, 10], { strength: 60, dexterity: 20 }, { strength: 60, dexterity: 10, intelligence: 11 }, { strength: 50, dexterity: 10, intelligence: 10 },
+    { strength: 61, dexterity: 10, intelligence: 9 }, { strength: 60, dexterity: 10, luck: 10 }, { strength: 40.5, dexterity: 29.5, intelligence: 10 },
+  ]) expect(parse({ attributes }), JSON.stringify(attributes)).toBeNull();
+});
+
 test('work needs an item and a tile', () => {
   const use = { type: 'use', id: 3, x: 0, y: 255 };
   expect(parseClientMessage(JSON.stringify({ ...use, extra: 1 }))).toEqual(use);

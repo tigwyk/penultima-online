@@ -163,8 +163,12 @@ A small patch of land holding a limited amount of ore or wood that runs out and 
 _Avoid_: Node, vein
 
 **Starting Template**:
-A new character's choice of initial skills and gear, which has no effect after creation.
+A ready-made set of attributes and skills for a new character, which its player may change before entering. It has no effect after creation.
 _Avoid_: Class, profession
+
+**Starting Gear**:
+What a new character has with it, which follows from the skills it starts with.
+_Avoid_: Loadout, kit
 
 **Lingering**:
 The state of a character whose player has disconnected away from an inn or their own house, still present and vulnerable for a short time.

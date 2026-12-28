@@ -40,6 +40,7 @@ export class AccountScreen {
   /** From a link in an email. */
   private link: string | null = null;
   private account: Account | null = null;
+  private linksPrinted = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Whether it is on the screen, which may change while the server is asked something. */
   private shown = false;
@@ -58,7 +59,8 @@ export class AccountScreen {
 
     on(login, async (form) => {
       const { ok, status: code } = await post('link', { email: form.get('email') });
-      status.textContent = ok ? 'If this address may play, a link is on its way. It works once, for 15 minutes.'
+      status.textContent = ok && this.linksPrinted ? 'No email is sent yet. Your link is in the window where the server runs; open it within 15 minutes.'
+        : ok ? 'If this address may play, a link is on its way. It works once, for 15 minutes.'
         : code === 429 ? 'Too many links were asked for. Try again in an hour.'
         : code === 400 ? 'That is no email address.' : 'The server does not answer. Try again in a moment.';
     });
@@ -99,6 +101,7 @@ export class AccountScreen {
       return;
     }
     this.account = found.account;
+    this.linksPrinted = found.linksPrinted;
     if (!found.account) {
       $('#invited').hidden = !found.inviteOnly;
       login.hidden = false;
@@ -121,7 +124,7 @@ export class AccountScreen {
     return !this.link && !!account && !account.ban && account.agreed && account.characters.some((own) => own.name === name);
   }
 
-  private async load(): Promise<{ account: Account | null; inviteOnly: boolean } | null> {
+  private async load(): Promise<{ account: Account | null; inviteOnly: boolean; linksPrinted: boolean } | null> {
     try {
       const response = await fetch('/api/me');
       return response.ok ? await response.json() : null;

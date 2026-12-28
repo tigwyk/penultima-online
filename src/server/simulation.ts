@@ -15,7 +15,7 @@ import { MONSTERS } from '../shared/monsters.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
 import { attempt, learn, maxHealth, noSkills, type Attribute, type Sheet, type Skill, type Task } from '../shared/skills.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
-import { templateOf, type Choice, type Template } from '../shared/templates.ts';
+import { gearOf, startOf, type Choice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
 import { sightOf, type Ground } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
@@ -67,7 +67,7 @@ interface CharacterView extends Position {
 /** What is remembered of a character while the server is not running. */
 export interface CharacterRecord extends CharacterView, Sheet {
   /** Null for characters older than templates, until their player returns and chooses one. */
-  template: Template | null;
+  template: Choice['template'] | null;
   /** 0 for a ghost. */
   health: number;
   /** Null for characters older than accounts, whom nobody can enter. */
@@ -158,7 +158,7 @@ export interface Character extends Sheet {
   /** The accounts it does not hear. */
   muted: Set<number>;
   tint: number;
-  template: Template | null;
+  template: Choice['template'] | null;
   tile: Position;
   direction: Direction;
   /** Steps planned before the latest correction carry an older epoch and are ignored. */
@@ -398,15 +398,15 @@ export class Simulation {
     return character.id;
   }
 
-  private begin(character: Character, { tint, template }: Choice): void {
-    const { skills, attributes, gear } = templateOf(template);
-    character.tint = tint;
-    character.template = template;
+  private begin(character: Character, choice: Choice): void {
+    const { skills, attributes } = startOf(choice);
+    character.tint = choice.tint;
+    character.template = choice.template;
     character.attributes = { ...attributes };
     for (const [skill, points] of Object.entries(skills)) character.skills[skill as Skill] = points * 10;
     character.health = maxHealth(attributes);
     this.changed.add(character);
-    for (const [kind, amount] of gear) {
+    for (const [kind, amount] of gearOf(skills)) {
       this.items.create(kind, amount, this.spotIn({ in: 'pack', owner: character.id }), this.time, undefined, { who: character.id, reason: 'start' });
     }
   }

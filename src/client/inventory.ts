@@ -11,7 +11,7 @@ import { LOTS, SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import {
   ATTRIBUTES, SKILLS, maxHealth, maxStamina, type Attribute, type Sheet, type Skill,
 } from '../shared/skills.ts';
-import { COMMON_TASKS, templateOf, type Template } from '../shared/templates.ts';
+import { tasksFor } from '../shared/templates.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
 import { drawItem } from './item-art.ts';
@@ -329,8 +329,8 @@ export class Inventory {
     this.weight.classList.toggle('heavy', heavy);
   }
 
-  /** The tasks only follow from the template, so they are left alone without one. */
-  showSheet({ skills, attributes }: Sheet, template?: Template): void {
+  /** The tasks are only chosen on arrival, or they would change while the player follows them. */
+  showSheet({ skills, attributes }: Sheet, arrived = false): void {
     const rows = [
       ...Object.entries(SKILLS).map(([skill, { name }]) => [name, (skills[skill as Skill] / 10).toFixed(1)]),
       ...Object.entries(ATTRIBUTES).map(([attribute, name]) => [name, attributes[attribute as Attribute]]),
@@ -347,8 +347,8 @@ export class Inventory {
     }));
     this.blacksmithing = skills.blacksmithing;
     this.showCraft();
-    if (!template) return;
-    this.tasks.replaceChildren(...[...templateOf(template).tasks, ...COMMON_TASKS].map((task) => {
+    if (!arrived) return;
+    this.tasks.replaceChildren(...tasksFor(skills).map((task) => {
       const line = document.createElement('li');
       line.textContent = task;
       return line;

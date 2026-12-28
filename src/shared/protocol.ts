@@ -5,7 +5,7 @@ import {
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
 import type { Attribute, Sheet, Skill } from './skills.ts';
-import { TEMPLATES, type Choice, type Template } from './templates.ts';
+import { TEMPLATES, isAllowedStart, type Choice, type Template } from './templates.ts';
 import type { Direction, Point, Position } from './tiles.ts';
 
 export const MAX_MESSAGE_BYTES = 1024;
@@ -171,7 +171,7 @@ export type ServerMessage =
   /** Bags the receiver no longer looks into, by its own choice or because it cannot any more. */
   | { type: 'closed'; ids: number[] }
   /** What the receiver is good at, on arrival. */
-  | ({ type: 'sheet'; template: Template } & Sheet)
+  | ({ type: 'sheet'; template: Choice['template'] } & Sheet)
   /** A skill or attribute of the receiver rose to this value. */
   | { type: 'risen'; what: Skill | Attribute; value: number }
   /** What the receiver carries and could carry, in hundredths of a stone. */
@@ -326,9 +326,12 @@ function isSpeech(value: unknown): value is string {
 
 function parseChoice(value: unknown): Choice | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { tint, template } = value as Record<string, unknown>;
-  return isWhole(tint, 0, 359) && typeof template === 'string' && Object.hasOwn(TEMPLATES, template)
-    ? { tint, template: template as Template } : null;
+  const { tint, template, skills, attributes } = value as Record<string, unknown>;
+  if (!isWhole(tint, 0, 359) || typeof template !== 'string') return null;
+  if (template !== 'custom') return Object.hasOwn(TEMPLATES, template) ? { tint, template: template as Template } : null;
+  if (typeof skills !== 'object' || !skills || typeof attributes !== 'object' || !attributes) return null;
+  const start = { skills, attributes };
+  return isAllowedStart(start) ? { tint, template, ...start } : null;
 }
 
 function parseDestination(value: unknown): Destination | null {

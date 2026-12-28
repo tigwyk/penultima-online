@@ -3,7 +3,7 @@ import {
   ATTRIBUTE_CAP, MAX_ATTRIBUTE, MAX_SKILL, SKILLS, SKILL_CAP, attempt, noSkills, successChance,
   type Sheet, type Skill,
 } from './skills.ts';
-import { TEMPLATES, templateOf, type Template } from './templates.ts';
+import { START_ATTRIBUTES, START_SKILLS, TEMPLATES, isAllowedStart, rebalance } from './templates.ts';
 
 /** A small generator with a fixed seed, so that a failure can be repeated. */
 function seeded(seed = 12345) {
@@ -91,11 +91,22 @@ test('no cap can be passed, whatever is tried', () => {
   }
 });
 
-test('every template keeps within the caps and starts with 100 gold', () => {
-  for (const name of Object.keys(TEMPLATES) as Template[]) {
-    const { skills, attributes, gear } = templateOf(name);
-    expect(sum(skills) * 10).toBeLessThanOrEqual(SKILL_CAP);
-    expect(sum(attributes)).toBeLessThanOrEqual(ATTRIBUTE_CAP);
-    expect(gear[0]).toEqual(['gold', 100]);
+test('every template is one that a player could put together', () => {
+  for (const template of Object.values(TEMPLATES)) expect(isAllowedStart(template), template.name).toBe(true);
+});
+
+test('moving one slider moves the others only as far as needed', () => {
+  const attributes = { ...START_ATTRIBUTES, exact: true };
+  expect(rebalance([45, 25, 10], 0, attributes)).toEqual([45, 25, 10]);
+  expect(rebalance([60, 25, 10], 0, attributes)).toEqual([60, 10, 10]);
+  expect(rebalance([10, 25, 10], 0, attributes)).toEqual([10, 35, 35]);
+  expect(rebalance([60, 60, 10], 1, attributes)).toEqual([10, 60, 10]);
+  const skills = { ...START_SKILLS, exact: false };
+  expect(rebalance([50, 50, 50], 2, skills)).toEqual([35, 35, 50]);
+  expect(rebalance([50, 1], 1, skills)).toEqual([50, 1]);
+  for (let i = 0; i < 500; i++) {
+    const values = Array.from({ length: 3 }, () => 10 + Math.floor(Math.random() * 51));
+    const [strength, dexterity, intelligence] = rebalance(values, i % 3, attributes) as [number, number, number];
+    expect(isAllowedStart({ skills: { mining: 1 }, attributes: { strength, dexterity, intelligence } })).toBe(true);
   }
 });

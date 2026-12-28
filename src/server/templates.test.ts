@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { carryLimit } from '../shared/items.ts';
 import { testMap } from '../shared/test-map.ts';
-import { TEMPLATES, templateOf, type Template } from '../shared/templates.ts';
+import { TEMPLATES, gearOf, type Template } from '../shared/templates.ts';
 import { Simulation, type Outgoing } from './simulation.ts';
 import { character } from './test-people.ts';
 
@@ -12,15 +12,25 @@ test.each(Object.keys(TEMPLATES) as Template[])('a new %s gets the right skills,
   expect(sim.undecided('Ann')).toEqual({ tint: null });
   const ann = sim.join('Ann', { tint: 77, template: name });
   const messages = own(sim.tick(0), ann);
-  const { skills, attributes, gear } = templateOf(name);
+  const { skills, attributes } = TEMPLATES[name];
   expect(messages.find(({ type }) => type === 'welcome')).toMatchObject({ tint: 77 });
   const sheet = messages.find((message) => message.type === 'sheet')!;
   expect(sheet).toMatchObject({ template: name, attributes });
   expect(Object.entries(sheet.skills).filter(([, value]) => value > 0).sort())
     .toEqual(Object.entries(skills).map(([skill, points]) => [skill, points * 10]).sort());
   expect(messages.flatMap((m) => (m.type === 'items' ? m.items : [])).map(({ kind, amount }) => [kind, amount]))
-    .toEqual(gear);
+    .toEqual(gearOf(skills));
   expect(messages.find(({ type }) => type === 'load')).toMatchObject({ limit: carryLimit(attributes.strength) });
+});
+
+test('a start put together by the player counts, with gear for its skills', () => {
+  const sim = new Simulation({ random: () => 0.5, map: testMap() });
+  const attributes = { strength: 10, dexterity: 10, intelligence: 60 };
+  const ann = sim.join('Ann', { tint: 1, template: 'custom', skills: { healing: 1, archery: 50 }, attributes });
+  sim.tick(0);
+  const { characters, items } = sim.takeChanges();
+  expect(characters).toMatchObject([{ id: ann, template: 'custom', skills: { healing: 10, archery: 500, mining: 0 }, attributes }]);
+  expect(items.map(({ kind, amount }) => [kind, amount])).toEqual([['gold', 100], ['bandage', 50], ['bow', 1], ['arrow', 50]]);
 });
 
 test('choosing again changes nothing and gives no second set of gear', () => {

@@ -11,9 +11,9 @@ import { LOTS, SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import {
   ATTRIBUTES, SKILLS, maxHealth, maxStamina, type Attribute, type Sheet, type Skill,
 } from '../shared/skills.ts';
-import { tasksFor } from '../shared/templates.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
+import { FirstSteps } from './first-steps.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
 import { TradeWindow, type TradeView } from './trade-window.ts';
@@ -103,6 +103,9 @@ export class Inventory {
   private readonly pack: ItemWindow;
   private readonly worn: ItemWindow;
   private readonly skills: ItemWindow;
+  private readonly help: ItemWindow;
+  /** What a newcomer could try, ticked off from here and from the world. */
+  readonly firstSteps: FirstSteps;
   /** What can be made at an anvil; shown while the character is at one. */
   private readonly craft: ItemWindow;
   private readonly recipes = new Map<Craftable, CraftRow>();
@@ -120,7 +123,6 @@ export class Inventory {
   /** Whom a button was pressed on that is not yet let go. */
   private hailing: Resident | null = null;
   private readonly values = document.createElement('dl');
-  private readonly tasks = document.createElement('ul');
   private readonly slots: Record<Slot, HTMLElement>;
   private readonly weight = document.createElement('p');
   private readonly bags = new Map<number, ItemWindow>();
@@ -156,6 +158,12 @@ export class Inventory {
     this.skills = this.addWindow('Skills', () => this.toggle(this.skills));
     this.fillSkills();
     this.skills.moveTo(12, 130);
+    this.skills.element.hidden = true;
+    const steps = this.addWindow('Things to try', () => this.firstSteps.close());
+    steps.moveTo(12, 12);
+    this.firstSteps = new FirstSteps(steps, ground.ownId());
+    this.help = this.addWindow('Help', () => this.toggle(this.help));
+    this.fillHelp();
     this.craft = this.addWindow('Blacksmithing', () => this.closeCraft());
     this.craft.content.className = 'craft';
     this.craft.moveTo(12, 130);
@@ -169,6 +177,13 @@ export class Inventory {
     this.shop.element.hidden = true;
 
     const { signal } = this.listeners;
+    const panels = $('#panels');
+    panels.hidden = false;
+    for (const [id, panel] of [['pack', this.pack], ['worn', this.worn], ['skills', this.skills], ['help', this.help]] as const) {
+      $(`#show-${id}`).addEventListener('click', () => this.toggle(panel), { signal });
+    }
+    // Or the button would keep the keyboard, and Enter would press it again instead of opening the chat.
+    panels.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
     this.trade = new TradeWindow(this.root, send, signal);
     this.menu.className = 'menu';
     this.menu.hidden = true;
@@ -259,6 +274,10 @@ export class Inventory {
     this.showHands();
     this.showCraft();
     this.showShop();
+    if (item.kind === 'ore' && place.in === 'pack') this.firstSteps.did('mine');
+    if (item.kind === 'log' && place.in === 'pack') this.firstSteps.did('chop');
+    if (this.holds('bow')) this.firstSteps.did('holdBow');
+    if (this.holds('sword') && this.holds('shield')) this.firstSteps.did('holdSword');
   }
 
   get(id: number): ItemView | undefined {
@@ -329,7 +348,6 @@ export class Inventory {
     this.weight.classList.toggle('heavy', heavy);
   }
 
-  /** The tasks are only chosen on arrival, or they would change while the player follows them. */
   showSheet({ skills, attributes }: Sheet, arrived = false): void {
     const rows = [
       ...Object.entries(SKILLS).map(([skill, { name }]) => [name, (skills[skill as Skill] / 10).toFixed(1)]),
@@ -347,12 +365,7 @@ export class Inventory {
     }));
     this.blacksmithing = skills.blacksmithing;
     this.showCraft();
-    if (!arrived) return;
-    this.tasks.replaceChildren(...tasksFor(skills).map((task) => {
-      const line = document.createElement('li');
-      line.textContent = task;
-      return line;
-    }));
+    if (arrived) this.firstSteps.choose(skills);
   }
 
   /** Names what the pointer is on. Called every frame, because the world moves under the pointer. */
@@ -372,7 +385,7 @@ export class Inventory {
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
         : resident === 'healer' ? cursor('heal')
         : this.ground.isGhost() ? this.wayCursor(pointer.at) // nothing else answers the dead
-        : monster ? cursor(this.holdsBow() ? 'shoot' : 'attack')
+        : monster ? cursor(this.holds('bow') ? 'shoot' : 'attack')
         : item && this.ground.canReach(item) ? cursor(kindOf(item).fixed ? 'look' : 'grab')
         : onAnvil ? cursor('smith') : resident ? cursor('shop') : person ? cursor('trade')
         : this.wayCursor(pointer.at));
@@ -398,8 +411,8 @@ export class Inventory {
     return this.ground.isOverloaded() ? cursor('heavy') : walkCursor(way, this.ground.isGhost() ? 'bones' : 'point');
   }
 
-  private holdsBow(): boolean {
-    return [...this.items.values()].some(({ item }) => item.kind === 'bow' && item.place.in === 'worn');
+  private holds(kind: ItemKind): boolean {
+    return [...this.items.values()].some(({ item }) => item.kind === kind && item.place.in === 'worn');
   }
 
   /** Whether what is being used is good for something drawn at a point and within reach. */
@@ -413,6 +426,7 @@ export class Inventory {
     this.endDrag();
     this.dialog.close();
     this.root.hidden = true;
+    $('#panels').hidden = true;
     this.tip.hidden = true;
     this.root.replaceChildren();
   }
@@ -461,9 +475,16 @@ export class Inventory {
   private fillSkills(): void {
     const { content } = this.skills;
     content.className = 'skills';
-    const heading = document.createElement('h3');
-    heading.textContent = 'Things to try';
-    content.append(this.values, heading, this.tasks);
+    content.append(this.values);
+  }
+
+  private fillHelp(): void {
+    const { content, element } = this.help;
+    content.className = 'help';
+    content.append($<HTMLTemplateElement>('#help').content.cloneNode(true));
+    content.querySelector('button')!.addEventListener('click', () => this.firstSteps.open());
+    this.help.moveTo((window.innerWidth - element.offsetWidth) / 2, 60);
+    element.hidden = true;
   }
 
   private fillCraft(): void {
@@ -602,6 +623,7 @@ export class Inventory {
     this.shop.element.hidden = false;
     this.shop.raise();
     this.showShop();
+    this.firstSteps.did('shop');
     this.wares.get('pickaxe')!.button.focus();
   }
 
@@ -619,8 +641,9 @@ export class Inventory {
       ? `${SLOTS.left} (holds the ${itemLabel(held.item)})` : SLOTS.left;
   }
 
-  private toggle({ element }: ItemWindow): void {
-    element.hidden = !element.hidden;
+  private toggle(panel: ItemWindow): void {
+    panel.element.hidden = !panel.element.hidden;
+    if (!panel.element.hidden) panel.raise();
     this.tip.hidden = true;
   }
 
@@ -874,11 +897,12 @@ export class Inventory {
       if (!this.aiming && !this.drag && !typing) this.send({ type: 'stop' });
       this.aiming = null;
       this.menu.hidden = true;
+      if (!typing) this.help.element.hidden = true;
       this.endDrag();
     }
     if (typing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const key = event.key.toLowerCase();
-    if (!'ickefqtrh'.includes(key)) return;
+    if (!'ickefqtrh?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -890,6 +914,9 @@ export class Inventory {
         break;
       case 'k':
         this.toggle(this.skills);
+        break;
+      case '?':
+        this.toggle(this.help);
         break;
       case 'e': {
         const item = this.ground.itemsAtHand().find((near) => !kindOf(near).fixed);

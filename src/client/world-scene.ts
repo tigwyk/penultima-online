@@ -244,6 +244,10 @@ export class WorldScene extends Phaser.Scene {
         const before = this.target;
         this.target = message.id;
         for (const id of [before, message.id]) if (id !== null) this.colour(id);
+        if (message.id !== null && this.others.get(message.id)?.monster === 'skeleton') {
+          this.inventory.firstSteps.did('fight');
+          this.inventory.firstSteps.did('shoot');
+        }
         if (message.id === null) this.bars.hideFoe();
         else if (this.strikingDistance(this.others.get(message.id)) > BOW_RANGE) {
           this.chat.notice('You cannot hit it from here. Go closer, to where nothing is in the way.');
@@ -276,6 +280,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'healing': {
         const { id, patient } = message;
+        if (id === this.id) this.inventory.firstSteps.did('bandage');
         const name = this.nameOf(id);
         if (name) this.chat.speech(id, name, id === patient ? '*applies a bandage*' : `*bandages ${this.nameOf(patient) ?? 'someone'}*`);
         break;
@@ -305,10 +310,12 @@ export class WorldScene extends Phaser.Scene {
           this.chat.notice(`You finish ${result === 'exceptional' ? `an ${itemLabel({ kind, amount: 1, maker: this.name })}`
             : `the ${one}`}.`);
         }
+        if (result !== 'failed') this.inventory.firstSteps.did(kind === 'ingot' ? 'smelt' : 'make');
         break;
       }
       case 'repaired': {
         const { one } = ITEM_KINDS[message.kind];
+        if (message.success) this.inventory.firstSteps.did('make');
         this.chat.notice(message.success ? `You repair the ${one}.` : `The repair fails and weakens the ${one}.`);
         break;
       }
@@ -337,6 +344,7 @@ export class WorldScene extends Phaser.Scene {
       case 'say': {
         const name = this.nameOf(message.id);
         if (name) this.chat.speech(message.id, name, message.text);
+        if (message.id === this.id) this.inventory.firstSteps.did('greet');
         break;
       }
       case 'unheard':
@@ -348,9 +356,12 @@ export class WorldScene extends Phaser.Scene {
       case 'gone':
         for (const id of message.ids) this.removeItem(id);
         break;
-      case 'opened':
-        this.inventory.opened(message.id, message.items, this.items.get(message.id)?.item.corpse);
+      case 'opened': {
+        const corpse = this.items.get(message.id)?.item.corpse;
+        this.inventory.opened(message.id, message.items, corpse);
+        if (corpse && corpse.of !== 'person') this.inventory.firstSteps.did('loot');
         break;
+      }
       case 'closed':
         for (const id of message.ids) this.inventory.closed(id);
         break;
@@ -444,6 +455,7 @@ export class WorldScene extends Phaser.Scene {
     const early = this.early!;
     this.early = null;
     for (const message of early) this.receive(message);
+    document.querySelector('#status')!.textContent = ''; // which said that the world is loading
   }
 
   override update() {

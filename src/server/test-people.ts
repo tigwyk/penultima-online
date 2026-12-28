@@ -1,5 +1,5 @@
 import { ITEM_SIZE, type ItemKind } from '../shared/items.ts';
-import { noSkills } from '../shared/skills.ts';
+import { maxHealth, noSkills } from '../shared/skills.ts';
 import type { CharacterRecord, World } from './simulation.ts';
 
 const KIT: [ItemKind, number][] = [
@@ -8,9 +8,10 @@ const KIT: [ItemKind, number][] = [
 ];
 
 export function character(id: number, name: string): CharacterRecord {
+  const attributes = { strength: 50, dexterity: 10, intelligence: 10 };
   return {
     id, name, tint: 5, x: 128, y: 128, z: 0, direction: 2, template: 'smith', skills: noSkills(),
-    attributes: { strength: 50, dexterity: 10, intelligence: 10 },
+    attributes, health: maxHealth(attributes),
   };
 }
 
@@ -21,7 +22,7 @@ export function people(names: string[], firstItem = 1): Omit<World, 'time'> {
     characters: names.map((name, i) => character(i + 1, name)),
     items: names.flatMap((_, person) => KIT.map(([kind, amount], i) => ({
       id: firstItem + person * KIT.length + i, kind, amount, owner: person + 1, bag: null, slot: null,
-      x: (i % 8) * ITEM_SIZE, y: Math.floor(i / 8) * ITEM_SIZE, z: 0, expires: null,
+      x: (i % 8) * ITEM_SIZE, y: Math.floor(i / 8) * ITEM_SIZE, z: 0, expires: null, maker: null, durability: null, maximum: null, corpse: null,
     }))),
   };
 }

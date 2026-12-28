@@ -16,8 +16,10 @@ npm run dev      # then open http://localhost:5173
 The purchased art is not in Git; see `maps/README.md` for copying it in. Without it the game shows plain shapes.
 
 - Tests: `npm test`. They need the database running, and use databases of their own beside the real one.
+- Where gold came from and went: `npm run gold`. It also says whether that agrees with the gold in the world.
 - Load test: `npm run loadtest`
 - Restart check with 300 bots: `node src/loadtest/restart.ts`
+- Repeated forced kills while bots trade, fight and die: `node src/loadtest/kills.ts`
 - Stop the database: `docker compose down`. Adding `-v` also **deletes the saved world**.
 
 ## Changing the database

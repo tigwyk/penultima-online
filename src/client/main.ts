@@ -5,10 +5,12 @@ import type { WorldMap } from '../shared/world-map.ts';
 import { Chat } from './chat.ts';
 import { connect } from './connection.ts';
 import { askChoice, hideChoice } from './create.ts';
+import { loadCursors } from './cursors.ts';
 import { loadMap } from './load-map.ts';
 import { showTitle } from './title.ts';
 import { WorldScene } from './world-scene.ts';
 
+loadCursors();
 const mapLoading = loadMap();
 mapLoading.catch(() => {}); // reported when someone tries to log in
 

@@ -1,9 +1,11 @@
 import { WebSocket } from 'ws';
 import { Walker, type Step } from '../client/walker.ts';
+import { Life, placeAt, type Place, type Work } from './life.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
-import { canStep, distancesTo, neighbour, type Terrain } from '../shared/world.ts';
+import type { WorldMap } from '../shared/world-map.ts';
+import { canStep, neighbour } from '../shared/world.ts';
 
 const SPEECH_EVERY_MS = 10_000;
 const STAY_MS = 120_000;
@@ -18,7 +20,11 @@ export interface Sighting extends Point {
 /** A player who wanders for ever around one place, walking half of the time and running the rest, talks,
  * and now and then disconnects for a few seconds. */
 export class Bot {
-  /** Everyone in view, as the server last reported them. */
+  /** Only for a bot that also works, shops and trades. */
+  private readonly life: Life | null;
+  /** Has reached its home once. */
+  isHome = false;
+  /** Everyone in view except monsters, as the server last reported them. */
   readonly neighbours = new Map<number, Sighting>();
   private readonly watchers = new Map<number, (sighting: Sighting) => void>();
   id = 0;
@@ -32,6 +38,8 @@ export class Bot {
   heard = 0;
   bytesReceived = 0;
   disconnected = false;
+  /** Why, when it was disconnected. */
+  ending = '';
   private socket: WebSocket;
   private readonly url: string;
   private readonly name: string;
@@ -42,9 +50,9 @@ export class Bot {
   private closed = false;
   private readonly home: Point;
   private readonly roam: number;
-  private readonly map: Terrain;
-  /** Steps left to `home` from every tile, by `y * size + x`; null once there. */
-  private route: Int32Array | null;
+  private readonly map: WorldMap;
+  /** The way to where it goes in particular, first of all home; null once there. */
+  private goal: Place | null;
   private readonly size: number;
   private walker: Walker | null = null;
   private epoch = 0;
@@ -55,23 +63,29 @@ export class Bot {
   private detour = 0;
   private detourDirection: Direction = 0;
 
-  constructor(url: string, name: string, home: Point, roam: number, map: Terrain & { size: number }) {
+  constructor(url: string, name: string, home: Point, roam: number, map: WorldMap, work?: Work) {
     this.url = url;
     this.name = name;
     this.home = home;
     this.roam = roam;
     this.map = map;
     this.size = map.size;
-    this.route = distancesTo(map, map.size, home);
+    this.goal = placeAt(map, home);
+    this.life = work ? new Life({ ...work, map, name, home, send: (message) => this.send(message) }) : null;
     this.target = home;
     this.socket = this.connect();
   }
 
   private connect(): WebSocket {
     const socket = new WebSocket(this.url, { origin: 'http://loadtest' });
-    socket.on('open', () => this.send({ type: 'login', name: this.name, choice: randomChoice() }));
-    socket.on('error', () => {}); // a close always follows
-    socket.on('close', () => { if (socket === this.socket && !this.away) this.disconnected = true; });
+    socket.on('open', () => this.send({ type: 'login', name: this.name, choice: this.life ? { tint: 0, template: this.life.role === 'worker' ? 'smith' : this.life.role } : randomChoice() }));
+    let problem = '';
+    socket.on('error', (error) => { problem = ` after ${error.message}`; }); // a close always follows
+    socket.on('close', (code, reason) => {
+      if (socket !== this.socket || this.away) return;
+      this.disconnected = true;
+      this.ending = `closed with ${code} ${reason}${problem}`;
+    });
     socket.on('message', (data) => {
       if (this.away) return;
       const text = data.toString();
@@ -96,8 +110,15 @@ export class Bot {
     }, Math.random() * LONGEST_AWAY_MS);
   }
 
-  get isHome(): boolean {
-    return this.walker !== null && this.route === null;
+  /** Where it believes it is, for messages about what went wrong. */
+  get state(): string {
+    const { x, y } = this.walker?.tile ?? {};
+    return `at ${x}, ${y}, home ${this.home.x}, ${this.home.y}, id ${this.id} ${this.ending}`;
+  }
+
+  /** Whether it came back to life since it was made. */
+  get everReturned(): boolean {
+    return this.life?.everReturned ?? false;
   }
 
   update(delta: number): void {
@@ -106,6 +127,13 @@ export class Bot {
     if (this.untilLeaving <= 0) {
       this.leaveForAWhile();
       return;
+    }
+    if (this.life?.urgent) this.goal = null;
+    if (this.life) this.life.urgent = false;
+    if (this.life && !this.goal) {
+      this.life.update(delta, this.walker.tile, this.neighbours);
+      this.goal = this.life.goal;
+      this.life.goal = null;
     }
     this.walker.update(delta, this.choose(this.walker.tile));
     this.untilSpeech -= delta;
@@ -125,6 +153,7 @@ export class Bot {
   }
 
   private receive(message: ServerMessage): void {
+    this.life?.receive(message);
     switch (message.type) {
       case 'welcome':
         if (this.walker && distance(this.walker.tile, message) > MAX_UNTAKEN_STEPS) this.misplaced++;
@@ -159,19 +188,26 @@ export class Bot {
   }
 
   private see({ id, x, y, direction }: Sighting & { id: number }): void {
+    if (id < 0) return;
     this.neighbours.set(id, { x, y, direction });
     this.watchers.get(id)?.({ x, y, direction });
   }
 
-  private choose(tile: Point): Step {
-    if (this.route && distance(tile, this.home) > 0) {
+  private choose(tile: Point): Step | null {
+    const { goal } = this;
+    if (goal && distance(tile, goal.tile) > 0) {
       const left = (direction: Direction) => {
         const { x, y } = neighbour(tile, direction);
-        return this.route![y * this.size + x]!;
+        return goal.route[y * this.size + x]!;
       };
       return { direction: this.openDirections(tile).sort((a, b) => left(a) - left(b))[0]!, run: true };
     }
-    this.route = null;
+    this.goal = null;
+    this.isHome = true;
+    if (this.life?.chase) {
+      this.target = this.life.chase;
+      this.run = true;
+    } else if (this.life?.standing) return null;
     if (distance(tile, this.target) === 0) this.wander();
     const direct = directionToward(
       tileToScreen({ x: this.target.x - tile.x, y: this.target.y - tile.y }),

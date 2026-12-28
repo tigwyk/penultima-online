@@ -1,0 +1,336 @@
+import type { ItemKind } from '../shared/items.ts';
+import { MONSTERS, type MonsterKind } from '../shared/monsters.ts';
+import type { Direction, Point, Position } from '../shared/tiles.ts';
+import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
+import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, type Terrain } from '../shared/world.ts';
+import type { Character } from './simulation.ts';
+import { SpatialGrid } from './spatial-grid.ts';
+
+/** From the death of a monster until another takes its place. */
+export const REFILL_MS = 3 * 60_000;
+/** How far away a monster notices a character it can see. */
+export const NOTICE_RANGE = 5;
+/** How far from its area a monster goes. */
+export const LEASH = 20;
+/** Without getting near its target for so long, a monster gives up. */
+const PATIENCE_MS = 10_000;
+/** A monster that cannot find its way home in this time is put there. */
+const HOMEWARD_MS = 20_000;
+const LOOK_MS = 500;
+/** Between the steps of a monster with nothing to do. */
+const WANDER_MS = { least: 2_000, most: 6_000 };
+/** How many of its last tiles a monster avoids, which gets it around simple obstacles. */
+const TRAIL = 8;
+
+export interface Monster {
+  readonly id: number;
+  readonly kind: MonsterKind;
+  readonly place: SpawnPlace;
+  home: Point;
+  tile: Position;
+  direction: Direction;
+  busyUntil: number;
+  health: number;
+  swingAt: number;
+  /** The characters who have been told about it. */
+  known: Set<Character>;
+  target: Character | null;
+  /** How much each has done to it since it was last at home, whoever struck first coming first. */
+  damage: Map<Character, number>;
+  /** Until it is there, nothing hurts it. */
+  goingHome: boolean;
+  /** When it set out, or was last close enough to its target to strike. */
+  since: number;
+  /** When it next looks around or takes a step for no reason. */
+  lookAt: number;
+  wanderAt: number;
+  trail: Point[];
+}
+
+interface SpawnPlace {
+  area: SpawnArea;
+  /** Where its monsters can live. All connected. */
+  tiles: Point[];
+  /** When those that died are replaced, the first first. */
+  refills: number[];
+}
+
+/** What monsters need from the world they live in. */
+export interface Surroundings {
+  readonly map: Ground;
+  readonly random: () => number;
+  readonly now: number;
+  /** Whether a time has come, give or take half a tick. */
+  isDue(time: number): boolean;
+  /** Characters within sight of a tile. */
+  near(tile: Point): ReadonlySet<Character>;
+  /** Tells everyone near about a monster that was not there. */
+  appear(monster: Monster): void;
+  vanish(monster: Monster, died: boolean): void;
+  step(monster: Monster, direction: Direction): void;
+  /** Tells those fighting it how it is. */
+  tellHealth(monster: Monster): void;
+}
+
+/**
+ * Where monsters live and what they decide. How they strike, and what striking does, is the same
+ * for them as for characters and is decided elsewhere.
+ */
+export class Monsters {
+  readonly grid = new SpatialGrid<Monster>(VIEW_RANGE);
+  readonly present = new Map<number, Monster>();
+  private readonly places: SpawnPlace[];
+  /** No two monsters stand on the same tile. */
+  private readonly taken = new Set<string>();
+  private readonly world: Surroundings;
+  private readonly sight: Terrain;
+  private lastId = 0;
+
+  constructor(world: Surroundings) {
+    this.world = world;
+    this.sight = sightOf(world.map);
+    this.places = world.map.spawnAreas.map((area) => ({
+      area, tiles: largestPart(world.map, area), refills: new Array<number>(area.limit).fill(0),
+    }));
+  }
+
+  get(id: number): Monster | undefined {
+    return this.present.get(id);
+  }
+
+  tick(): void {
+    for (const place of this.places) {
+      while (place.refills.length > 0 && this.world.isDue(place.refills[0]!)) {
+        const home = this.freeTile(place);
+        if (!home) break;
+        place.refills.shift();
+        this.add(place, home);
+      }
+    }
+    for (const monster of this.present.values()) {
+      if (monster.known.size > 0) this.think(monster);
+      else if (monster.target || monster.goingHome || monster.damage.size > 0) this.putHome(monster);
+    }
+  }
+
+  /** It was struck. */
+  wounded(monster: Monster, by: Character, damage: number): void {
+    monster.damage.set(by, (monster.damage.get(by) ?? 0) + damage);
+    if (!monster.target) this.hunt(monster, by);
+  }
+
+  /** Takes a dead one out of the world. Another comes later. */
+  remove(monster: Monster): void {
+    this.leave(monster, true);
+    this.present.delete(monster.id);
+    monster.place.refills.push(this.world.now + REFILL_MS);
+  }
+
+  /** Whoever did the most damage; of equals, the one who struck first. */
+  heirOf({ damage }: Monster): Character {
+    return [...damage].reduce((best, one) => (one[1] > best[1] ? one : best))[0];
+  }
+
+  private add(place: SpawnPlace, home: Point): void {
+    const { random } = this.world;
+    const monster: Monster = {
+      id: -++this.lastId, kind: place.area.monster, place, home, tile: { ...home, z: 0 },
+      direction: Math.floor(random() * 8) as Direction, busyUntil: 0, swingAt: 0, health: 0, known: new Set(),
+      target: null, damage: new Map(), goingHome: false, since: 0, lookAt: 0, wanderAt: 0, trail: [],
+    };
+    this.refresh(monster);
+    this.present.set(monster.id, monster);
+    this.arrive(monster);
+  }
+
+  private arrive(monster: Monster): void {
+    this.taken.add(keyOf(monster.tile));
+    this.grid.add(monster);
+    this.world.appear(monster);
+  }
+
+  private leave(monster: Monster, died: boolean): void {
+    this.taken.delete(keyOf(monster.tile));
+    this.grid.remove(monster);
+    this.world.vanish(monster, died);
+  }
+
+  /** As if nothing had happened to it. */
+  private refresh(monster: Monster): void {
+    monster.health = MONSTERS[monster.kind].health;
+    monster.damage.clear();
+    monster.target = null;
+    monster.goingHome = false;
+    monster.trail = [];
+  }
+
+  private putHome(monster: Monster): void {
+    this.leave(monster, false);
+    const { home } = monster;
+    monster.home = this.taken.has(keyOf(home)) ? this.freeTile(monster.place) ?? home : home;
+    monster.tile = { ...monster.home, z: 0 };
+    this.refresh(monster);
+    this.arrive(monster);
+  }
+
+  /** Out of everyone's sight if there is such a tile. */
+  private freeTile({ tiles }: SpawnPlace): Point | undefined {
+    const free = tiles.filter((tile) => !this.taken.has(keyOf(tile)));
+    const unseen = free.filter((tile) => this.world.near(tile).size === 0);
+    const from = unseen.length > 0 ? unseen : free;
+    return from[Math.floor(this.world.random() * from.length)];
+  }
+
+  private think(monster: Monster): void {
+    const { map, now } = this.world;
+    if (monster.goingHome) {
+      if (distance(monster.tile, monster.home) <= 1) {
+        this.refresh(monster);
+        this.world.tellHealth(monster);
+      } else if (now - monster.since > HOMEWARD_MS) this.putHome(monster);
+      else this.walk(monster, monster.home);
+      return;
+    }
+    this.choose(monster);
+    const { target } = monster;
+    if (!target) {
+      if (monster.damage.size > 0 || !contains(monster.place.area, monster.tile)) this.goHome(monster);
+      else this.wander(monster);
+    } else if (canReach(map, monster.tile, target.tile, 1)) monster.since = now;
+    else if (now - monster.since > PATIENCE_MS || beyond(monster.place.area, monster.tile) >= LEASH) this.goHome(monster);
+    else this.walk(monster, target.tile);
+  }
+
+  /** Keeps its target while it can, unless another has done it more harm. */
+  private choose(monster: Monster): void {
+    const { now } = this.world;
+    const canHunt = (who: Character) => who.health > 0 && monster.known.has(who);
+    if (monster.target && !canHunt(monster.target)) monster.target = null;
+    const harm = (who: Character) => monster.damage.get(who) ?? 0;
+    for (const enemy of monster.damage.keys()) {
+      if (canHunt(enemy) && (!monster.target || harm(enemy) > harm(monster.target))) this.hunt(monster, enemy);
+    }
+    if (monster.target || !this.world.isDue(monster.lookAt)) return;
+    monster.lookAt = now + LOOK_MS;
+    const seen = [...monster.known]
+      .filter((who) => canHunt(who) && distance(monster.tile, who.tile) <= NOTICE_RANGE)
+      .sort((a, b) => away(monster.tile, a.tile) - away(monster.tile, b.tile))
+      .find((who) => hasLine(this.sight, monster.tile, who.tile));
+    if (seen) this.hunt(monster, seen);
+  }
+
+  private hunt(monster: Monster, target: Character): void {
+    monster.target = target;
+    monster.since = this.world.now;
+    monster.trail = [];
+  }
+
+  private goHome(monster: Monster): void {
+    monster.target = null;
+    monster.goingHome = true;
+    monster.since = this.world.now;
+    monster.trail = [];
+  }
+
+  private wander(monster: Monster): void {
+    const { random, now } = this.world;
+    if (!this.world.isDue(monster.wanderAt)) return;
+    const { least, most } = WANDER_MS;
+    if (monster.wanderAt > 0) {
+      const direction = Math.floor(random() * 8) as Direction;
+      if (contains(monster.place.area, neighbour(monster.tile, direction)) && this.canGo(monster, direction)) {
+        this.step(monster, direction);
+      }
+    }
+    monster.wanderAt = now + least + random() * (most - least);
+  }
+
+  /** One step closer, or around what is in the way. */
+  private walk(monster: Monster, to: Point): void {
+    if (!this.world.isDue(monster.busyUntil)) return;
+    let best: { direction: Direction; left: number } | null = null;
+    for (let direction = 0 as Direction; direction < 8; direction++) {
+      const next = neighbour(monster.tile, direction);
+      const left = away(next, to);
+      if ((best && left >= best.left) || monster.trail.some((tile) => tile.x === next.x && tile.y === next.y)
+        || !this.canGo(monster, direction)) continue;
+      best = { direction, left };
+    }
+    if (!best) {
+      monster.trail = [];
+      return;
+    }
+    monster.trail.push(monster.tile);
+    if (monster.trail.length > TRAIL) monster.trail.shift();
+    this.step(monster, best.direction);
+  }
+
+  private canGo(monster: Monster, direction: Direction): boolean {
+    const next = neighbour(monster.tile, direction);
+    return canStep(this.world.map, monster.tile, direction) && !this.world.map.buildingAt(next)
+      && !this.taken.has(keyOf(next)) && beyond(monster.place.area, next) <= LEASH;
+  }
+
+  private step(monster: Monster, direction: Direction): void {
+    this.taken.delete(keyOf(monster.tile));
+    this.world.step(monster, direction);
+    this.taken.add(keyOf(monster.tile));
+  }
+}
+
+export interface Loot {
+  kind: ItemKind;
+  amount: number;
+  /** What is left of its durability, for something its bearer has used. */
+  left?: number;
+}
+
+/** What a monster carried. */
+export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
+  const between = (least: number, most: number) => least + Math.floor(random() * (most - least + 1));
+  const loot: Loot[] = [];
+  if (kind === 'skeleton') {
+    loot.push({ kind: 'gold', amount: between(5, 15) });
+    if (random() < 0.3) loot.push({ kind: 'ingot', amount: between(1, 3) });
+    if (random() < 0.3) loot.push({ kind: 'bandage', amount: between(2, 6) });
+    if (random() < 0.3) loot.push({ kind: 'arrow', amount: between(3, 10) });
+    return loot;
+  }
+  loot.push({ kind: 'gold', amount: between(40, 80) }, { kind: 'ingot', amount: between(3, 8) });
+  if (random() < 0.25) loot.push({ kind: 'sword', amount: 1, left: between(30, 90) });
+  if (random() < 0.25) loot.push({ kind: 'shield', amount: 1, left: between(30, 90) });
+  return loot;
+}
+
+/** The open tiles of an area that belong together, without pockets that nothing could leave. */
+function largestPart(map: Ground, area: SpawnArea): Point[] {
+  const left = new Map(tilesIn(area).filter((tile) => map.isOpen(tile) && !map.buildingAt(tile))
+    .map((tile) => [keyOf(tile), tile]));
+  let largest: Point[] = [];
+  for (const start of left.values()) {
+    const part = [start];
+    left.delete(keyOf(start));
+    for (const tile of part) {
+      for (let direction = 0 as Direction; direction < 8; direction++) {
+        const next = neighbour(tile, direction);
+        if (canStep(map, tile, direction) && left.delete(keyOf(next))) part.push(next);
+      }
+    }
+    if (part.length > largest.length) largest = part;
+  }
+  return largest;
+}
+
+/** How many tiles outside an area a tile is. */
+export function beyond({ x, y, width, height }: SpawnArea, tile: Point): number {
+  return Math.max(0, x - tile.x, tile.x - (x + width - 1), y - tile.y, tile.y - (y + height - 1));
+}
+
+/** As the crow flies, so that of two steps the straighter one is closer. */
+function away(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function keyOf({ x, y }: Point): string {
+  return `${x},${y}`;
+}

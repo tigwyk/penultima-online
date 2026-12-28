@@ -1,4 +1,5 @@
-import type { Source } from './gathering.ts';
+import { WORKPLACES, type Workplace } from './gathering.ts';
+import { isMonsterKind, type MonsterKind } from './monsters.ts';
 import type { Point } from './tiles.ts';
 import { EDGE, type Terrain } from './world.ts';
 
@@ -18,7 +19,10 @@ interface TiledTileLayer {
 interface TiledObjectLayer {
   type: 'objectgroup';
   name: string;
-  objects: { name: string; type: string; x: number; y: number; width: number; height: number }[];
+  objects: {
+    name: string; type: string; x: number; y: number; width: number; height: number;
+    properties?: { name: string; value: unknown }[];
+  }[];
 }
 export interface TiledTileset {
   tileheight: number;
@@ -47,17 +51,29 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building` or `spawn`. */
+  /** `building`, `spawn`, `shopkeeper`, `healer` or `monsters`. */
   kind: string;
+  /** How many live there. Only for `monsters`, whose name is what lives there. */
+  limit?: number;
+}
+
+/** A spawn area: where monsters of one kind live, never more than its limit. */
+export interface SpawnArea extends Rect {
+  monster: MonsterKind;
+  limit: number;
 }
 
 /** The part of the map that the simulation needs. */
 export interface Ground extends Terrain {
   /** Where new characters appear. */
   readonly spawn: Rect;
+  /** Where the shopkeeper stands, if there is one. */
+  readonly shopkeeper: Point | null;
+  readonly healer: Point | null;
+  readonly spawnAreas: readonly SpawnArea[];
   buildingAt(tile: Point): { name: string } | null;
   /** What can be worked on at a tile. */
-  sourceAt(tile: Point): Source | null;
+  workplaceAt(tile: Point): Workplace | null;
 }
 
 export interface Layer {
@@ -77,12 +93,15 @@ const FIXED_LAYERS = ['ground', 'detail', 'walls-back', 'things', 'walls-front']
 export class WorldMap implements Ground {
   readonly size: number;
   readonly spawn: Rect;
+  readonly shopkeeper: Point | null;
+  readonly healer: Point | null;
+  readonly spawnAreas: readonly SpawnArea[];
   readonly areas: readonly Area[];
   readonly layers: readonly Layer[];
   readonly tiles: ReadonlyMap<number, Tile>;
   private readonly blocked: Uint8Array;
   private readonly walls: Uint8Array;
-  private readonly sources = new Map<number, Source>();
+  private readonly workplaces = new Map<number, Workplace>();
 
   /** Throws a readable error for mistakes that are easy to make in the editor. */
   constructor(map: TiledMap, tileset: TiledTileset) {
@@ -115,7 +134,8 @@ export class WorldMap implements Ground {
         }
         if (tile.blocks) this.blocked[index] = 1;
         this.walls[index]! |= tile.walls;
-        if (tile.kind === 'rock' || tile.kind === 'tree') this.sources.set(index, tile.kind);
+        const workplace = WORKPLACES.find((kind) => kind === tile.kind);
+        if (workplace) this.workplaces.set(index, workplace);
       });
       layers.push({
         name: layer.name, tiles: Uint16Array.from(layer.data), lift: -(layer.offsety ?? 0),
@@ -137,6 +157,16 @@ export class WorldMap implements Ground {
     if (!tilesIn(spawn).some((tile) => this.isOpen(tile))) {
       throw new Error('Nobody can stand in the spawn area');
     }
+    this.shopkeeper = areas.find((area) => area.kind === 'shopkeeper') ?? null;
+    this.healer = areas.find((area) => area.kind === 'healer') ?? null;
+    for (const who of ['shopkeeper', 'healer'] as const) {
+      if (this[who] && !this.isOpen(this[who])) throw new Error(`Something stands where the ${who} is`);
+    }
+    this.spawnAreas = areas.filter((area) => area.kind === 'monsters').map(({ name, limit, x, y, width, height }) => {
+      if (!isMonsterKind(name)) throw new Error(`Unknown monster "${name}"`);
+      if (!limit) throw new Error(`The area of "${name}" at (${x}, ${y}) needs a property "limit" above 0`);
+      return { monster: name, limit, x, y, width, height };
+    });
   }
 
   isOpen({ x, y }: Point): boolean {
@@ -147,13 +177,21 @@ export class WorldMap implements Ground {
     return x >= 0 && y >= 0 && x < this.size && y < this.size ? this.walls[y * this.size + x]! : 0;
   }
 
-  sourceAt({ x, y }: Point): Source | null {
-    return x >= 0 && x < this.size ? this.sources.get(y * this.size + x) ?? null : null;
+  workplaceAt({ x, y }: Point): Workplace | null {
+    return x >= 0 && x < this.size ? this.workplaces.get(y * this.size + x) ?? null : null;
   }
 
   buildingAt(tile: Point): Area | null {
     return this.areas.find((area) => area.kind === 'building' && contains(area, tile)) ?? null;
   }
+}
+
+/** What can be seen through: everything but walls, rock and trees. */
+export function sightOf(ground: Ground): Terrain {
+  return {
+    isOpen: (tile) => !['rock', 'tree'].includes(ground.workplaceAt(tile) ?? ''),
+    wallsAt: (tile) => ground.wallsAt(tile),
+  };
 }
 
 export function contains(rect: Rect, { x, y }: Point): boolean {
@@ -183,8 +221,9 @@ function readTile({ image, type = '', properties = [] }: TiledTileset['tiles'][n
 /** Isometric maps measure both axes of an area in tile heights. Areas snap to whole tiles. */
 function readArea(object: TiledObjectLayer['objects'][number]): Area {
   const tiles = (pixels: number) => Math.round(pixels / EDITOR_TILE_HEIGHT);
+  const limit = object.properties?.find(({ name }) => name === 'limit')?.value;
   const area = {
-    name: object.name, kind: object.type,
+    name: object.name, kind: object.type, ...(typeof limit === 'number' && { limit }),
     x: tiles(object.x), y: tiles(object.y), width: tiles(object.width), height: tiles(object.height),
   };
   if (area.width < 1 || area.height < 1) throw new Error(`Area "${area.name}" is too small`);

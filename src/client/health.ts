@@ -1,0 +1,99 @@
+import type { Point } from '../shared/tiles.ts';
+import { ItemWindow } from './item-window.ts';
+
+/** Words that rise from a spot and fade: the damage of a blow, or health given back. */
+export type FloatKind = 'hurt' | 'miss' | 'heal';
+/** As long as the animation in the page's styles. */
+const FLOAT_MS = 1_100;
+
+/** The player's own health, which always shows, the health of what it fights, and numbers over heads. */
+export class HealthBars {
+  private readonly own = new Bar();
+  private readonly foe = new Bar();
+  private readonly panel = document.createElement('section');
+  private readonly window: ItemWindow;
+  private readonly overhead = document.querySelector<HTMLElement>('#overhead')!;
+  private readonly floats = new Map<HTMLElement, Point>();
+  private readonly timers = new Set<number>();
+
+  constructor(root: HTMLElement, onStop: () => void, signal: AbortSignal) {
+    this.panel.className = 'health';
+    this.panel.ariaLabel = 'Your health';
+    this.panel.append(this.own.element);
+    this.window = new ItemWindow(root, 'Target', onStop, signal);
+    this.window.element.classList.add('foe');
+    this.window.close.ariaLabel = 'Stop fighting';
+    this.window.content.append(this.foe.element);
+    this.window.element.hidden = true;
+    root.append(this.panel);
+    this.window.moveTo(window.innerWidth / 2 - 110, 184);
+  }
+
+  showOwn(health: number, maximum: number): void {
+    this.own.show('Your health', health, maximum);
+  }
+
+  /** `name` is what the player fights. */
+  showFoe(name: string, health: number, maximum: number): void {
+    this.window.element.hidden = false;
+    this.window.heading.textContent = name;
+    this.foe.show(name, health, maximum);
+  }
+
+  hideFoe(): void {
+    this.window.element.hidden = true;
+  }
+
+  /** `at` is a place in the world. */
+  float(text: string, kind: FloatKind, at: Point, delay: number): void {
+    const timer = window.setTimeout(() => {
+      this.timers.delete(timer);
+      const element = document.createElement('div');
+      const words = document.createElement('p');
+      element.className = `float ${kind}`;
+      words.textContent = text;
+      element.append(words);
+      this.floats.set(element, at);
+      this.overhead.append(element);
+      setTimeout(() => {
+        element.remove();
+        this.floats.delete(element);
+      }, FLOAT_MS);
+    }, delay);
+    this.timers.add(timer);
+  }
+
+  /** Keeps the numbers where they began while the camera moves. */
+  place(toScreen: (at: Point) => Point): void {
+    for (const [element, at] of this.floats) {
+      const { x, y } = toScreen(at);
+      element.style.translate = `calc(${Math.round(x)}px - 50%) calc(${Math.round(y)}px - 100%)`;
+    }
+  }
+
+  destroy(): void {
+    for (const timer of this.timers) clearTimeout(timer);
+    for (const element of this.floats.keys()) element.remove();
+  }
+}
+
+class Bar {
+  readonly element = document.createElement('div');
+  private readonly fill = document.createElement('div');
+  private readonly text = document.createElement('span');
+
+  constructor() {
+    this.element.className = 'bar';
+    this.element.setAttribute('role', 'meter');
+    this.element.ariaValueMin = '0';
+    this.element.append(this.fill, this.text);
+  }
+
+  show(name: string, health: number, maximum: number): void {
+    this.element.ariaLabel = name;
+    this.element.ariaValueNow = String(health);
+    this.element.ariaValueMax = String(maximum);
+    this.fill.style.width = `${100 * health / maximum}%`;
+    this.text.textContent = `${health} / ${maximum}`;
+  }
+}

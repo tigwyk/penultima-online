@@ -75,7 +75,7 @@ The whole first-playable map is Heartland, so players cannot attack each other.
 
 - **Combat:** choose a target and swing automatically on a weapon timer while in range. Hit chance comes from weapon skill, damage from the weapon, Strength and Tactics. Archery needs a clear line of sight and uses arrows.
 - **Healing:** bandages take time to apply and are interrupted by damage **[default]**.
-- **Monsters:** two kinds, one weak and one dangerous. They wander, chase, and return home beyond a set distance. Spawn areas have a population limit and refill a few minutes after kills.
+- **Monsters:** two kinds, one weak and one dangerous: skeletons and skeleton knights **[default]**. They wander, chase, and return home beyond a set distance. Spawn areas have a population limit and refill a few minutes after kills.
 - **Loot:** monsters leave corpses with gold and materials. Only whoever dealt the most damage can loot one for the first two minutes, then anyone can **[default]**.
 - **Player death:** the character becomes a ghost, which can walk and see but not act. Everything carried or worn stays on the corpse, which only its owner can loot. The corpse decays after 15 minutes with its contents. No skill loss.
 - **Resurrection:** by the town healer for free **[default]**, or by another player with at least 80 Healing **[default]**.
@@ -98,4 +98,4 @@ The whole first-playable map is Heartland, so players cannot attack each other.
 ## Risks
 
 - One Node.js process for 300 players is unproven until the stage 1 bot test.
-- The placeholder characters have their gear and shadows drawn in and no mining or woodcutting animations. An attack animation stands in for those. Whether any of them suits archery has not been checked.
+- The placeholder characters have their gear and shadows drawn in and no mining or woodcutting animations. An attack animation stands in for those. Checked for stage 3: `Attack3` is a bow shot and `Die` ends lying down, so archery and corpses are covered. Most attack sheets have white effects drawn into their later frames.

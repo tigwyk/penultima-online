@@ -1,15 +1,26 @@
-import { GATHER_MS, canWorkOn, toolFor } from '../shared/gathering.ts';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  BANDAGE_MS, FISTS, HEAL_TASK, PROTECTION, REGAIN_MS, RESURRECT_TASK, RETURN_HEALTH, STEADY_MS, WEAPONS,
+  damageOf, healed, hitChance, swingMs, teaches, type Weapon,
+} from '../shared/combat.ts';
+import {
+  CRAFT_MS, RECIPES, craftChances, isCraftable, lossOf, materialsOf, repairCost, whyNotRepair, type Craftable,
+} from '../shared/crafting.ts';
+import { GATHER_MS, canWorkOn, useOf } from '../shared/gathering.ts';
 import {
   ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf,
-  type Destination, type ItemKind, type ItemView, type Place,
+  type Destination, type ItemKind, type ItemView, type Offer, type Place,
 } from '../shared/items.ts';
-import type { Hindrance, Refusal, ServerMessage } from '../shared/protocol.ts';
-import { attempt, noSkills, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { MONSTERS } from '../shared/monsters.ts';
+import type { ClientMessage, HealingEnd, Hindrance, Refusal, ServerMessage, TradeEnd, TradeSide } from '../shared/protocol.ts';
+import { attempt, learn, maxHealth, noSkills, type Attribute, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { templateOf, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
-import type { Ground } from '../shared/world-map.ts';
-import { VIEW_RANGE, canReach, canStep, neighbour, stepDuration } from '../shared/world.ts';
-import { Items, type Item, type ItemRecord } from './items.ts';
+import { sightOf, type Ground } from '../shared/world-map.ts';
+import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
+import { Items, type Cause, type GoldRecord, type Item, type ItemRecord } from './items.ts';
+import { Monsters, lootOf, type Monster } from './monsters.ts';
 import { Resources, type ResourceRecord } from './resources.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 
@@ -24,8 +35,22 @@ const HEARING_RANGE = 15;
 /** Characters may say a few things in a row, and then one thing in each of these periods. */
 const SPEECH_MS = 2_000;
 const SPEECH_BURST = 4;
+/** Below this share of what an ordinary new item has, its owner is warned. */
+const NEARLY_WORN = 0.1;
+/** How many things one side of a trade can offer. */
+const MAX_OFFERS = 20;
+/** Between asking for one trade and the next, so that nobody is pestered. */
+const ASK_MS = 3_000;
 /** How long a character stays in the world after its player disconnects away from an inn. */
 export const LINGER_MS = 120_000;
+/** After striking or being struck, a character lingers in the inn too. */
+export const FIGHT_MS = 30_000;
+/** For how long only one character may open the corpse of a monster. */
+export const CLAIM_MS = 120_000;
+/** How long a ghost can think about an offer to bring it back. */
+const ANSWER_MS = 30_000;
+/** What the living hear when a ghost speaks. */
+const GHOSTLY = 'OooOoo';
 
 /** What others see of a character. */
 interface CharacterView extends Position {
@@ -40,6 +65,8 @@ interface CharacterView extends Position {
 export interface CharacterRecord extends CharacterView, Sheet {
   /** Null for characters older than templates, until their player returns and chooses one. */
   template: Template | null;
+  /** 0 for a ghost. */
+  health: number;
 }
 
 /** The whole world, as loaded when the server starts. */
@@ -55,20 +82,68 @@ export interface World {
 /** What differs from the last snapshot. */
 export interface Changes extends World {
   removedItems: number[];
+  /** Happened since the last snapshot. */
+  gold: GoldRecord[];
+}
+
+/** Something that takes time at a tile. */
+type Job = { target: Point } & (
+  | { type: 'use' | 'repair'; item: number }
+  | { type: 'craft'; kind: Craftable }
+);
+
+type TradeCommand = ClientMessage & { type: 'trade' | 'offer' | 'accept' | 'cancel' };
+
+/**
+ * A trade between two characters. What is offered stays in its owner's backpack, where it is locked,
+ * so there is nothing about a trade to save.
+ */
+interface Trade {
+  /** The one who asked first. */
+  sides: [Side, Side];
+  /** Whether the other has said yes. */
+  open: boolean;
+  /** New after each change to the offers, and never the same in two trades. */
+  version: number;
+}
+
+interface Side {
+  character: Character;
+  /** How many of each item, by its id. */
+  offers: Map<number, number>;
+  accepted: boolean;
 }
 
 type Command =
+  | TradeCommand
   | { type: 'step'; direction: Direction; run: boolean }
   | { type: 'move'; id: number; amount: number; to: Destination }
   | { type: 'open'; id: number }
   | { type: 'close'; id: number }
-  | { type: 'use'; id: number; target: Point }
+  | { type: 'work'; job: Job }
+  | { type: 'buy'; kind: Ware; amount: number }
+  | { type: 'sell'; id: number; amount: number }
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' })
   | { type: 'stop' };
+
+/** What a ghost can still do, besides walking and talking. */
+const GHOST_COMMANDS: Command['type'][] = ['close', 'cancel', 'answer', 'healer', 'stop'];
+
+/** A bandage being put on someone. */
+interface Healing {
+  patient: Character;
+  /** Whether the patient was a ghost when it began. */
+  ghost: boolean;
+  /** When it is done, or null while a ghost has not answered. */
+  due: number | null;
+  /** When the ghost has thought long enough. */
+  until: number;
+}
 
 /** A backpack or a bag, as the first part of a place inside it. */
 type Container = { in: 'pack'; owner: number } | { in: 'bag'; bag: number };
 
-interface Character extends Sheet {
+export interface Character extends Sheet {
   readonly id: number;
   readonly name: string;
   tint: number;
@@ -86,10 +161,48 @@ interface Character extends Sheet {
   lingerUntil: number | null;
   /** The bags whose contents the player is told about. */
   open: Set<number>;
-  /** What it works on, and with which item; the next attempt succeeds or fails at `due`. */
-  work: { tool: number; target: Point; due: number } | null;
+  /** What it is doing; the next attempt succeeds or fails at `due`. */
+  work: { job: Job; due: number } | null;
   /** Characters this one has been told about. Always mutual. */
   known: Set<Character>;
+  /** The same for monsters. */
+  monsters: Set<Monster>;
+  /** 0 for a ghost. */
+  health: number;
+  /** When the next point of health returns. */
+  regainAt: number;
+  /** What it fights. */
+  target: Monster | null;
+  /** The earliest moment of its next swing or shot, whatever happens until then. */
+  swingAt: number;
+  /** When it last struck or was struck. */
+  foughtAt: number;
+  /** Whether its player knows that there are no arrows. */
+  toldNoArrows: boolean;
+  healing: Healing | null;
+  /** Who is putting a bandage on it. */
+  healer: Character | null;
+  /** At most one, also while nobody has answered. */
+  trade: Trade | null;
+  /** When it may ask for the next one. */
+  askAfter: number;
+}
+
+/** Whatever can strike and be struck. */
+type Fighter = Character | Monster;
+
+/** How well something fights at this moment. */
+interface Stance {
+  weapon: Pick<Weapon, 'skill' | 'least' | 'most' | 'range'>;
+  /** What it holds, if that is a thing that wears out. */
+  item: Item | null;
+  /** In tenths of a point. */
+  skill: number;
+  tactics: number;
+  strength: number;
+  dexterity: number;
+  /** The share of the damage kept off. */
+  armour: number;
 }
 
 export interface Outgoing {
@@ -114,11 +227,14 @@ export class Simulation {
   private readonly map: Ground;
   private readonly items: Items;
   private readonly resources: Resources;
+  private readonly monsters: Monsters;
+  private readonly sight: Terrain;
   /** Who has each bag open: the same as every `Character.open`, seen from the other side. */
   private readonly watching = new Map<number, Set<Character>>();
   /** Add to the clock given to `tick` to get world time. */
   private timeOffset: number;
   private ticked = false;
+  private lastTradeVersion = 0;
 
   constructor({ random, map, characters = [], items = [], resources = [], time = 0 }: {
     random: () => number; map: Ground;
@@ -128,13 +244,25 @@ export class Simulation {
     this.resources = new Resources(resources);
     this.random = random;
     this.map = map;
+    this.sight = sightOf(map);
     for (const { x, y, z, skills, attributes, ...rest } of characters) {
       this.roster.set(rest.name.toLowerCase(), {
-        ...rest, skills: { ...skills }, attributes: { ...attributes }, tile: { x, y, z },
-        epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
-        open: new Set(), work: null, known: new Set(),
+        ...rest, skills: { ...skills }, attributes: { ...attributes }, tile: { x, y, z }, ...atRest(),
       });
     }
+    const world = this;
+    this.monsters = new Monsters({
+      map, random,
+      get now() { return world.now; },
+      isDue: (time) => this.isDue(time),
+      near: (tile) => this.grid.near(tile),
+      appear: (monster) => { this.updateWitnesses(monster); },
+      vanish: (monster, died) => {
+        for (const character of [...monster.known]) this.lose(character, monster, died);
+      },
+      step: (monster, direction) => this.stepMonster(monster, direction),
+      tellHealth: (monster) => this.tellHealth(monster),
+    });
   }
 
   /** The id of a character who is in the world, or null. */
@@ -162,23 +290,19 @@ export class Simulation {
       character = {
         id: this.roster.size + 1, name, tint: 0, template: null, skills: noSkills(),
         attributes: { strength: 0, dexterity: 0, intelligence: 0 },
-        tile: this.spawnTile(), direction: 2,
-        epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
-        open: new Set(), work: null, known: new Set(),
+        tile: this.spawnTile(), direction: 2, health: 0, ...atRest(),
       };
       this.roster.set(key, character);
     }
     if (!character.template) this.begin(character, choice!);
     character.epoch = 0;
-    character.queue = [];
-    this.rest(character);
-    this.closeAll(character);
+    this.interrupt(character);
     character.lingerUntil = null;
     if (this.present.has(character.id)) {
       // Messages still waiting were meant for the connection this one replaces.
       this.outbox = this.outbox.filter(({ to }) => to !== character.id);
       this.send(character, { type: 'welcome', ...describe(character) });
-      for (const other of character.known) this.send(character, { type: 'enter', ...describe(other), working: other.work !== null });
+      for (const other of [...character.known, ...character.monsters]) this.send(character, arrival(other));
       this.introduce(character);
       return character.id;
     }
@@ -186,6 +310,7 @@ export class Simulation {
       character.tile = this.spawnTile();
       this.changed.add(character);
     }
+    character.regainAt = this.now + REGAIN_MS;
     this.present.set(character.id, character);
     this.grid.add(character);
     this.send(character, { type: 'welcome', ...describe(character) });
@@ -200,25 +325,36 @@ export class Simulation {
     character.template = template;
     character.attributes = { ...attributes };
     for (const [skill, points] of Object.entries(skills)) character.skills[skill as Skill] = points * 10;
+    character.health = maxHealth(attributes);
     this.changed.add(character);
     for (const [kind, amount] of gear) {
-      this.items.create(kind, amount, this.spotIn({ in: 'pack', owner: character.id }), this.time);
+      this.items.create(kind, amount, this.spotIn({ in: 'pack', owner: character.id }), this.time, undefined, { who: character.id, reason: 'start' });
     }
   }
 
-  /** The player is gone. The character vanishes at once in the inn and lingers elsewhere. */
+  /** The player is gone. A ghost vanishes at once, and so does a character in the inn, unless it was just fighting. */
   disconnect(id: number): void {
     const character = this.present.get(id);
     if (!character) return;
+    this.interrupt(character);
+    const safe = this.map.buildingAt(character.tile)?.name === 'inn' && this.now >= character.foughtAt + FIGHT_MS;
+    if (safe || character.health === 0) this.vanish(character);
+    else character.lingerUntil = this.now + LINGER_MS;
+  }
+
+  /** Ends everything a character is doing or was about to do. */
+  private interrupt(character: Character, trade: TradeEnd = 'left', healing: HealingEnd = 'left'): void {
     character.queue = [];
     this.rest(character);
+    this.setTarget(character, null);
+    this.endHealing(character, healing);
+    this.endTrade(character, trade);
     this.closeAll(character);
-    if (this.map.buildingAt(character.tile)?.name === 'inn') this.vanish(character);
-    else character.lingerUntil = this.now + LINGER_MS;
   }
 
   private vanish(character: Character): void {
     const { id } = character;
+    if (character.healer) this.endHealing(character.healer, 'left');
     this.present.delete(id);
     this.grid.remove(character);
     for (const other of character.known) {
@@ -226,6 +362,8 @@ export class Simulation {
       this.send(other, { type: 'leave', id });
     }
     character.known.clear();
+    for (const monster of character.monsters) monster.known.delete(character);
+    character.monsters.clear();
   }
 
   /** Queues a step; it happens on a tick once the previous step has finished. */
@@ -254,10 +392,40 @@ export class Simulation {
 
   /** Queues working on a tile with an item. */
   use(id: number, item: number, target: Point): void {
-    this.queueAction(id, { type: 'use', id: item, target });
+    this.queueAction(id, { type: 'work', job: { type: 'use', item, target } });
   }
 
-  /** Queues putting down the work. */
+  /** Queues making something at an anvil. */
+  craft(id: number, kind: Craftable, target: Point): void {
+    this.queueAction(id, { type: 'work', job: { type: 'craft', kind, target } });
+  }
+
+  /** Queues repairing an item at an anvil. */
+  repair(id: number, item: number, target: Point): void {
+    this.queueAction(id, { type: 'work', job: { type: 'repair', item, target } });
+  }
+
+  /** Queues buying from the shopkeeper. */
+  buy(id: number, kind: Ware, amount: number): void {
+    this.queueAction(id, { type: 'buy', kind, amount });
+  }
+
+  /** Queues selling some or all of an item to the shopkeeper. */
+  sell(id: number, item: number, amount: number): void {
+    this.queueAction(id, { type: 'sell', id: item, amount });
+  }
+
+  /** Queues asking for a trade, or something in the one under way. */
+  trade(id: number, command: TradeCommand): void {
+    this.queueAction(id, command);
+  }
+
+  /** Queues anything that has to do with fighting, dying and healing. */
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' }): void {
+    this.queueAction(id, command);
+  }
+
+  /** Queues putting down the work and ending a fight. */
   stop(id: number): void {
     this.queueAction(id, { type: 'stop' });
   }
@@ -284,7 +452,9 @@ export class Simulation {
       const away = Math.max(
         Math.abs(listener.tile.x - speaker.tile.x), Math.abs(listener.tile.y - speaker.tile.y),
       );
-      if (away <= HEARING_RANGE) this.send(listener, { type: 'say', id, text });
+      if (away > HEARING_RANGE) continue;
+      const heard = speaker.health > 0 || listener.health === 0;
+      this.send(listener, { type: 'say', id, text: heard ? text : GHOSTLY });
     }
   }
 
@@ -293,22 +463,28 @@ export class Simulation {
     const character = this.present.get(id);
     if (!character) return false;
     const { success, risen } = attempt(character, skill, task, this.random);
+    this.tellRisen(character, risen);
+    return success;
+  }
+
+  private tellRisen(character: Character, risen: (Skill | Attribute)[]): void {
     for (const what of risen) {
       this.changed.add(character);
       const value = { ...character.skills, ...character.attributes }[what];
       this.send(character, { type: 'risen', what, value });
-      if (what === 'strength') this.sendLoad(character);
+      if (what !== 'strength') continue;
+      this.sendLoad(character);
+      this.tellHealth(character);
     }
-    return success;
   }
 
   /** Everything that changed since the last call, as it is now. */
   takeChanges(): Changes {
     const characters = [...this.changed].map(record);
     this.changed.clear();
-    const { items, removed } = this.items.takeChanges();
+    const { items, removed, gold } = this.items.takeChanges();
     return {
-      time: this.time, characters, items, removedItems: removed, resources: this.resources.takeChanges(),
+      time: this.time, characters, items, removedItems: removed, resources: this.resources.takeChanges(), gold,
     };
   }
 
@@ -327,26 +503,54 @@ export class Simulation {
       else {
         this.act(character, now);
         this.labour(character);
+        this.tend(character);
+        this.fight(character);
+        this.regain(character);
       }
     }
+    this.monsters.tick();
+    for (const monster of this.monsters.present.values()) this.fight(monster);
     const messages = this.outbox;
     this.outbox = [];
     return messages;
+  }
+
+  /** Whether a time has come. Half a tick of tolerance, or a tick that fires slightly early would miss it. */
+  private isDue(time: number): boolean {
+    return time <= this.now + TICK_MS / 2;
   }
 
   private act(character: Character, now: number): void {
     for (let command = character.queue[0]; command; command = character.queue[0]) {
       if (command.type !== 'step') {
         character.queue.shift();
-        if (command.type === 'move') this.moveItem(character, command);
+        if (character.health === 0 && !GHOST_COMMANDS.includes(command.type)) this.refuse(character, 'ghost');
+        else if (command.type === 'move') this.moveItem(character, command);
         else if (command.type === 'open') this.openBag(character, command.id);
         else if (command.type === 'close') this.closeBag(character, command.id);
-        else if (command.type === 'use') this.beginWork(character, command.id, command.target);
-        else this.rest(character);
+        else if (command.type === 'work') this.beginWork(character, command.job);
+        else if (command.type === 'buy' || command.type === 'sell') {
+          const reason = command.type === 'buy' ? this.purchase(character, command) : this.sale(character, command);
+          if (reason) this.refuse(character, reason);
+        } else if (command.type === 'trade') this.askTrade(character, command.id);
+        else if (command.type === 'offer') this.offer(character, command.id, command.amount);
+        else if (command.type === 'accept') this.accept(character, command.version);
+        else if (command.type === 'cancel') {
+          const { trade } = character;
+          const asked = trade && !trade.open && trade.sides[1].character === character;
+          this.endTrade(character, asked ? 'declined' : 'cancelled');
+        } else if (command.type === 'attack') this.attack(character, command.id);
+        else if (command.type === 'takeAll') this.takeAll(character, command.id);
+        else if (command.type === 'bandage') this.bandage(character, command.id);
+        else if (command.type === 'answer') this.answer(character, command.yes);
+        else if (command.type === 'healer') this.askHealer(character);
+        else {
+          this.rest(character);
+          this.setTarget(character, null);
+        }
         continue;
       }
-      // Half a tick of tolerance, or a tick that fires slightly early would delay the step by a whole one.
-      if (character.busyUntil > now + TICK_MS / 2) return;
+      if (!this.isDue(character.busyUntil)) return;
       character.queue.shift();
       const { direction, run } = command;
       if (this.isOverloaded(character) || !canStep(this.map, character.tile, direction)) {
@@ -364,6 +568,10 @@ export class Simulation {
       const stayed = this.updateKnown(character);
       this.shiftItems(character, from);
       this.closeLost(character);
+      if (character.trade) {
+        const [one, other] = character.trade.sides;
+        if (!canReach(this.map, one.character.tile, other.character.tile)) this.endTrade(character, 'far');
+      }
       const message: ServerMessage = {
         type: 'step', id: character.id, direction, run, ...character.tile,
       };
@@ -371,51 +579,425 @@ export class Simulation {
     }
   }
 
-  private beginWork(character: Character, id: number, target: Point): void {
-    const { work } = character;
-    // Asking again must neither hurry nor delay the attempt under way.
-    if (work?.tool === id && work.target.x === target.x && work.target.y === target.y) return;
+  private stepMonster(monster: Monster, direction: Direction): void {
+    monster.busyUntil = this.now + stepDuration(false);
+    this.monsters.grid.remove(monster);
+    monster.tile = { ...neighbour(monster.tile, direction), z: monster.tile.z };
+    monster.direction = direction;
+    this.monsters.grid.add(monster);
+    const message: ServerMessage = { type: 'step', id: monster.id, direction, run: false, ...monster.tile };
+    for (const other of this.updateWitnesses(monster)) this.send(other, message);
+  }
+
+  /** Begins a fight, which goes on by itself. Nothing here or later makes the next swing come earlier. */
+  private attack(character: Character, id: number): void {
+    const monster = this.monsters.get(id);
+    if (id > 0) this.refuse(character, 'peaceful');
+    else if (!monster || !character.monsters.has(monster)) this.refuse(character, 'gone');
+    else if (character.target !== monster) {
+      this.rest(character);
+      this.setTarget(character, monster);
+      this.tellHealth(monster);
+    }
+  }
+
+  private setTarget(character: Character, target: Monster | null): void {
+    if (character.target === target) return;
+    character.target = target;
+    character.toldNoArrows = false;
+    this.send(character, { type: 'target', id: target?.id ?? null });
+  }
+
+  /** Strikes or shoots at the target as soon as that is possible. The same rules hold for monsters. */
+  private fight(fighter: Fighter): void {
+    const { target } = fighter;
+    if (!target || !this.isDue(fighter.swingAt) || target.health === 0) return;
+    const stance = this.stanceOf(fighter);
+    const { weapon } = stance;
+    const shot = weapon.range > 1;
+    if (!this.canStrike(fighter, target, weapon.range)) return;
+    if (shot && !isMonster(fighter)) {
+      const [arrows] = this.stacksOf(fighter, 'arrow');
+      if (!arrows) {
+        if (!fighter.toldNoArrows) this.send(fighter, { type: 'noArrows' });
+        fighter.toldNoArrows = true;
+        return;
+      }
+      fighter.toldNoArrows = false;
+      this.items.take(arrows, 1, this.time);
+      this.sendLoad(fighter);
+    }
+    const other = this.stanceOf(target);
+    fighter.swingAt = this.now + swingMs(stance.dexterity);
+    const { x, y } = fighter.tile;
+    fighter.direction = directionToward(tileToScreen({ x: target.tile.x - x, y: target.tile.y - y })) ?? fighter.direction;
+    for (const one of [fighter, target]) if (!isMonster(one)) one.foughtAt = this.now;
+
+    const hit = this.random() < hitChance(stance.skill, other.skill);
+    const damage = hit ? Math.min(target.health, damageOf(weapon, stance, other.armour, this.random())) : 0;
+    const message: ServerMessage = {
+      type: 'swing', id: fighter.id, direction: fighter.direction, target: target.id, damage, shot,
+    };
+    const witnesses = new Set([...fighter.known, ...target.known]);
+    for (const one of [fighter, target]) if (!isMonster(one)) witnesses.add(one);
+    for (const witness of witnesses) this.send(witness, message);
+
+    if (!isMonster(fighter)) {
+      this.changed.add(fighter);
+      if (shot && !hit && this.random() < 0.5) this.drop('arrow', 1, target.tile);
+      if (weapon.skill && teaches(stance.skill, other.skill)) {
+        this.tellRisen(fighter, learn(fighter, weapon.skill, this.random));
+        this.tellRisen(fighter, learn(fighter, 'tactics', this.random));
+      }
+      // The blow counts, also when the weapon breaks on it.
+      if (stance.item && (hit || shot)) this.wearDown(fighter, stance.item, 1);
+    }
+    if (!hit) return;
+    if (isMonster(target)) this.wound(target, fighter as Character, damage);
+    else this.hurt(target, damage);
+  }
+
+  private canStrike(fighter: Fighter, target: Fighter, range: number): boolean {
+    if (isMonster(target) && target.goingHome) return false;
+    if (range === 1) return canReach(this.map, fighter.tile, target.tile, 1);
+    return distance(fighter.tile, target.tile) <= range && this.isDue(fighter.busyUntil + STEADY_MS)
+      && hasLine(this.sight, fighter.tile, target.tile);
+  }
+
+  private stanceOf(fighter: Fighter): Stance {
+    if (isMonster(fighter)) {
+      const kind = MONSTERS[fighter.kind];
+      return { ...kind, weapon: { skill: null, least: kind.least, most: kind.most, range: 1 }, item: null };
+    }
+    const worn = this.wornBy(fighter);
+    const item = worn.find(({ kind }) => WEAPONS[kind]) ?? null;
+    const weapon = item ? WEAPONS[item.kind]! : FISTS;
+    const { skills, attributes: { strength, dexterity } } = fighter;
+    return {
+      weapon, item, strength, dexterity, tactics: skills.tactics, skill: weapon.skill ? skills[weapon.skill] : 0,
+      armour: worn.reduce((sum, { kind }) => sum + (PROTECTION[kind] ?? 0), 0),
+    };
+  }
+
+  private wornBy(character: Character): Item[] {
+    return [...this.items.ownedBy(character.id)].filter(({ place }) => place.in === 'worn');
+  }
+
+  private wound(monster: Monster, by: Character, damage: number): void {
+    monster.health -= damage;
+    this.monsters.wounded(monster, by, damage);
+    this.tellHealth(monster);
+    if (monster.health > 0) return;
+    const heir = this.monsters.heirOf(monster);
+    this.monsters.remove(monster);
+    const corpse = this.items.createCorpse({
+      of: monster.kind, name: MONSTERS[monster.kind].name, tint: 0, direction: monster.direction,
+      owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
+    }, { in: 'ground', ...monster.tile }, this.time);
+    for (const { kind, amount, left } of lootOf(monster.kind, this.random)) {
+      const item = this.items.create(
+        kind, amount, this.spotIn({ in: 'bag', bag: corpse.id }), this.time, undefined, { who: heir.id, reason: 'loot' },
+      );
+      if (left) this.items.setDurability(item, left, item.maximum!);
+    }
+  }
+
+  private hurt(character: Character, damage: number): void {
+    for (const item of this.wornBy(character)) if (PROTECTION[item.kind]) this.wearDown(character, item, 1);
+    this.endHealing(character, 'hurt');
+    this.setHealth(character, character.health - damage);
+    if (character.health === 0) this.die(character);
+  }
+
+  private setHealth(character: Character, health: number): void {
+    const most = maxHealth(character.attributes);
+    if (character.health >= most) character.regainAt = this.now + REGAIN_MS;
+    character.health = Math.max(0, Math.min(most, health));
+    this.changed.add(character);
+    this.tellHealth(character);
+  }
+
+  private regain(character: Character): void {
+    if (character.health === 0 || !this.isDue(character.regainAt)) return;
+    character.regainAt = this.now + REGAIN_MS;
+    if (character.health < maxHealth(character.attributes)) this.setHealth(character, character.health + 1);
+  }
+
+  /** Tells whoever is told how healthy someone is: a character itself, and those who fight a monster. */
+  private tellHealth(who: Fighter): void {
+    const { id, health } = who;
+    if (!isMonster(who)) {
+      this.send(who, { type: 'health', id, health, maximum: maxHealth(who.attributes) });
+      return;
+    }
+    const maximum = MONSTERS[who.kind].health;
+    for (const other of who.known) if (other.target === who) this.send(other, { type: 'health', id, health, maximum });
+  }
+
+  /** Becomes a ghost, and leaves everything it had in a corpse in the same moment. */
+  private die(character: Character): void {
+    const { id, name, tint, direction, tile } = character;
+    const { open } = character;
+    if (open.size > 0) this.send(character, { type: 'closed', ids: [...open] });
+    this.interrupt(character, 'died');
+    if (character.healer) this.endHealing(character.healer, 'left');
+    const corpse = this.items.createCorpse(
+      { of: 'person', name, tint, direction, owner: id, heir: name, until: null }, { in: 'ground', ...tile }, this.time,
+    );
+    const inside = { in: 'bag', bag: corpse.id } as const;
+    const worn = this.wornBy(character);
+    for (const item of [...this.items.ownedBy(id)]) {
+      if (item.place.in === 'pack') this.items.move(item, item.amount, { ...inside, x: item.place.x, y: item.place.y }, this.time);
+    }
+    for (const item of worn) this.items.move(item, item.amount, this.spotIn(inside), this.time);
+    this.tellGhost(character);
+    this.sendLoad(character);
+    this.tellRemains(character);
+    if (character.lingerUntil !== null) this.vanish(character);
+  }
+
+  private tellGhost(character: Character): void {
+    const message: ServerMessage = { type: 'ghost', id: character.id, ghost: character.health === 0 };
+    for (const other of [character, ...character.known]) this.send(other, message);
+  }
+
+  private tellRemains(character: Character): void {
+    const corpse = this.items.remainsOf(character.id);
+    const { x, y } = (corpse?.place ?? {}) as Point;
+    this.send(character, { type: 'remains', at: corpse ? { x, y } : null, left: corpse ? corpse.expires! - this.time : 0 });
+  }
+
+  private resurrect(character: Character, share: number): void {
+    this.setHealth(character, Math.ceil(maxHealth(character.attributes) * share));
+    character.regainAt = this.now + REGAIN_MS;
+    this.tellGhost(character);
+  }
+
+  private askHealer(character: Character): void {
+    const { healer } = this.map;
+    if (!healer || !canReach(this.map, character.tile, healer, SHOP_REACH)) this.refuse(character, 'far');
+    else if (character.health > 0) this.send(character, { type: 'well' });
+    else {
+      if (character.healer) this.endHealing(character.healer, 'left');
+      this.resurrect(character, RETURN_HEALTH.healer);
+    }
+  }
+
+  private bandage(character: Character, id: number): void {
+    const patient = this.present.get(id);
+    const reason = !patient || (patient !== character && !character.known.has(patient)) ? 'gone'
+      : !canReach(this.map, character.tile, patient.tile) ? 'far'
+      : character.healing ? 'healing'
+      : patient.healer ? 'tended'
+      : this.stacksOf(character, 'bandage').length === 0 ? 'bandage'
+      : patient.health === 0 ? (character.skills.healing < RESURRECT_TASK.from * 10 ? 'unskilled' : null)
+      : patient.health >= maxHealth(patient.attributes) ? 'healthy' : null;
+    if (reason) {
+      this.refuse(character, reason);
+      return;
+    }
     this.rest(character);
-    const hindrance = this.whyNotWork(character, id, target);
+    const ghost = patient!.health === 0;
+    character.healing = { patient: patient!, ghost, due: null, until: this.now + ANSWER_MS };
+    patient!.healer = character;
+    if (ghost) this.send(patient!, { type: 'offerLife', name: character.name });
+    else this.apply(character, patient === character ? BANDAGE_MS.self : BANDAGE_MS.other);
+  }
+
+  /** Whether a ghost comes back to life with the help of whoever asked. */
+  private answer(character: Character, yes: boolean): void {
+    const { healer } = character;
+    if (!healer?.healing || healer.healing.due !== null) return;
+    if (!yes) this.endHealing(healer, 'declined');
+    else if (this.stacksOf(healer, 'bandage').length === 0) this.endHealing(healer, 'bandage');
+    else this.apply(healer, BANDAGE_MS.ghost);
+  }
+
+  /** The bandage is used up here, whatever comes of it. */
+  private apply(character: Character, duration: number): void {
+    const healing = character.healing!;
+    this.spend(character, 'bandage', 1);
+    this.sendLoad(character);
+    healing.due = this.now + duration;
+    const message: ServerMessage = { type: 'healing', id: character.id, patient: healing.patient.id };
+    for (const other of new Set([character, healing.patient, ...character.known])) this.send(other, message);
+  }
+
+  /** Goes on with the bandage under way, if there is one. */
+  private tend(character: Character): void {
+    const { healing } = character;
+    if (!healing) return;
+    const { patient, ghost, due, until } = healing;
+    if (!canReach(this.map, character.tile, patient.tile)) this.endHealing(character, 'far');
+    else if (due === null) {
+      if (this.isDue(until)) this.endHealing(character, 'silent');
+    } else if (this.isDue(due)) {
+      this.endHealing(character);
+      const { skills } = character;
+      const amount = ghost ? Math.ceil(maxHealth(patient.attributes) * RETURN_HEALTH.bandage) : healed(skills.healing, this.random());
+      const success = this.useSkill(character.id, 'healing', ghost ? RESURRECT_TASK : HEAL_TASK);
+      const message: ServerMessage = { type: 'healed', id: character.id, patient: patient.id, amount: success ? amount : 0 };
+      for (const other of new Set([character, patient, ...character.known])) this.send(other, message);
+      if (!success) return;
+      if (ghost) this.resurrect(patient, RETURN_HEALTH.bandage);
+      else this.setHealth(patient, patient.health + amount);
+    }
+  }
+
+  /** Ends what a character does with a bandage. The reason is missing when it was finished. */
+  private endHealing(character: Character, reason?: HealingEnd): void {
+    const { healing } = character;
+    if (!healing) return;
+    character.healing = null;
+    healing.patient.healer = null;
+    if (healing.ghost) this.send(healing.patient, { type: 'offerLife', name: null });
+    if (reason) this.send(character, { type: 'healingEnded', reason });
+  }
+
+  private beginWork(character: Character, job: Job): void {
+    // Asking again must neither hurry nor delay the attempt under way.
+    if (isDeepStrictEqual(character.work?.job, job)) return;
+    this.rest(character);
+    const hindrance = this.whyNotWork(character, job);
     if (hindrance) {
       this.send(character, { type: 'rest', id: character.id, reason: hindrance });
       return;
     }
-    character.work = { tool: id, target, due: Math.max(this.now, character.busyUntil) + GATHER_MS };
+    this.setTarget(character, null);
+    this.endHealing(character, 'left');
+    const { target } = job;
+    const duration = job.type === 'use' ? GATHER_MS : CRAFT_MS;
+    character.work = { job, due: Math.max(this.now, character.busyUntil) + duration };
     const { x, y } = character.tile;
     character.direction = directionToward(tileToScreen({ x: target.x - x, y: target.y - y }))!;
     this.changed.add(character);
     this.announceWork(character, { type: 'work', id: character.id, direction: character.direction });
   }
 
-  private whyNotWork(character: Character, id: number, target: Point): Hindrance | null {
-    const item = this.items.get(id);
-    const tool = item && toolFor(item);
-    if (!tool || !this.carries(character, item)) return 'tool';
-    if (this.map.sourceAt(target) !== tool.source) return 'target';
+  private whyNotWork(character: Character, job: Job): Hindrance | null {
+    const { target } = job;
+    if (job.type === 'craft') return this.whyNotCraft(character, job.kind, materialsOf(job.kind), target);
+    const item = this.items.get(job.item);
+    if (!item || !this.carries(character, item)) return 'tool';
+    if (this.isLocked(character, item)) return 'locked';
+    if (job.type === 'repair') {
+      if (!isCraftable(item.kind)) return 'unrepairable';
+      return whyNotRepair(item)
+        ?? this.whyNotCraft(character, item.kind, [['ingot', repairCost(item.kind).ingots]], target);
+    }
+    const use = useOf(item);
+    if (!use) return 'tool';
+    if (this.map.workplaceAt(target) !== use.at) return 'target';
     if (!canWorkOn(this.map, character.tile, target)) return 'far';
+    if (use.at === 'forge') return item.amount < use.uses ? 'materials' : null;
     if (this.isOverloaded(character)) return 'heavy';
-    return this.resources.has(tool.source, target, this.time) ? null : 'empty';
+    return this.resources.has(use.at, target, this.time) ? null : 'empty';
+  }
+
+  private whyNotCraft(
+    character: Character, kind: Craftable, materials: [ItemKind, number][], target: Point,
+  ): Hindrance | null {
+    if (this.map.workplaceAt(target) !== 'anvil') return 'target';
+    if (!canWorkOn(this.map, character.tile, target)) return 'far';
+    if (character.skills.blacksmithing < RECIPES[kind].task.from * 10) return 'skill';
+    const enough = materials.every(([material, amount]) =>
+      this.stacksOf(character, material).reduce((sum, stack) => sum + stack.amount, 0) >= amount);
+    return enough ? null : 'materials';
   }
 
   /** Makes the next attempt of a working character once it is due. */
   private labour(character: Character): void {
     const { work } = character;
-    if (!work || work.due > this.now + TICK_MS / 2) return;
-    const { tool: id, target } = work;
-    // Since the last attempt, the tool may have gone or someone else may have taken the rest.
-    const hindrance = this.whyNotWork(character, id, target);
-    if (hindrance) {
-      this.rest(character, hindrance);
-      return;
+    if (!work || !this.isDue(work.due)) return;
+    const { job } = work;
+    // Since the last attempt, things may have been moved or someone else may have taken the rest.
+    const hindrance = this.whyNotWork(character, job);
+    if (hindrance) this.rest(character, hindrance);
+    else if (job.type === 'craft') {
+      this.forge(character, job.kind);
+      this.rest(character);
+    } else if (job.type === 'repair') {
+      this.mend(character, this.items.get(job.item)!);
+      this.rest(character);
+    } else {
+      work.due += GATHER_MS;
+      const { at } = useOf(this.items.get(job.item)!)!;
+      this.useOnce(character, this.items.get(job.item)!, job.target);
+      // A tool that broke has been reported already.
+      if (!this.items.get(job.item)) this.rest(character, at === 'forge' ? 'materials' : undefined);
+      else {
+        const after = this.whyNotWork(character, job);
+        if (after) this.rest(character, after);
+      }
     }
-    work.due += GATHER_MS;
-    const { source, gives, skill, task } = toolFor(this.items.get(id)!)!;
-    if (!this.useSkill(character.id, skill, task)) return;
-    this.resources.take(source, target, this.time);
-    this.give(character, gives, 1);
-    const after = this.whyNotWork(character, id, target);
-    if (after) this.rest(character, after);
+  }
+
+  /** One attempt at getting something out of a rock or tree, or out of the item itself. */
+  private useOnce(character: Character, item: Item, target: Point): void {
+    const use = useOf(item)!;
+    const success = this.useSkill(character.id, use.skill, use.task);
+    if (use.at === 'forge') {
+      this.items.take(item, success ? use.uses : lossOf(use.uses), this.time);
+      this.send(character, { type: 'made', kind: use.gives, result: success ? 'ordinary' : 'failed' });
+      if (!success) this.sendLoad(character);
+    } else if (success) this.resources.take(use.at, target, this.time);
+    if (success) this.give(character, use.gives, 1);
+    if (use.at !== 'forge') this.wearDown(character, item, 1);
+  }
+
+  /** One attempt at a recipe. The materials go and the result comes in the same moment, so no snapshot falls between. */
+  private forge(character: Character, kind: Craftable): void {
+    // Before the attempt, which may raise the skill: these are the chances the player saw.
+    const { success, exceptional } = craftChances(character.skills.blacksmithing, kind);
+    const made = this.useSkill(character.id, 'blacksmithing', RECIPES[kind].task);
+    const marked = made && this.random() < exceptional / success;
+    for (const [material, amount] of materialsOf(kind)) {
+      this.spend(character, material, made ? amount : lossOf(amount));
+    }
+    this.send(character, { type: 'made', kind, result: !made ? 'failed' : marked ? 'exceptional' : 'ordinary' });
+    if (made) this.give(character, kind, 1, marked ? character.name : undefined);
+    else this.sendLoad(character);
+  }
+
+  /** One attempt at a repair, which costs the same either way but takes more off the maximum when it fails. */
+  private mend(character: Character, item: Item): void {
+    const kind = item.kind as Craftable; // or it would have been refused
+    const { ingots, loss } = repairCost(kind);
+    const success = this.useSkill(character.id, 'blacksmithing', RECIPES[kind].task);
+    this.spend(character, 'ingot', ingots);
+    this.sendLoad(character);
+    this.send(character, { type: 'repaired', kind, success });
+    const maximum = item.maximum! - (success ? loss : 2 * loss);
+    this.setDurability(character, item, success ? maximum : item.durability!, maximum);
+  }
+
+  /** Uses an item up a little. Everything that wears items out comes through here. */
+  private wearDown(owner: Character, item: Item, amount: number): void {
+    this.setDurability(owner, item, item.durability! - amount, item.maximum!);
+  }
+
+  /** Changes how worn an item is, and tells its owner when it breaks or first comes close to that. */
+  private setDurability(owner: Character, item: Item, durability: number, maximum: number): void {
+    const low = kindOf(item).durability! * NEARLY_WORN;
+    const wasLow = item.durability! < low;
+    this.items.setDurability(item, durability, maximum);
+    const broken = !this.items.get(item.id);
+    if (broken) this.sendLoad(owner);
+    if (broken || (!wasLow && item.durability! < low)) this.send(owner, { type: 'wear', kind: item.kind, broken });
+  }
+
+  /** Takes material from the backpack, which must hold enough. */
+  private spend(character: Character, material: ItemKind, amount: number, cause?: Cause): void {
+    for (const stack of this.stacksOf(character, material)) {
+      const taken = Math.min(amount, stack.amount);
+      if (taken > 0) this.items.take(stack, taken, this.time, cause);
+      amount -= taken;
+    }
+  }
+
+  /** Directly in the backpack, where the player always sees them, and free to be used. */
+  private stacksOf(character: Character, kind: ItemKind): Item[] {
+    return this.contentsOf({ in: 'pack', owner: character.id }).filter((item) => item.kind === kind && !this.isLocked(character, item));
   }
 
   private rest(character: Character, reason?: Hindrance): void {
@@ -437,19 +1019,230 @@ export class Simulation {
   }
 
   /** Puts something new into the backpack, or on the ground at the character's feet when it is full. */
-  private give(character: Character, kind: ItemKind, amount: number): void {
+  private give(character: Character, kind: ItemKind, amount: number, maker?: string, cause?: Cause): void {
     const pack: Container = { in: 'pack', owner: character.id };
     const contents = this.contentsOf(pack);
-    const room = (item: Item) => item.kind === kind && kindOf(item).stacks && item.amount + amount <= MAX_STACK;
-    const stack = contents.find(room);
-    if (stack) this.items.grow(stack, amount, this.time);
-    else if (contents.length < MAX_ITEMS) this.items.create(kind, amount, this.spotIn(pack), this.time);
-    else {
-      const pile = [...this.items.at(character.tile)].find(room);
-      if (pile) this.items.grow(pile, amount, this.time);
-      else this.items.create(kind, amount, { in: 'ground', ...character.tile }, this.time);
-    }
+    const stack = contents.find((item) => hasRoomFor(item, kind, amount));
+    if (stack) this.items.grow(stack, amount, this.time, cause);
+    else if (contents.length < MAX_ITEMS) this.items.create(kind, amount, this.spotIn(pack), this.time, maker, cause);
+    else this.drop(kind, amount, character.tile, maker, cause);
     this.sendLoad(character);
+  }
+
+  /** Puts something new on the ground, onto a pile where there is one. */
+  private drop(kind: ItemKind, amount: number, tile: Position, maker?: string, cause?: Cause): void {
+    const pile = [...this.items.at(tile)].find((item) => hasRoomFor(item, kind, amount));
+    if (pile) this.items.grow(pile, amount, this.time, cause);
+    else this.items.create(kind, amount, { in: 'ground', ...tile }, this.time, maker, cause);
+  }
+
+  /** Gold and goods change hands together, or this returns why neither does. */
+  private purchase(character: Character, { kind, amount }: Command & { type: 'buy' }): Refusal | null {
+    if (!this.atShop(character)) return 'far';
+    const price = priceOf(kind, amount);
+    const purse = this.stacksOf(character, 'gold');
+    const gold = purse.reduce((sum, stack) => sum + stack.amount, 0);
+    if (gold < price) return 'poor';
+    let left = price;
+    const emptied = purse.filter((stack) => (left -= stack.amount) >= 0).length;
+    if (!this.hasRoom(character, kind, amount, emptied)) return 'full';
+    this.spend(character, 'gold', price, { who: character.id, reason: 'purchase' });
+    this.give(character, kind, amount);
+    this.send(character, { type: 'bought', kind, amount, gold: price });
+    return null;
+  }
+
+  private sale(character: Character, { id, amount }: Command & { type: 'sell' }): Refusal | null {
+    if (!this.atShop(character)) return 'far';
+    const item = this.items.get(id);
+    const inPack = item?.place.in === 'pack' && item.place.owner === character.id;
+    if (!inPack || amount > item.amount) return 'gone';
+    const offer = offerFor(item);
+    if (offer === null) return 'unwanted';
+    if (this.isLocked(character, item)) return 'locked';
+    const gold = offer * amount;
+    if (!this.hasRoom(character, 'gold', gold, isPart(item, amount) ? 0 : 1)) return 'full';
+    this.items.take(item, amount, this.time);
+    this.give(character, 'gold', gold, undefined, { who: character.id, reason: 'sale' });
+    this.send(character, { type: 'sold', kind: item.kind, amount, gold });
+    return null;
+  }
+
+  private atShop(character: Character): boolean {
+    const { shopkeeper } = this.map;
+    return shopkeeper !== null && canReach(this.map, character.tile, shopkeeper, SHOP_REACH);
+  }
+
+  /** Whether `give` would find room in the backpack, once so many items have left it. */
+  private hasRoom(character: Character, kind: ItemKind, amount: number, leaving: number): boolean {
+    const contents = this.contentsOf({ in: 'pack', owner: character.id });
+    return amount <= MAX_STACK && (contents.length - leaving < MAX_ITEMS || contents.some((item) => hasRoomFor(item, kind, amount)));
+  }
+
+  /** Asks another character to trade, or says yes to one who asked. */
+  private askTrade(character: Character, id: number): void {
+    const other = this.present.get(id);
+    const { trade } = character;
+    if (trade && trade.sides.some((side) => side.character === other) && other !== character) {
+      if (trade.open || trade.sides[0].character === character) return;
+      trade.open = true;
+      this.tellTrade(trade);
+      return;
+    }
+    const reason = !other || !character.known.has(other) || other.lingerUntil !== null ? 'absent'
+      : other.health === 0 ? 'dead'
+      : trade || other.trade ? 'trading'
+      : !canReach(this.map, character.tile, other.tile) ? 'far'
+      : this.now < character.askAfter ? 'soon' : null;
+    if (reason) {
+      this.refuse(character, reason);
+      return;
+    }
+    character.askAfter = this.now + ASK_MS;
+    const side = (who: Character): Side => ({ character: who, offers: new Map(), accepted: false });
+    const asked: Trade = { sides: [side(character), side(other!)], open: false, version: ++this.lastTradeVersion };
+    character.trade = other!.trade = asked;
+    this.tellTrade(asked);
+  }
+
+  /** Changes how many of an item a character offers. Whatever anyone had accepted counts no more. */
+  private offer(character: Character, id: number, amount: number): void {
+    const { trade } = character;
+    if (!trade?.open) {
+      this.refuse(character, 'over');
+      return;
+    }
+    const { offers } = sidesOf(trade, character).mine;
+    if ((offers.get(id) ?? 0) === amount) return;
+    const reason = amount > 0 && this.whyNotOffer(character, offers, id, amount);
+    if (reason) {
+      this.refuse(character, reason);
+      return;
+    }
+    if (amount > 0) offers.set(id, amount);
+    else offers.delete(id);
+    this.reopen(trade);
+  }
+
+  private whyNotOffer(character: Character, offers: Side['offers'], id: number, amount: number): Refusal | null {
+    const item = this.items.get(id);
+    if (!item || !this.carries(character, item) || !this.sees(character, item.place) || amount > item.amount) return 'gone';
+    if (item.place.in === 'worn') return 'takeoff';
+    if (offers.has(id)) return null;
+    if (this.isLocked(character, item)) return 'locked';
+    return offers.size >= MAX_OFFERS ? 'full' : null;
+  }
+
+  /** Makes both sides look and accept again. */
+  private reopen(trade: Trade): void {
+    trade.version = ++this.lastTradeVersion;
+    for (const side of trade.sides) side.accepted = false;
+    this.tellTrade(trade);
+  }
+
+  private accept(character: Character, version: number): void {
+    const { trade } = character;
+    // Given for other offers than these. The player is about to see the present ones.
+    if (!trade?.open || trade.version !== version) return;
+    const { mine, theirs } = sidesOf(trade, character);
+    mine.accepted = true;
+    if (theirs.accepted) this.exchange(trade);
+    else this.tellTrade(trade);
+  }
+
+  /** Everything changes hands in this one moment, or nothing does. */
+  private exchange(trade: Trade): void {
+    const [one, other] = trade.sides;
+    const arrivals = [this.arrivals(one, other), this.arrivals(other, one)] as const;
+    if (!arrivals[0] || !arrivals[1]) {
+      this.refuse(one.character, arrivals[0] ? 'crowded' : 'full');
+      this.refuse(other.character, arrivals[1] ? 'crowded' : 'full');
+      this.reopen(trade);
+      return;
+    }
+    this.endTrade(one.character, 'done');
+    for (const [i, { character }] of trade.sides.entries()) {
+      for (const { item, amount, stack } of arrivals[i]!) {
+        if (stack) this.items.merge(item, amount, stack, this.time);
+        else this.items.move(item, amount, this.spotIn({ in: 'pack', owner: character.id }), this.time);
+      }
+    }
+    for (const { character } of trade.sides) {
+      this.closeLost(character);
+      this.sendLoad(character);
+    }
+  }
+
+  /** Where each thing goes that one side gets, once what it gives has left its backpack. Null without room for all. */
+  private arrivals(to: Side, from: Side): { item: Item; amount: number; stack?: Item }[] | null {
+    const left = new Map(this.contentsOf({ in: 'pack', owner: to.character.id })
+      .map((item) => [item, item.amount - (to.offers.get(item.id) ?? 0)] as const)
+      .filter(([, amount]) => amount > 0));
+    let room = MAX_ITEMS - left.size;
+    const arrivals = [];
+    for (const [id, amount] of from.offers) {
+      const item = this.items.get(id)!;
+      const stack = kindOf(item).stacks
+        ? [...left.keys()].find((other) => other.kind === item.kind && left.get(other)! + amount <= MAX_STACK) : undefined;
+      if (stack) left.set(stack, left.get(stack)! + amount);
+      else if (room-- <= 0) return null;
+      arrivals.push({ item, amount, stack });
+    }
+    return arrivals;
+  }
+
+  /** Ends the trade a character is in, if any, and so unlocks everything. */
+  private endTrade(character: Character, reason: TradeEnd): void {
+    const { trade } = character;
+    if (!trade) return;
+    for (const side of trade.sides) {
+      side.character.trade = null;
+      this.send(side.character, { type: 'tradeEnded', reason });
+    }
+  }
+
+  private tellTrade(trade: Trade): void {
+    for (const { character } of trade.sides) {
+      const { mine, theirs } = sidesOf(trade, character);
+      const { id, name } = theirs.character;
+      this.send(character, {
+        type: 'trade', id, name, version: trade.version,
+        state: trade.open ? 'open' : mine === trade.sides[0] ? 'asking' : 'asked',
+        yours: this.viewSide(mine), theirs: this.viewSide(theirs),
+      });
+    }
+  }
+
+  private viewSide({ offers, accepted }: Side): TradeSide {
+    return {
+      accepted,
+      offers: [...offers].map(([id, amount]): Offer => {
+        const item = this.items.get(id)!;
+        const { place: _, ...view } = viewItem(item);
+        return { ...view, amount, ...(kindOf(item).bag && { inside: this.countInside(item) }) };
+      }),
+    };
+  }
+
+  private countInside(bag: Item): Offer['inside'] {
+    const counts = new Map<ItemKind, number>();
+    const count = (from: Item) => {
+      for (const item of this.items.inBag(from.id)) {
+        counts.set(item.kind, (counts.get(item.kind) ?? 0) + item.amount);
+        count(item);
+      }
+    };
+    count(bag);
+    return [...counts].map(([kind, amount]) => ({ kind, amount }));
+  }
+
+  /** Whether an item is offered in a trade, is in a bag that is, or is a bag around something that is. */
+  private isLocked(character: Character, item: Item): boolean {
+    const offers = character.trade && sidesOf(character.trade, character).mine.offers;
+    if (!offers?.size) return false;
+    const around = ({ place }: Item) => (place.in === 'bag' ? this.items.around(this.items.get(place.bag)!) : []);
+    return offers.has(item.id) || around(item).some(({ id }) => offers.has(id))
+      || [...offers.keys()].some((id) => around(this.items.get(id)!).includes(item));
   }
 
   private moveItem(character: Character, { id, amount, to }: Command & { type: 'move' }): void {
@@ -464,10 +1257,28 @@ export class Simulation {
     }
   }
 
+  /** Takes out of a corpse whatever fits into the backpack. */
+  private takeAll(character: Character, id: number): void {
+    const corpse = this.items.get(id);
+    const reason = !corpse?.corpse || !character.open.has(id) ? 'gone' : this.whyNotTouch(character, corpse);
+    if (reason) {
+      this.refuse(character, reason);
+      return;
+    }
+    const left = [...this.items.inBag(id)].map((item) => this.tryMove(character, item, item.amount, { in: 'pack', at: null }))
+      .find((refusal) => refusal !== null);
+    if (left) this.refuse(character, left);
+    this.sendLoad(character);
+    // Bags that were in it may have been open to others.
+    for (const other of this.grid.near(character.tile)) this.closeLost(other);
+  }
+
   /** Moves the item if the rules allow it, and otherwise returns why not. */
   private tryMove(character: Character, item: Item, amount: number, to: Destination): Refusal | null {
+    if (kindOf(item).fixed) return 'fixed';
+    if (this.isLocked(character, item)) return 'locked';
     const { place, kind } = item;
-    const fits = (other: Item) => other !== item && other.kind === kind
+    const fits = (other: Item) => other !== item && other.kind === kind && !this.isLocked(character, other)
       && kindOf(item).stacks && other.amount + amount <= MAX_STACK;
 
     if (to.in === 'ground') {
@@ -484,6 +1295,8 @@ export class Simulation {
       if (!stack || stack.place.in === 'ground') return 'gone';
       const reason = this.whyNotTouch(character, stack);
       if (reason) return reason;
+      if (this.items.corpseAround(stack)) return 'fixed';
+      if (this.isLocked(character, stack)) return 'locked';
       if (!fits(stack)) return 'full';
       this.items.merge(item, amount, stack, this.time);
       return null;
@@ -495,6 +1308,8 @@ export class Simulation {
       if (!bag || !kindOf(bag).bag) return 'gone';
       const reason = this.whyNotTouch(character, bag);
       if (reason) return reason;
+      if (this.items.corpseAround(bag)) return 'fixed';
+      if (this.isLocked(character, bag)) return 'locked';
       const around = this.items.around(bag);
       if (around.includes(item)) return 'inside';
       if (around.length + this.items.nesting(item) > MAX_NESTING) return 'deep';
@@ -543,6 +1358,12 @@ export class Simulation {
     const reason = bag && kindOf(bag).bag ? this.whyNotTouch(character, bag) : 'gone';
     if (reason) {
       this.refuse(character, reason);
+      return;
+    }
+    const { corpse } = bag!;
+    if (corpse && corpse.owner !== character.id && (corpse.until === null || corpse.until > this.time)) {
+      if (corpse.until === null) this.refuse(character, 'owned');
+      else this.refuse(character, 'claimed', Math.ceil((corpse.until - this.time) / 1_000));
       return;
     }
     character.open.add(id);
@@ -621,11 +1442,24 @@ export class Simulation {
     for (const viewer of before) {
       if (!after.has(viewer)) this.send(viewer, { type: 'gone', ids: [item.id] });
     }
+    if (from?.in === 'bag') this.checkRemains(from.bag);
     if (to) return;
+    if (item.corpse?.of === 'person') this.tellRemainsTo(item.corpse.owner);
     for (const viewer of this.watching.get(item.id) ?? []) {
       this.lookAway(viewer, item.id);
       this.send(viewer, { type: 'closed', ids: [item.id] });
     }
+  }
+
+  /** Its owner is told once a corpse is empty. */
+  private checkRemains(bag: number): void {
+    const { corpse } = this.items.get(bag) ?? {};
+    if (corpse?.of === 'person' && this.items.inBag(bag).size === 0) this.tellRemainsTo(corpse.owner);
+  }
+
+  private tellRemainsTo(id: number): void {
+    const owner = this.present.get(id);
+    if (owner) this.tellRemains(owner);
   }
 
   private viewers(place: Place | null): Set<Character> {
@@ -645,6 +1479,8 @@ export class Simulation {
     const { template, skills, attributes } = character;
     this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes } });
     this.sendLoad(character);
+    this.tellHealth(character);
+    if (this.items.remainsOf(character.id)) this.tellRemains(character);
     if (items.length > 0) this.send(character, { type: 'items', items: items.map(viewItem) });
   }
 
@@ -671,8 +1507,8 @@ export class Simulation {
     return items;
   }
 
-  private refuse(character: Character, reason: Refusal): void {
-    this.send(character, { type: 'refused', reason });
+  private refuse(character: Character, reason: Refusal, seconds?: number): void {
+    this.send(character, { type: 'refused', reason, ...(seconds !== undefined && { seconds }) });
   }
 
   private correct(character: Character): void {
@@ -705,10 +1541,38 @@ export class Simulation {
       if (character.known.has(other)) continue;
       character.known.add(other);
       other.known.add(character);
-      this.send(character, { type: 'enter', ...describe(other), working: other.work !== null });
-      this.send(other, { type: 'enter', ...describe(character), working: character.work !== null });
+      this.send(character, arrival(other));
+      this.send(other, arrival(character));
     }
+    const monsters = this.monsters.grid.near(character.tile);
+    for (const monster of character.monsters) if (!monsters.has(monster)) this.lose(character, monster);
+    for (const monster of monsters) if (!character.monsters.has(monster)) this.meet(character, monster);
     return stayed;
+  }
+
+  /** The same after a monster appeared or took a step. */
+  private updateWitnesses(monster: Monster): Character[] {
+    const near = this.grid.near(monster.tile);
+    const stayed: Character[] = [];
+    for (const character of monster.known) {
+      if (near.has(character)) stayed.push(character);
+      else this.lose(character, monster);
+    }
+    for (const character of near) if (!monster.known.has(character)) this.meet(character, monster);
+    return stayed;
+  }
+
+  private meet(character: Character, monster: Monster): void {
+    character.monsters.add(monster);
+    monster.known.add(character);
+    this.send(character, arrival(monster));
+  }
+
+  private lose(character: Character, monster: Monster, died = false): void {
+    character.monsters.delete(monster);
+    monster.known.delete(character);
+    if (character.target === monster) this.setTarget(character, null);
+    this.send(character, { type: 'leave', id: monster.id, ...(died && { died }) });
   }
 
   private spawnTile(): Position {
@@ -726,6 +1590,10 @@ export class Simulation {
   }
 }
 
+function sidesOf({ sides: [one, other] }: Trade, character: Character): { mine: Side; theirs: Side } {
+  return one.character === character ? { mine: one, theirs: other } : { mine: other, theirs: one };
+}
+
 function isPart(item: Item, amount: number): boolean {
   return amount < item.amount;
 }
@@ -734,8 +1602,37 @@ function inView(from: Point, to: Point): boolean {
   return Math.max(Math.abs(from.x - to.x), Math.abs(from.y - to.y)) <= VIEW_RANGE;
 }
 
-function viewItem({ id, kind, amount, place }: Item): ItemView {
-  return { id, kind, amount, place };
+function hasRoomFor(stack: Item, kind: ItemKind, amount: number): boolean {
+  return stack.kind === kind && kindOf(stack).stacks === true && stack.amount + amount <= MAX_STACK;
+}
+
+function viewItem({ expires: _, corpse, ...view }: Item): ItemView {
+  if (!corpse) return view;
+  const { until: __, ...who } = corpse;
+  return { ...view, corpse: who };
+}
+
+function isMonster(fighter: Fighter): fighter is Monster {
+  return 'kind' in fighter;
+}
+
+/** What everyone in view of a newcomer is told, and a newcomer about everyone in view. */
+function arrival(who: Fighter): ServerMessage & { type: 'enter' } {
+  if (isMonster(who)) {
+    const { id, kind, direction, tile } = who;
+    return { type: 'enter', id, name: MONSTERS[kind].name, tint: 0, direction, working: false, monster: kind, ...tile };
+  }
+  return { type: 'enter', ...describe(who), working: who.work !== null, ...(who.health === 0 && { ghost: true }) };
+}
+
+/** The part of a character that is not saved, for one that does nothing. */
+function atRest() {
+  return {
+    epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
+    open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0,
+    monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, foughtAt: -Infinity, toldNoArrows: false,
+    healing: null, healer: null,
+  };
 }
 
 function describe({ id, name, tint, direction, tile }: Character): CharacterView {
@@ -743,6 +1640,6 @@ function describe({ id, name, tint, direction, tile }: Character): CharacterView
 }
 
 function record(character: Character): CharacterRecord {
-  const { template, skills, attributes } = character;
-  return { ...describe(character), template, skills: { ...skills }, attributes: { ...attributes } };
+  const { template, skills, attributes, health } = character;
+  return { ...describe(character), template, health, skills: { ...skills }, attributes: { ...attributes } };
 }

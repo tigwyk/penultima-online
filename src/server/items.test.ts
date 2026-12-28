@@ -36,7 +36,7 @@ function world(options: Partial<ConstructorParameters<typeof Simulation>[0]> = {
 const ground = (x: number, y: number): Destination => ({ in: 'ground', x, y });
 const PACK: Destination = { in: 'pack', at: null };
 const onGround = (id: number, x: number, y: number, amount = 1, kind: ItemKind = 'gold'): ItemRecord =>
-  ({ id, kind, amount, owner: null, bag: null, slot: null, x, y, z: 0, expires: GROUND_MS });
+  ({ id, kind, amount, owner: null, bag: null, slot: null, x, y, z: 0, expires: GROUND_MS, maker: null, durability: null, maximum: null });
 const to = (messages: Outgoing[], id: number) => messages.filter((m) => m.to === id).map((m) => m.message);
 const refusals = (messages: Outgoing[], id: number) =>
   to(messages, id).flatMap((m) => (m.type === 'refused' ? [m.reason] : []));
@@ -67,7 +67,7 @@ test('a dropped item is seen by others and can be taken by them, but a backpack 
   sim.move(ann, 4, 1, ground(129, 129));
   const withoutLoad = (all: Outgoing[]) => all.filter(({ message }) => message.type !== 'load');
   let messages = withoutLoad(tick());
-  const item = { id: 4, kind: 'pickaxe', amount: 1 };
+  const item = { id: 4, kind: 'pickaxe', amount: 1, durability: 150, maximum: 150 };
   const seen = { type: 'items', items: [{ ...item, place: { in: 'ground', x: 129, y: 129, z: 0 } }] };
   expect(messages).toEqual([{ to: ann, message: seen }, { to: bob, message: seen }]);
 
@@ -138,7 +138,7 @@ test('refused moves change nothing', () => {
 
 test('stacks and backpacks have limits', () => {
   const full = Array.from({ length: MAX_ITEMS }, (_, i): ItemRecord =>
-    ({ id: i + 1, kind: i ? 'pickaxe' : 'gold', amount: i ? 1 : MAX_STACK - 1, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null }));
+    ({ id: i + 1, kind: i ? 'pickaxe' : 'gold', amount: i ? 1 : MAX_STACK - 1, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null }));
   const { sim, tick } = world({
     characters: [character(1, 'Ann')],
     items: [...full, onGround(500, 128, 128, 5)],

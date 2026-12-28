@@ -19,16 +19,17 @@ if (scenarios.length === 0) throw new Error(`Unknown scenario ${process.argv[3]}
 let passed = true;
 for (const { name, crowd } of scenarios) {
   console.log(`\n${name}: 300 bots and 20,000 items on the ground for ${minutes} minutes...`);
-  const { heapMb, ...result } = await runScenario({
-    name, crowd, bots: 300, items: 20_000, seconds: minutes * 60,
+  const { heapMb, tally, ...result } = await runScenario({
+    name, crowd, bots: 300, items: 20_000, busy: true, seconds: minutes * 60,
   });
   console.table(Object.fromEntries(Object.entries(result).map(
     ([key, value]) => [key, typeof value === 'number' ? Number(value.toFixed(2)) : value],
   )));
   console.log(`Memory in use, MB: ${heapMb.map((mb) => mb.toFixed(2)).join(' ')}`);
+  console.log('Done by the bots:', tally);
   passed &&= result.passed;
 }
 console.log(passed
   ? '\nPASSED'
-  : `\nFAILED: 95% of ticks must take under ${TICK_LIMIT_MS} ms, also during snapshots, with nobody\ndisconnected or misplaced`);
+  : `\nFAILED: 95% of ticks must take under ${TICK_LIMIT_MS} ms, also during snapshots, with nobody\ndisconnected or misplaced, and the bots must have done everything at least once`);
 process.exit(passed ? 0 : 1);

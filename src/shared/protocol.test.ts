@@ -24,9 +24,43 @@ test('a login may carry a choice, which must be complete', () => {
 test('work needs an item and a tile', () => {
   const use = { type: 'use', id: 3, x: 0, y: 255 };
   expect(parseClientMessage(JSON.stringify({ ...use, extra: 1 }))).toEqual(use);
+  expect(parseClientMessage(JSON.stringify({ ...use, type: 'repair' }))).toEqual({ ...use, type: 'repair' });
+  const parse = (message: object) => parseClientMessage(JSON.stringify(message));
+  expect(parse({ type: 'buy', kind: 'arrow', amount: 20 })).toEqual({ type: 'buy', kind: 'arrow', amount: 20 });
+  for (const bad of [{ kind: 'gold' }, { kind: 'toString' }, { amount: 0 }, { amount: 1.5 }, { amount: -1 }, { amount: 60_001 }, { kind: 'pickaxe' }]) {
+    expect(parse({ type: 'buy', kind: 'arrow', amount: 20, ...bad })).toBeNull();
+  }
+  expect(parse({ type: 'sell', id: 3, amount: 2 })).toEqual({ type: 'sell', id: 3, amount: 2 });
+  expect(parse({ type: 'sell', id: 3, amount: -2 })).toBeNull();
+  for (const good of [{ type: 'trade', id: 2 }, { type: 'offer', id: 2, amount: 0 }, { type: 'accept', version: 7 }, { type: 'cancel' }]) {
+    expect(parse({ ...good, extra: 1 })).toEqual(good);
+  }
+  for (const bad of [{ type: 'trade' }, { type: 'offer', id: 2, amount: -1 }, { type: 'offer', id: 2 }, { type: 'accept' }, { type: 'accept', version: '7' }]) {
+    expect(parse(bad)).toBeNull();
+  }
   expect(parseClientMessage('{"type":"stop","id":1}')).toEqual({ type: 'stop' });
   for (const bad of [{ id: 0 }, { x: -1 }, { y: 1.5 }, { x: null }]) {
     expect(parseClientMessage(JSON.stringify({ ...use, ...bad }))).toBeNull();
+  }
+});
+
+test('fighting and healing need little, but that must be right', () => {
+  const parse = (message: object) => parseClientMessage(JSON.stringify(message));
+  for (const good of [
+    { type: 'attack', id: -1 }, { type: 'attack', id: 2 }, { type: 'takeAll', id: 3 }, { type: 'bandage', id: 1 },
+    { type: 'answer', yes: false }, { type: 'healer' },
+  ]) expect(parse({ ...good, extra: 1 })).toEqual(good);
+  for (const bad of [
+    { type: 'attack' }, { type: 'attack', id: 0.5 }, { type: 'attack', id: '1' }, { type: 'attack', id: -(2 ** 40) },
+    { type: 'takeAll', id: -1 }, { type: 'bandage', id: 0 }, { type: 'answer' }, { type: 'answer', yes: 1 },
+  ]) expect(parse(bad)).toBeNull();
+});
+
+test('only known recipes can be asked for', () => {
+  const craft = { type: 'craft', kind: 'sword', x: 0, y: 255 };
+  expect(parseClientMessage(JSON.stringify({ ...craft, extra: 1 }))).toEqual(craft);
+  for (const bad of [{ kind: 'gold' }, { kind: 'toString' }, { kind: 3 }, { x: -1 }, { y: null }]) {
+    expect(parseClientMessage(JSON.stringify({ ...craft, ...bad }))).toBeNull();
   }
 });
 

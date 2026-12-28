@@ -2037,7 +2037,7 @@
    "image": "../public/placeholder/tiles/Misc C2_N.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "anvil",
    "properties": [
     {
      "name": "blocks",
@@ -2051,7 +2051,7 @@
    "image": "../public/placeholder/tiles/Misc C2_E.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "anvil",
    "properties": [
     {
      "name": "blocks",
@@ -2065,7 +2065,7 @@
    "image": "../public/placeholder/tiles/Misc C2_S.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "anvil",
    "properties": [
     {
      "name": "blocks",
@@ -2079,7 +2079,7 @@
    "image": "../public/placeholder/tiles/Misc C2_W.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "anvil",
    "properties": [
     {
      "name": "blocks",
@@ -2093,7 +2093,7 @@
    "image": "../public/placeholder/tiles/Misc C8_N.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "forge",
    "properties": [
     {
      "name": "blocks",
@@ -2107,7 +2107,7 @@
    "image": "../public/placeholder/tiles/Misc C8_E.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "forge",
    "properties": [
     {
      "name": "blocks",
@@ -2121,7 +2121,7 @@
    "image": "../public/placeholder/tiles/Misc C8_S.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "forge",
    "properties": [
     {
      "name": "blocks",
@@ -2135,7 +2135,7 @@
    "image": "../public/placeholder/tiles/Misc C8_W.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "forge",
    "properties": [
     {
      "name": "blocks",

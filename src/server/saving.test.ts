@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -7,12 +8,14 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { testMap } from '../shared/test-map.ts';
 import { ShardDatabase, WRITE_TIMEOUT_MS } from './database.ts';
+import { reportGold } from './gold.ts';
 import { SNAPSHOT_MS, Saver } from './saver.ts';
 import { GROUND_MS, type ItemRecord } from './items.ts';
 import { Simulation, type Changes, type CharacterRecord } from './simulation.ts';
 import { startShard } from './start-shard.ts';
 import { character, people } from './test-people.ts';
 import { createTestDatabase } from './test-database.ts';
+import { ANN, BOB, FOE, fightWorld, item, lair, told } from './test-fights.ts';
 
 const ORIGIN = 'http://game.test';
 let database: Awaited<ReturnType<typeof createTestDatabase>>;
@@ -35,7 +38,7 @@ afterEach(async () => {
 /** Saves Ann, who has one of everything, before a server starts. */
 async function seedAnn(): Promise<void> {
   const seeding = await ShardDatabase.open(database.url);
-  await seeding.save({ time: 0, ...people(['Ann']), removedItems: [] });
+  await seeding.save({ time: 0, ...people(['Ann']), removedItems: [], gold: [] });
   await seeding.close();
 }
 
@@ -56,7 +59,7 @@ async function play(port: number, name: string) {
 }
 
 const saved = async () => (await other.query<CharacterRecord>(
-  'SELECT id, name, tint, x, y, z, direction, template, skills, attributes FROM characters ORDER BY id',
+  'SELECT id, name, tint, x, y, z, direction, template, skills, attributes, health FROM characters ORDER BY id',
 )).rows;
 
 test('a crash can cost at most a minute', () => {
@@ -91,7 +94,17 @@ async function killWalkers(beforeKill: (x: () => number) => Promise<void>): Prom
 }
 
 test('after a forced kill, everyone is back at one shared, recent moment', async () => {
-  const last = await killWalkers(() => sleep(1_000));
+  // Carl and Dora swap these, so a trade that was saved half done would give both to one of them.
+  const swapped = async () => (await savedItems()).filter(({ id }) => id === 201 || id === 202).map(({ owner }) => owner).join();
+  const seen = new Set<string>();
+  const last = await killWalkers(async () => {
+    for (let i = 0; i < 50; i++) {
+      seen.add(await swapped());
+      await sleep(20);
+    }
+  });
+  expect([...seen].sort()).toEqual(['3,4', '4,3']); // so trades were made, and saved
+  expect(seen).toContain(await swapped());
   const [ann, bob] = await saved();
   expect(ann!.x).toBe(bob!.x);
   expect(ann!.x).toBeLessThanOrEqual(last + 1); // the final report may not have arrived
@@ -99,7 +112,12 @@ test('after a forced kill, everyone is back at one shared, recent moment', async
   const items = await savedItems();
   const total = (kind: string) => items.filter((item) => item.kind === kind)
     .reduce((sum, { amount }) => sum + amount, 0);
-  expect([total('gold'), total('bag'), total('sword')]).toEqual([200, 4, 2]);
+  expect([total('bag'), total('sword')]).toEqual([4, 2]);
+  const gold = await reportGold(other);
+  expect(gold.existing).toBe(total('gold'));
+  expect(gold.logged).toBe(gold.existing);
+  expect(gold.reasons.map(({ reason }) => reason)).toEqual(['purchase', 'sale', 'start', 'vanished']);
+  expect(gold.reasons[0]!.destroyed).toBeGreaterThan(50);
   expect(items.find(({ id }) => id === 7)).toMatchObject({ bag: 5, owner: null }); // still in the bag
   expect(items.length).toBeGreaterThan(20); // the trail
 }, 15_000);
@@ -200,7 +218,7 @@ test('a character whose tile was built over is moved to the starting area', asyn
 });
 
 const savedItems = async () => (await other.query<ItemRecord>(
-  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires FROM items ORDER BY id',
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, corpse FROM items ORDER BY id',
 )).rows;
 
 test('items stay where they were after a restart, and their time on the ground carries on', async () => {
@@ -358,4 +376,129 @@ test('areas stay used and carry on regrowing after a restart, also when a write 
   };
   expect(why(9_000_100)).toMatchObject({ type: 'rest', reason: 'empty' });
   expect(why(9_000_000 + 5 * 60_000)).toMatchObject({ type: 'work' });
+});
+
+test('an exceptional item still names its maker after a restart', async () => {
+  const map = testMap({ sources: [[129, 128, 'anvil']] });
+  const first = await ShardDatabase.open(database.url);
+  const sim = new Simulation({ random: () => 0, map, ...await first.load() });
+  const ann = sim.join('Ann', { tint: 77, template: 'smith' });
+  sim.tick(0);
+  const changes = sim.takeChanges();
+  const log = { ...changes.items[0]!, id: 50, kind: 'log' as const, amount: 2 };
+  await first.save({ ...changes, items: [...changes.items, log] });
+  const again = new Simulation({ random: () => 0, map, ...await first.load() });
+  again.join('Ann');
+  again.craft(ann, 'pickaxe', { x: 129, y: 128 });
+  for (let now = 0; now < 3_000; now += 100) again.tick(now);
+  const saver = new Saver(again, first);
+  expect(await saver.finish()).toBe(true);
+  await first.close();
+
+  const second = await ShardDatabase.open(database.url);
+  const { items } = await second.load();
+  await second.close();
+  expect(items.filter(({ kind }) => kind === 'pickaxe').map(({ maker }) => maker).sort()).toEqual(['Ann', null]);
+  expect(items.find(({ kind }) => kind === 'ingot')).toMatchObject({ amount: 4, maker: null });
+  expect(items.some(({ kind }) => kind === 'log')).toBe(false);
+});
+
+test('wear and the maximum survive a restart, and older items count as new', async () => {
+  const map = testMap({ sources: [[129, 128, 'rock']] });
+  const first = await ShardDatabase.open(database.url);
+  const sim = new Simulation({ random: () => 0, map, ...await first.load() });
+  const ann = sim.join('Ann', { tint: 77, template: 'smith' });
+  const PICKAXE = 2, AXE = 3; // after the gold
+  sim.use(ann, PICKAXE, { x: 129, y: 128 });
+  for (let now = 0; now < 7_000; now += 100) sim.tick(now);
+  const changes = sim.takeChanges();
+  const pickaxe = changes.items.find(({ id }) => id === PICKAXE)!;
+  expect(pickaxe).toMatchObject({ durability: 147, maximum: 150 });
+  await first.save({
+    ...changes,
+    items: changes.items.map((item) => (item.id === PICKAXE ? { ...item, maximum: 148 }
+      : item.id === AXE ? { ...item, durability: null, maximum: null } : item)),
+  });
+  await first.close();
+
+  const second = await ShardDatabase.open(database.url);
+  const world = await second.load();
+  await second.close();
+  expect(world.items.find(({ id }) => id === PICKAXE)).toMatchObject({ durability: 147, maximum: 148 });
+  const again = new Simulation({ random: () => 0, map, ...world });
+  again.join('Ann');
+  const items = again.tick(0).flatMap(({ message }) => (message.type === 'items' ? message.items : []));
+  expect(items.find(({ id }) => id === PICKAXE)).toMatchObject({ durability: 147, maximum: 148 });
+  expect(items.find(({ id }) => id === AXE)).toMatchObject({ durability: 150, maximum: 150 });
+});
+
+test('a snapshot that has to be tried again logs its gold once', async () => {
+  const shard = await ShardDatabase.open(database.url);
+  const sim = new Simulation({ random: () => 0, map: testMap(), ...await shard.load() });
+  sim.join('Ann', { tint: 1, template: 'smith' });
+  let attempts = 0;
+  const saver = new Saver(sim, {
+    save: async (changes) => {
+      if (++attempts === 1) throw new Error('The database is away');
+      if (attempts === 2) sim.join('Bob', { tint: 1, template: 'smith' }); // while the first is being written
+      await shard.save(changes);
+    },
+  }, 20);
+  await expect.poll(() => attempts).toBeGreaterThan(3);
+  expect(await saver.finish()).toBe(true);
+  await shard.close();
+  expect(await reportGold(other)).toEqual({
+    reasons: [{ reason: 'start', created: 200, destroyed: 0 }], logged: 200, existing: 200,
+  });
+});
+
+test('gold from before the log is entered in it once', async () => {
+  await seedAnn();
+  const migration = await readFile(new URL('../../migrations/008-gold-log.sql', import.meta.url), 'utf8');
+  await other.query('DROP TABLE gold_log');
+  await other.query(migration);
+  expect(await reportGold(other)).toEqual({
+    reasons: [{ reason: 'before the log', created: 100, destroyed: 0 }], logged: 100, existing: 100,
+  });
+});
+
+test('ghosts, corpses, what is in them, whose they are and how long they last survive a restart', async () => {
+  const w = fightWorld({
+    items: [item(1, 'bow', { slot: 'right' }), item(4, 'arrow', { amount: 500 }), item(5, 'armour', { slot: 'body' }), item(2, 'bag', { owner: BOB }), item(3, 'gold', { owner: null, bag: 2, amount: 40 })],
+    change: ([ann, bob]) => {
+      ann!.x = 139;
+      Object.assign(ann!.skills, { archery: 1_000, tactics: 1_000 });
+      bob!.health = 1;
+    },
+    map: { spawnAreas: [lair()] },
+  });
+  // The monster notices only Bob, who cannot take a blow. Ann shoots it from afar.
+  for (let i = 0; i < 2_000 && w.corpses().length < 2; i++) {
+    if (w.corpses().length === 1) w.do(ANN, { type: 'attack', id: FOE });
+    w.run();
+  }
+  expect(w.saved.get(BOB)!.health).toBe(0);
+  const known = { items: [...w.known.values()], characters: [...w.saved.values()] };
+  expect(known.items.filter(({ kind }) => kind === 'corpse').map(({ corpse }) => corpse!.of).sort()).toEqual(['person', 'skeleton']);
+  const first = await ShardDatabase.open(database.url);
+  await first.save({ time: w.now, ...known, resources: [], removedItems: [], gold: [] });
+  await first.close();
+
+  const second = await ShardDatabase.open(database.url);
+  const world = await second.load();
+  await second.close();
+  const byId = <T extends { id: number }>(records: T[]) => records.toSorted((a, b) => a.id - b.id);
+  expect(byId(world.items)).toEqual(byId(known.items));
+  expect(byId(world.characters)).toEqual(byId(known.characters));
+
+  const sim = new Simulation({ random: () => 0.5, map: testMap(), ...world });
+  const bob = sim.join('Bob');
+  const messages = sim.tick(0);
+  const mine = world.items.find(({ corpse }) => corpse?.owner === bob && corpse.of === 'person')!;
+  expect(told(messages, bob, 'health')[0]!.health).toBe(0);
+  expect(told(messages, bob, 'remains')).toEqual([{ type: 'remains', at: { x: mine.x, y: mine.y }, left: mine.expires! - world.time }]);
+  // Still only for Ann, for as long as before.
+  const slain = world.items.find(({ corpse }) => corpse?.of === 'skeleton')!;
+  expect(slain.corpse).toMatchObject({ owner: ANN, heir: 'Ann' });
+  expect(slain.corpse!.until! - world.time).toBeGreaterThan(110_000);
 });

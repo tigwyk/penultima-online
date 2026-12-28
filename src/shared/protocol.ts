@@ -1,6 +1,9 @@
+import { RECIPES, type Craftable } from './crafting.ts';
+import type { MonsterKind } from './monsters.ts';
 import {
-  ITEM_SIZE, MAX_STACK, PACK_SIZE, type Destination, type ItemView,
+  ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Destination, type ItemKind, type ItemView, type Offer,
 } from './items.ts';
+import { isWare, type Ware } from './shop.ts';
 import type { Attribute, Sheet, Skill } from './skills.ts';
 import { TEMPLATES, type Choice, type Template } from './templates.ts';
 import type { Direction, Point, Position } from './tiles.ts';
@@ -23,26 +26,107 @@ export type ClientMessage =
   | { type: 'close'; id: number }
   /** Works on a tile with a tool, again and again, until something ends it. Any step does. */
   | { type: 'use'; id: number; x: number; y: number }
+  /** Makes one thing at the anvil on a tile. Like other work, any step ends it. */
+  | { type: 'craft'; kind: Craftable; x: number; y: number }
+  /** Repairs an item the character carries or wears, likewise. */
+  | { type: 'repair'; id: number; x: number; y: number }
+  /** From the shopkeeper, for gold in the backpack. Things that do not stack go one at a time. */
+  | { type: 'buy'; kind: Ware; amount: number }
+  /** To the shopkeeper: some or all of an item directly in the backpack. */
+  | { type: 'sell'; id: number; amount: number }
+  /** Asks someone to trade, or says yes to whoever asked. */
+  | { type: 'trade'; id: number }
+  /** Offers so many of an item in the open trade, instead of any offered before. None takes it back. */
+  | { type: 'offer'; id: number; amount: number }
+  /** Agrees to the offers as they were in this version. If they have changed since, it means nothing. */
+  | { type: 'accept'; version: number }
+  /** Ends the trade, or says no to whoever asked. */
+  | { type: 'cancel' }
+  /** Fights a monster until it is dead or out of sight, or something else begins. */
+  | { type: 'attack'; id: number }
+  /** Takes whatever fits out of a corpse. */
+  | { type: 'takeAll'; id: number }
+  /** Puts a bandage on a character, which may be the sender's own. */
+  | { type: 'bandage'; id: number }
+  /** Whether a ghost lets the one who asked bring it back. */
+  | { type: 'answer'; yes: boolean }
+  /** Asks the healer for life. */
+  | { type: 'healer' }
+  /** Ends work and a fight. */
   | { type: 'stop' };
 
-/** Why a move did not happen. */
-export type Refusal = 'gone' | 'far' | 'full' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable';
+/** Why something the player asked for did not happen. */
+export type Refusal = 'gone' | 'far' | 'full' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'poor' | 'unwanted'
+  | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
+  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled';
 
 /** Why work did not begin or did not go on. */
-export type Hindrance = 'tool' | 'target' | 'far' | 'empty' | 'heavy';
+export type Hindrance = 'tool' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'
+  | 'unrepairable' | 'spent' | 'whole' | 'locked';
+
+/** One side of a trade. */
+export interface TradeSide {
+  offers: Offer[];
+  accepted: boolean;
+}
+/** How a trade ended. Only `done` moved anything. */
+export type TradeEnd = 'done' | 'declined' | 'cancelled' | 'far' | 'left' | 'died';
+/** Why a bandage came to nothing. */
+export type HealingEnd = 'hurt' | 'far' | 'declined' | 'silent' | 'bandage' | 'left';
 
 export type ServerMessage =
   /** The login needs a choice. `tint` is the present one of a character who exists already. */
   | { type: 'choose'; tint: number | null }
   /** `tint` is a hue in degrees. */
   | ({ type: 'welcome'; id: number; name: string; tint: number; direction: Direction } & Position)
-  | ({ type: 'enter'; id: number; name: string; tint: number; direction: Direction; working: boolean } & Position)
-  | { type: 'leave'; id: number }
+  /** Monsters have negative ids, so they never equal those of characters. */
+  | ({
+    type: 'enter'; id: number; name: string; tint: number; direction: Direction; working: boolean;
+    monster?: MonsterKind; ghost?: boolean;
+  } & Position)
+  /** A monster that died leaves in its own way. */
+  | { type: 'leave'; id: number; died?: boolean }
   | ({ type: 'step'; id: number; direction: Direction; run: boolean } & Position)
   /** Someone in view, or the receiver, began to work, facing this way. */
   | { type: 'work'; id: number; direction: Direction }
   /** And stopped, or could not begin. Only the worker is told why, unless it chose to. */
   | { type: 'rest'; id: number; reason?: Hindrance }
+  /** The health of the receiver, or of what it is fighting. */
+  | { type: 'health'; id: number; health: number; maximum: number }
+  /** What the receiver fights now, if anything. */
+  | { type: 'target'; id: number | null }
+  /** Someone struck or shot at someone, facing this way. Without damage, it missed. */
+  | { type: 'swing'; id: number; direction: Direction; target: number; damage: number; shot: boolean }
+  /** The receiver holds a bow but has no arrows in its backpack. */
+  | { type: 'noArrows' }
+  /** Someone in view, or the receiver, died here or returned to life. */
+  | { type: 'ghost'; id: number; ghost: boolean }
+  /** Where the receiver's own corpse lies with its belongings, for how long still, or null when there is none. */
+  | { type: 'remains'; at: Point | null; left: number }
+  /** The healer has nothing to do for the receiver, who is alive. */
+  | { type: 'well' }
+  /** Someone puts a bandage on someone, perhaps itself. */
+  | { type: 'healing'; id: number; patient: number }
+  /** That worked, and gave back so much health, or failed when it is 0. */
+  | { type: 'healed'; id: number; patient: number; amount: number }
+  /** The receiver's bandage came to nothing. */
+  | { type: 'healingEnded'; reason: HealingEnd }
+  /** Someone wants to bring the receiver back to life, or null when that is over. */
+  | { type: 'offerLife'; name: string | null }
+  /** How the receiver's attempt to make this ended. A failure costs half the materials. */
+  | { type: 'made'; kind: ItemKind; result: 'failed' | 'ordinary' | 'exceptional' }
+  /** How the receiver's repair ended. Either way the maximum is lower than before. */
+  | { type: 'repaired'; kind: ItemKind; success: boolean }
+  /** An item of the receiver is nearly worn out, or was destroyed. */
+  | { type: 'wear'; kind: ItemKind; broken: boolean }
+  /** The receiver bought or sold this for so much gold in all. */
+  | { type: 'bought' | 'sold'; kind: ItemKind; amount: number; gold: number }
+  /** The receiver's trade as it is now: sent when it is asked for, when it opens and after every change. */
+  | {
+    type: 'trade'; id: number; name: string; state: 'asking' | 'asked' | 'open';
+    version: number; yours: TradeSide; theirs: TradeSide;
+  }
+  | { type: 'tradeEnded'; reason: TradeEnd }
   /** Also sent to the speaker, so everyone sees the same. */
   | { type: 'say'; id: number; text: string }
   /** The receiver spoke too often, and nobody heard the last thing said. */
@@ -61,8 +145,8 @@ export type ServerMessage =
   | { type: 'risen'; what: Skill | Attribute; value: number }
   /** What the receiver carries and could carry, in hundredths of a stone. */
   | { type: 'load'; weight: number; limit: number }
-  /** Every `move` is answered by this or, when it worked, by `load`. */
-  | { type: 'refused'; reason: Refusal }
+  /** Every `move`, `buy` and `sell` is answered by this or, when it worked, by `load`. */
+  | { type: 'refused'; reason: Refusal; /** Until it would be possible. */ seconds?: number }
   /** The receiver's own character is here, whatever its client predicted. */
   | ({ type: 'correct'; epoch: number; direction: Direction } & Position);
 
@@ -125,14 +209,40 @@ export function parseClientMessage(text: string): ClientMessage | null {
     return isWhole(id, 1, MAX_ID) && isWhole(amount, 1, MAX_STACK) && to
       ? { type: 'move', id, amount, to } : null;
   }
-  if (message.type === 'open' || message.type === 'close') {
+  if (message.type === 'open' || message.type === 'close' || message.type === 'takeAll' || message.type === 'bandage') {
     return isWhole(message.id, 1, MAX_ID) ? { type: message.type, id: message.id } : null;
   }
-  if (message.type === 'use') {
+  if (message.type === 'use' || message.type === 'repair') {
     const { id, x, y } = message;
     return isWhole(id, 1, MAX_ID) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)
-      ? { type: 'use', id, x, y } : null;
+      ? { type: message.type, id, x, y } : null;
   }
+  if (message.type === 'craft') {
+    const { kind, x, y } = message;
+    return typeof kind === 'string' && Object.hasOwn(RECIPES, kind) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)
+      ? { type: 'craft', kind: kind as Craftable, x, y } : null;
+  }
+  if (message.type === 'buy') {
+    const { kind, amount } = message;
+    return typeof kind === 'string' && isWare(kind) && isWhole(amount, 1, kindOf({ kind }).stacks ? MAX_STACK : 1)
+      ? { type: 'buy', kind, amount } : null;
+  }
+  if (message.type === 'sell') {
+    const { id, amount } = message;
+    return isWhole(id, 1, MAX_ID) && isWhole(amount, 1, MAX_STACK) ? { type: 'sell', id, amount } : null;
+  }
+  if (message.type === 'trade') return isWhole(message.id, 1, MAX_ID) ? { type: 'trade', id: message.id } : null;
+  if (message.type === 'offer') {
+    const { id, amount } = message;
+    return isWhole(id, 1, MAX_ID) && isWhole(amount, 0, MAX_STACK) ? { type: 'offer', id, amount } : null;
+  }
+  if (message.type === 'accept') {
+    return isWhole(message.version, 1, Number.MAX_SAFE_INTEGER) ? { type: 'accept', version: message.version } : null;
+  }
+  if (message.type === 'cancel') return { type: 'cancel' };
+  if (message.type === 'attack') return isWhole(message.id, -MAX_ID, MAX_ID) ? { type: 'attack', id: message.id } : null;
+  if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
+  if (message.type === 'healer') return { type: 'healer' };
   if (message.type === 'stop') return { type: 'stop' };
   return null;
 }

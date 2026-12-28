@@ -59,13 +59,13 @@ async function run(kind: 'normal' | 'kill'): Promise<boolean> {
   const players = new Players();
   let second: Awaited<ReturnType<typeof startServer>> | undefined;
   try {
-    await players.join(first.port, homes, map, false);
+    await players.join(first.port, homes, map, { restless: false });
     const { bots } = players;
     // Where each bot was, and from when.
     const history = bots.map((bot, i) => {
       const witness = bots[witnessOf(i)]!;
       const seen = witness.neighbours.get(bot.id);
-      if (!seen) throw new Error(`Nobody sees ${botName(i)}`);
+      if (!seen) throw new Error(`Nobody sees ${botName(i)}: ${bot.state}; its witness: ${witness.state}`);
       return [{ ...seen, at: performance.now() }];
     });
     for (const [i, bot] of bots.entries()) {

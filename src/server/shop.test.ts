@@ -1,0 +1,186 @@
+import { expect, test } from 'vitest';
+import { RECIPES, materialsOf, type Craftable } from '../shared/crafting.ts';
+import { ITEM_KINDS, MAX_ITEMS, MAX_STACK, kindOf, newDurability, type ItemKind } from '../shared/items.ts';
+import type { ServerMessage } from '../shared/protocol.ts';
+import { LOTS, SELLS, SHOP_REACH, isWare, offerFor, type Ware } from '../shared/shop.ts';
+import { testMap } from '../shared/test-map.ts';
+import { EDGE } from '../shared/world.ts';
+import { GROUND_MS, type GoldRecord, type ItemRecord } from './items.ts';
+import { Simulation, TICK_MS } from './simulation.ts';
+import { character } from './test-people.ts';
+
+const KEEPER = { x: 130, y: 128 };
+const KINDS = Object.keys(ITEM_KINDS) as ItemKind[];
+
+const item = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {}): ItemRecord => ({
+  id, kind, amount: 1, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null,
+  maker: null, durability: null, maximum: null, ...change,
+});
+
+function world(items: ItemRecord[], map = testMap({ shopkeeper: KEEPER }), random = Math.random) {
+  const sim = new Simulation({ random, map, characters: [character(1, 'Ann'), character(2, 'Bob')], items });
+  sim.join('Ann');
+  sim.join('Bob');
+  const known = new Map(items.map((record) => [record.id, record]));
+  const log: GoldRecord[] = [];
+  let now = 0;
+  const run = (ms = TICK_MS): ServerMessage[] => {
+    const messages = sim.tick(now += ms).filter(({ to }) => to === 1).map(({ message }) => message);
+    const changes = sim.takeChanges();
+    for (const record of changes.items) known.set(record.id, record);
+    for (const id of changes.removedItems) known.delete(id);
+    log.push(...changes.gold);
+    return messages;
+  };
+  run();
+  const count = (kind: ItemKind) => [...known.values()].filter((record) => record.kind === kind)
+    .reduce((sum, { amount }) => sum + amount, 0);
+  const contents = () => structuredClone([...known.values()]);
+  /** The answer to one purchase or sale, without news about items and weight. */
+  const buy = (kind: Ware, amount = 1) => { sim.buy(1, kind, amount); return answers(run()); };
+  const sell = (id: number, amount = 1) => { sim.sell(1, id, amount); return answers(run()); };
+  return { sim, run, known, log, count, contents, buy, sell };
+}
+
+const answers = (messages: ServerMessage[]) =>
+  messages.filter(({ type }) => ['bought', 'sold', 'refused'].includes(type));
+const refused = (reason: string) => [{ type: 'refused', reason }];
+const sum = (log: GoldRecord[]) => log.reduce((total, { amount }) => total + amount, 0);
+
+test('gold and goods change hands together, and the log says who, why and how much', () => {
+  const { buy, sell, count, log } = world([item(1, 'gold', { amount: 100 }), item(2, 'ingot', { amount: 8 })]);
+  expect(buy('pickaxe')).toEqual([{ type: 'bought', kind: 'pickaxe', amount: 1, gold: 50 }]);
+  expect(buy('arrow', 246)).toEqual([{ type: 'bought', kind: 'arrow', amount: 246, gold: 50 }]); // the last coin, for one of five
+  expect([count('gold'), count('pickaxe'), count('arrow')]).toEqual([0, 1, 246]);
+  expect(sell(2, 3)).toEqual([{ type: 'sold', kind: 'ingot', amount: 3, gold: 9 }]);
+  expect(sell(2, 5)).toEqual([{ type: 'sold', kind: 'ingot', amount: 5, gold: 15 }]);
+  expect([count('gold'), count('ingot')]).toEqual([24, 0]);
+  expect(log.map(({ who, reason, amount }) => [who, reason, amount])).toEqual([
+    [1, 'purchase', -50], [1, 'purchase', -50], [1, 'sale', 9], [1, 'sale', 15],
+  ]);
+});
+
+test('what cannot be bought or sold changes nothing and says why', () => {
+  const { sim, run, buy, sell, contents, log } = world([
+    item(1, 'gold', { amount: 49 }), item(2, 'arrow', { amount: 5 }), item(3, 'ore', { amount: 4 }),
+    item(4, 'sword', { slot: 'right' }), item(5, 'bag'), item(6, 'ore', { bag: 5, owner: null }),
+    item(7, 'ore', { owner: 2 }), item(8, 'ore', { owner: null, x: 128, y: 128, expires: 1e9 }),
+    item(9, 'gold', { amount: 500, bag: 5, owner: null }), // does not count, or the window would be wrong
+  ]);
+  const before = contents();
+  expect(buy('pickaxe')).toEqual(refused('poor'));
+  expect(buy('arrow', 246)).toEqual(refused('poor'));
+  expect(sell(2)).toEqual(refused('unwanted'));
+  expect(sell(1)).toEqual(refused('unwanted'));
+  expect(sell(5)).toEqual(refused('unwanted'));
+  for (const id of [4, 6, 7, 8, 99]) expect(sell(id)).toEqual(refused('gone'));
+  expect(sell(3, 5)).toEqual(refused('gone'));
+  sim.sell(1, 3, 4);
+  sim.sell(1, 3, 4); // twice in one tick
+  expect(answers(run()).map(({ type }) => type)).toEqual(['sold', 'refused']);
+  expect(contents().filter(({ id }) => id !== 1 && id !== 3)).toEqual(before.filter(({ id }) => id !== 1 && id !== 3));
+  expect(sum(log)).toBe(4);
+});
+
+test('a full backpack only takes what stacks or what fits where something left', () => {
+  const full = (gold: number, others: ItemKind = 'bag') => [
+    item(1, 'gold', { amount: gold }), item(2, 'ore', { amount: 2 }),
+    ...Array.from({ length: MAX_ITEMS - 2 }, (_, i) => item(3 + i, others)),
+  ];
+  const { buy, contents } = world(full(51));
+  const before = contents();
+  expect(buy('pickaxe')).toEqual(refused('full'));
+  expect(contents()).toEqual(before);
+  expect(world(full(50)).buy('pickaxe')).toMatchObject([{ type: 'bought' }]); // where the gold was
+
+  // More gold than fits on the stack needs a place of its own.
+  const rich = world(full(MAX_STACK));
+  expect(rich.sell(2, 1)).toEqual(refused('full'));
+  expect(rich.sell(2, 2)).toMatchObject([{ type: 'sold', gold: 2 }]); // where the ore was
+  expect(rich.count('gold')).toBe(MAX_STACK + 2);
+  expect(world([item(1, 'ingot', { amount: MAX_STACK })]).sell(1, MAX_STACK)).toEqual(refused('full'));
+});
+
+test('the shopkeeper trades within three steps, and not through a wall', () => {
+  const { sim, run, buy } = world([item(1, 'gold', { amount: 100 })]);
+  sim.step(1, 5, true, 0);
+  run(1_000);
+  expect(buy('arrow')).toMatchObject([{ type: 'bought' }]);
+  sim.step(1, 5, true, 0);
+  run(1_000);
+  expect(KEEPER.x - 126).toBe(SHOP_REACH + 1);
+  expect(buy('arrow')).toEqual(refused('far'));
+  const walls = Array.from({ length: 9 }, (_, i): [number, number, number] => [129, 124 + i, EDGE.W]);
+  expect(world([item(1, 'gold', { amount: 9 })], testMap({ shopkeeper: KEEPER, walls })).buy('arrow')).toEqual(refused('far'));
+  expect(world([item(1, 'gold', { amount: 9 })], testMap()).buy('arrow')).toEqual(refused('far'));
+});
+
+test('a worn thing is worth less and an exceptional one more, but never nothing', () => {
+  const at = (durability: number) => offerFor({ kind: 'pickaxe', durability });
+  expect([at(225), at(150), at(75), at(1)]).toEqual([22, 15, 7, 1]);
+});
+
+test('there is no way to earn gold from the shop alone', () => {
+  /** The least gold for which the shop provides one, bought or made without ever failing. */
+  const cost = (kind: ItemKind): number => Math.min(
+    isWare(kind) ? SELLS[kind] / (LOTS[kind] ?? 1) : Infinity,
+    kind in RECIPES ? materialsOf(kind as Craftable).reduce((total, [material, amount]) => total + cost(material) * amount, 0) : Infinity,
+    kind === 'ingot' ? 2 * cost('ore') : Infinity,
+  );
+  for (const kind of KINDS) {
+    const best = offerFor({ kind, durability: newDurability(kind, true) });
+    if (best !== null) expect(best, kind).toBeLessThan(cost(kind));
+  }
+  // And in the world: buy everything it sells, and sell all of it again.
+  const { buy, sell, known, count } = world([item(1, 'gold', { amount: 10_000 })]);
+  for (const ware of Object.keys(SELLS) as Ware[]) {
+    const before = count('gold');
+    buy(ware, kindOf({ kind: ware }).stacks ? 10 : 1);
+    const bought = [...known.values()].find(({ kind }) => kind === ware)!;
+    sell(bought.id, bought.amount);
+    expect(count('gold'), ware).toBeLessThan(before);
+  }
+});
+
+test('crafting pays more than selling the materials', () => {
+  for (const kind of Object.keys(RECIPES) as Craftable[]) {
+    const materials = materialsOf(kind).reduce((total, [material, amount]) => total + offerFor({ kind: material })! * amount, 0);
+    expect(offerFor({ kind }), kind).toBeGreaterThan(materials);
+  }
+});
+
+test('after thousands of random deals, drops and vanishings, the log agrees with the gold in the world', () => {
+  let seed = 5;
+  const random = () => {
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647;
+  };
+  const pick = <T>(from: T[]): T => from[Math.floor(random() * from.length)]!;
+  const start = [
+    item(1, 'gold', { amount: 5_000 }), item(2, 'ore', { amount: 30_000 }), item(3, 'ingot', { amount: 3_000, owner: 2 }),
+    item(4, 'gold', { amount: 700, owner: 2 }), item(5, 'bag'), item(6, 'gold', { amount: 60, owner: null, bag: 5 }),
+  ];
+  const { sim, run, known, log, count } = world(start, testMap({ shopkeeper: KEEPER }), random);
+  const before = 5_760;
+  const spot = () => ({ in: 'ground' as const, x: 127 + Math.floor(random() * 3), y: 128 });
+  for (let i = 0; i < 6_000; i++) {
+    const who = random() < 0.5 ? 1 : 2;
+    const thing = pick([...known.values()]);
+    const amount = 1 + Math.floor(random() * Math.min(thing.amount, 200));
+    const bag = pick([...known.values()].filter(({ kind }) => kind === 'bag').concat(thing));
+    const ware = pick(Object.keys(SELLS) as Ware[]);
+    switch (Math.floor(random() * 6)) {
+      case 0: sim.buy(who, ware, kindOf({ kind: ware }).stacks ? amount : 1); break;
+      case 1: case 2: sim.sell(who, thing.id, amount); break;
+      case 3: sim.move(who, thing.id, amount, spot()); break;
+      case 4: sim.move(who, thing.id, amount, { in: 'pack', at: null }); break;
+      default: sim.move(who, thing.id, amount, { in: 'bag', id: bag.id, at: null });
+    }
+    run(random() < 0.01 ? GROUND_MS / 2 : TICK_MS);
+    expect(before + sum(log)).toBe(count('gold'));
+  }
+  const reasons = new Map<string, number>();
+  for (const { reason } of log) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  expect([...reasons.keys()].sort()).toEqual(['purchase', 'sale', 'vanished']);
+  expect(Math.min(...reasons.values())).toBeGreaterThan(20); // the test did what it is for
+});

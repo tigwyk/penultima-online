@@ -110,7 +110,7 @@ function drawStandIn(context: CanvasRenderingContext2D, { kind, walls }: Tile): 
     for (const [edge, a, b] of sides) {
       if (walls & edge) shape([[...a], [...b], [b[0], b[1] - 100], [a[0], a[1] - 100]]);
     }
-  } else if (kind === 'tree' || kind === 'rock' || kind === 'prop') {
+  } else if (kind === 'tree' || kind === 'rock' || kind === 'prop' || kind === 'forge' || kind === 'anvil') {
     const height = kind === 'tree' ? 170 : 50;
     context.beginPath();
     context.ellipse(x, y - height / 2 + 10, 32, height / 2, 0, 0, Math.PI * 2);

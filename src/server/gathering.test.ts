@@ -17,7 +17,7 @@ const SE = 1 as Direction;
 const NW = 5 as Direction;
 
 const item = (id: number, change: Partial<ItemRecord>): ItemRecord => ({
-  id, kind: 'pickaxe', amount: 1, owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, ...change,
+  id, kind: 'pickaxe', amount: 1, owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null, ...change,
 });
 
 /** Ann and Bob at (128, 128), each with a pickaxe and an axe: items 1 and 2, and 3 and 4. Every attempt succeeds. */

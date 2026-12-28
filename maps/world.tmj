@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 6,
+ "nextobjectid": 19,
  "tilesets": [
   {
    "firstgid": 1,
@@ -2212,6 +2212,28 @@
     },
     {
      "id": 5,
+     "name": "shopkeeper",
+     "type": "shopkeeper",
+     "rotation": 0,
+     "visible": true,
+     "x": 8896,
+     "y": 8448,
+     "width": 64,
+     "height": 64
+    },
+    {
+     "id": 6,
+     "name": "healer",
+     "type": "healer",
+     "rotation": 0,
+     "visible": true,
+     "x": 8896,
+     "y": 7616,
+     "width": 64,
+     "height": 64
+    },
+    {
+     "id": 7,
      "name": "arrivals",
      "type": "spawn",
      "rotation": 0,
@@ -2220,6 +2242,204 @@
      "y": 8256,
      "width": 448,
      "height": 256
+    },
+    {
+     "id": 8,
+     "name": "skeleton",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 3072,
+     "y": 6144,
+     "width": 2048,
+     "height": 2048,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 10
+      }
+     ]
+    },
+    {
+     "id": 9,
+     "name": "skeleton",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 2048,
+     "y": 3072,
+     "width": 2048,
+     "height": 2048,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 10
+      }
+     ]
+    },
+    {
+     "id": 10,
+     "name": "skeleton",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 8192,
+     "y": 2560,
+     "width": 2048,
+     "height": 2048,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 10
+      }
+     ]
+    },
+    {
+     "id": 11,
+     "name": "skeleton",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 9728,
+     "y": 0,
+     "width": 2048,
+     "height": 2048,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 10
+      }
+     ]
+    },
+    {
+     "id": 12,
+     "name": "skeleton",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 11264,
+     "y": 6144,
+     "width": 2048,
+     "height": 2048,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 10
+      }
+     ]
+    },
+    {
+     "id": 13,
+     "name": "skeleton",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 12288,
+     "y": 10752,
+     "width": 2048,
+     "height": 2048,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 10
+      }
+     ]
+    },
+    {
+     "id": 14,
+     "name": "skeleton",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 7168,
+     "y": 11264,
+     "width": 2048,
+     "height": 2048,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 10
+      }
+     ]
+    },
+    {
+     "id": 15,
+     "name": "skeleton",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 4096,
+     "y": 11264,
+     "width": 2048,
+     "height": 2048,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 10
+      }
+     ]
+    },
+    {
+     "id": 16,
+     "name": "knight",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 256,
+     "y": 512,
+     "width": 1536,
+     "height": 1536,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 5
+      }
+     ]
+    },
+    {
+     "id": 17,
+     "name": "knight",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 14592,
+     "y": 512,
+     "width": 1536,
+     "height": 1536,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 5
+      }
+     ]
+    },
+    {
+     "id": 18,
+     "name": "knight",
+     "type": "monsters",
+     "rotation": 0,
+     "visible": true,
+     "x": 14592,
+     "y": 14592,
+     "width": 1536,
+     "height": 1536,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 5
+      }
+     ]
     }
    ]
   }

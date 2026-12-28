@@ -60,9 +60,12 @@ export function attempt(
 ): { success: boolean; risen: (Skill | Attribute)[] } {
   const chance = successChance(skills[skill], task);
   const success = random() < chance;
-  const risen: (Skill | Attribute)[] = [];
-  if (chance === 0 || chance === 1) return { success, risen };
+  return { success, risen: chance === 0 || chance === 1 ? [] : learn({ skills, attributes }, skill, random) };
+}
 
+/** What using a skill once raises in the sheet, whatever came of it. */
+export function learn({ skills, attributes }: Sheet, skill: Skill, random: () => number): (Skill | Attribute)[] {
+  const risen: (Skill | Attribute)[] = [];
   const skillGain = Math.max(LEAST_SKILL_GAIN, SKILL_GAIN * (1 - skills[skill] / MAX_SKILL));
   if (skills[skill] < MAX_SKILL && total(skills) < SKILL_CAP && random() < skillGain) {
     skills[skill]++;
@@ -74,7 +77,7 @@ export function attempt(
     attributes[attribute]++;
     risen.push(attribute);
   }
-  return { success, risen };
+  return risen;
 }
 
 export function maxHealth({ strength }: Sheet['attributes']): number {

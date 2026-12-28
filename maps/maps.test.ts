@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest';
 import { loadMap } from '../src/server/load-map.ts';
-import { WorldMap, contains, tilesIn, type TiledMap } from '../src/shared/world-map.ts';
+import { WorldMap, contains, tilesIn, type Rect, type TiledMap } from '../src/shared/world-map.ts';
 import { canWorkOn } from '../src/shared/gathering.ts';
-import { distancesTo } from '../src/shared/world.ts';
+import { SHOP_REACH } from '../src/shared/shop.ts';
+import { canReach, distancesTo } from '../src/shared/world.ts';
 import { generate, makeTileset } from './generate.ts';
 
 test('a seed always gives the same map, and another seed a different one', () => {
@@ -30,12 +31,21 @@ test('there is rock and wood to work on, with somewhere to stand', async () => {
   const map = await loadMap();
   const all = tilesIn({ x: 0, y: 0, width: map.size, height: map.size });
   for (const source of ['rock', 'tree'] as const) {
-    const tiles = all.filter((tile) => map.sourceAt(tile) === source);
+    const tiles = all.filter((tile) => map.workplaceAt(tile) === source);
     expect(tiles.some((tile) => map.isOpen(tile))).toBe(false);
     const workable = tiles.filter((tile) => tilesIn({ x: tile.x - 2, y: tile.y - 2, width: 5, height: 5 })
       .some((from) => map.isOpen(from) && canWorkOn(map, from, tile)));
     expect(workable.length).toBeGreaterThan(1_000);
   }
+});
+
+test('the smithy has a forge and an anvil that can be worked at from one tile', async () => {
+  const map = await loadMap();
+  const smithy = tilesIn(map.areas.find((area) => area.name === 'smithy')!);
+  const [forge, anvil] = (['forge', 'anvil'] as const).map((kind) =>
+    smithy.find((tile) => map.workplaceAt(tile) === kind)!);
+  expect(smithy.some((from) => map.isOpen(from)
+    && canWorkOn(map, from, forge!) && canWorkOn(map, from, anvil!))).toBe(true);
 });
 
 test('the inn, where characters may vanish at once, is where its area says', async () => {
@@ -71,4 +81,43 @@ test('mistakes made in the editor are explained', () => {
   expect(load((map) => { map.layers[0]!.name = 'grund'; })).toThrow('Unknown layer "grund"');
   expect(load((map) => { map.layers.pop(); })).toThrow('no area of class "spawn"');
   expect(load((map) => { tiles(map).fill(1); })).toThrow('Nobody can stand');
+});
+
+test('monsters live far from the town, the knights furthest, and everywhere they live can be reached', async () => {
+  const map = await loadMap();
+  const start = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
+  const distances = distancesTo(map, map.size, start);
+  const town = map.areas.filter((area) => area.kind === 'building');
+  const between = (a: Rect, b: Rect) => Math.max(
+    b.x - (a.x + a.width - 1), a.x - (b.x + b.width - 1), b.y - (a.y + a.height - 1), a.y - (b.y + b.height - 1),
+  );
+  const nearest = { skeleton: Infinity, knight: Infinity };
+  const count = { skeleton: 0, knight: 0 };
+  for (const area of map.spawnAreas) {
+    const fromSquare = between(area, map.spawn);
+    for (const building of town) expect(between(area, building)).toBeGreaterThanOrEqual(25);
+    expect(area.x >= 0 && area.y >= 0 && area.x + area.width <= map.size && area.y + area.height <= map.size).toBe(true);
+    const open = tilesIn(area).filter((tile) => map.isOpen(tile));
+    expect(open.filter((tile) => distances[tile.y * map.size + tile.x]! >= 0).length / open.length).toBeGreaterThan(0.9);
+    expect(open.length).toBeGreaterThan(area.width * area.height / 2);
+    nearest[area.monster] = Math.min(nearest[area.monster], fromSquare);
+    count[area.monster] += area.limit;
+    // New Smiths are sent straight up from the square, to the rock around (103, 103).
+    expect(between(area, { x: 95, y: 95, width: 33, height: 33 })).toBeGreaterThan(15);
+  }
+  expect(count).toEqual({ skeleton: 80, knight: 15 });
+  expect(nearest.knight).toBeGreaterThan(nearest.skeleton + 20);
+});
+
+test('the healer can be reached by a ghost at the door', async () => {
+  const map = await loadMap();
+  expect(map.buildingAt(map.healer!)?.name).toBe('healer');
+  expect(canReach(map, { x: 139, y: 122 }, map.healer!, SHOP_REACH)).toBe(true);
+});
+
+test('the shopkeeper stands in the shop and can be reached from its door', async () => {
+  const map = await loadMap();
+  expect(map.buildingAt(map.shopkeeper!)?.name).toBe('shop');
+  expect(canReach(map, { x: 139, y: 135 }, map.shopkeeper!, SHOP_REACH)).toBe(true);
+  expect(canReach(map, { x: 139, y: 131 }, map.shopkeeper!, SHOP_REACH)).toBe(false); // behind the back wall
 });

@@ -39,8 +39,20 @@ The permanent loss of an item's durability, which repair can only postpone, unti
 _Avoid_: Damage, decay
 
 **Vendor**:
-A player-owned shopkeeper that sells its owner's goods from a physical spot in the world.
-_Avoid_: Auction house, shop NPC, merchant
+A figure owned by a player that sells its owner's goods from a physical spot in the world.
+_Avoid_: Auction house, shopkeeper, merchant
+
+**Shopkeeper**:
+A figure of the game itself that sells basic goods and buys materials and crafted goods at fixed prices, in a town.
+_Avoid_: Vendor, merchant
+
+**Trade**:
+An exchange between two players who stand close together, in which everything offered changes hands at once after both have accepted.
+_Avoid_: Barter, deal, sale
+
+**Offer**:
+What one side of a trade would give. It stays with its owner, locked, until the trade ends.
+_Avoid_: Bid, stake
 
 ## Death
 
@@ -53,8 +65,12 @@ The container left where a character or monster died, holding what it carried un
 _Avoid_: Body, loot bag, grave
 
 **Resurrection**:
-The return of a ghost to life by a healer or another player.
+The return of a ghost to life by the healer or by another player.
 _Avoid_: Respawn (which applies to monsters and resources)
+
+**Healer**:
+A figure of the game itself, in a town, that resurrects ghosts for free.
+_Avoid_: Using it for a player with the Healing skill
 
 ## Characters
 
@@ -107,6 +123,10 @@ A character whose repeated killings of innocents make Heartland guards attack on
 _Avoid_: Red, PK, player killer
 
 ## Populating the World
+
+**Monster**:
+A creature of the game itself that can be fought and leaves a corpse.
+_Avoid_: Mob, enemy, NPC
 
 **Spawn Area**:
 A region that keeps a limited population of particular monsters, refilling after they are killed.

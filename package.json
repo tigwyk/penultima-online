@@ -6,6 +6,7 @@
     "dev": "vite",
     "db": "docker compose up --wait",
     "server": "node --watch src/server/main.ts --dev-login",
+    "gold": "node src/server/gold.ts",
     "test": "vitest run",
     "loadtest": "node src/loadtest/main.ts",
     "typecheck": "tsc --noEmit"

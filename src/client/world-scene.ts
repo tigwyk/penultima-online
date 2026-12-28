@@ -1,17 +1,23 @@
 import Phaser from 'phaser';
-import { ITEM_KINDS, kindOf, type ItemKind, type ItemView, type Place } from '../shared/items.ts';
-import { canWorkOn, type Source } from '../shared/gathering.ts';
-import type { ClientMessage, Hindrance, Refusal, ServerMessage } from '../shared/protocol.ts';
-import { ATTRIBUTES, SKILLS, type Attribute, type Sheet } from '../shared/skills.ts';
+import { WEAPONS } from '../shared/combat.ts';
+import { ITEM_KINDS, itemLabel, kindOf, type ItemKind, type ItemView, type Place } from '../shared/items.ts';
+import { canWorkOn, type Workplace } from '../shared/gathering.ts';
+import type { MonsterKind } from '../shared/monsters.ts';
+import type { ClientMessage, HealingEnd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
+import { SHOP_REACH } from '../shared/shop.ts';
+import { ATTRIBUTES, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
 import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
-import { tilesIn, type WorldMap } from '../shared/world-map.ts';
-import { canReach, canStep } from '../shared/world.ts';
+import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
+import { canReach, canStep, distance, hasLine } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
-import { Inventory } from './inventory.ts';
+import { GhostPanel } from './ghost-panel.ts';
+import { HealthBars } from './health.ts';
+import { Inventory, type Person, type Resident } from './inventory.ts';
 import { ART_SIZE, drawItem } from './item-art.ts';
+import { ItemWindow } from './item-window.ts';
 import { MapView } from './map-view.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
 import { Follower, Walker, type Step } from './walker.ts';
@@ -20,11 +26,32 @@ const FRAME_SIZE = 128;
 const FRAMES_PER_ROW = 15;
 /** Where a character's feet meet the ground inside a frame. */
 const FEET = { x: 64, y: 83 };
-const SHEETS = { idle: 'Idle', walk: 'Walk', run: 'Run', work: 'Attack1' };
-const FRAME_RATES = { idle: 8, walk: 19, run: 25, work: 9 };
-/** The later frames of this sheet have a large white slash drawn in. */
-const WORK_FRAMES = 7;
+/** The files of each figure. What one lacks, it shows as walking or striking. */
+const SHEETS = {
+  player: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', shoot: 'Attack3', die: 'Die' },
+  skeleton: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
+  knight: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
+  shopkeeper: { idle: 'Idle' },
+  healer: { idle: 'Idle' },
+} as const;
+type Look = keyof typeof SHEETS;
+type Sheet = 'idle' | 'walk' | 'run' | 'strike' | 'shoot' | 'die';
+/** Working is striking again and again. */
+type Action = Sheet | 'work';
+const FRAME_RATES: Record<Action, number> = { idle: 8, walk: 19, run: 25, work: 9, strike: 14, shoot: 16, die: 15 };
+/** Later frames of these sheets have a slash or ring drawn in. */
+const FRAMES: Partial<Record<Action, [first: number, last: number]>> = { work: [0, 6], strike: [0, 6], shoot: [1, 8] };
 const WORK_PAUSE_MS = 220;
+/** A little longer than a strike or shot takes to draw. */
+const SWING_MS = 560;
+const ARROW_MS = 180;
+/** How far from its corpse a figure may still be drawn when it dies, in pixels of the world. */
+const FALL_RANGE = 140;
+/** The part of the arrow's picture with the arrow, its point to the right, and the streak behind it. */
+const ARROW_CUT = { x: 256, y: 3, width: 60, height: 14 };
+const BOW_RANGE = WEAPONS.bow!.range;
+const TARGET_TINT = 0xff9a8a;
+const GHOST_ALPHA = 0.55;
 /** A longer gap between frames, as in a hidden tab, does not count as walking time. */
 const MAX_FRAME_MS = 250;
 /** Characters are drawn about 43 pixels tall, which is small on a modern screen. */
@@ -40,23 +67,77 @@ const REFUSALS: Record<Refusal, string> = {
   deep: 'There are too many bags inside each other already.',
   worn: 'You must take off what you wear or hold there first.',
   unwearable: 'You cannot wear that.',
+  poor: 'You do not have enough gold in your backpack.',
+  unwanted: 'The shopkeeper does not want that.',
+  locked: 'That is offered in your trade. Take it back first.',
+  trading: 'One of you is already trading.',
+  absent: 'That player is not here any more.',
+  soon: 'You just asked someone. Wait a moment.',
+  over: 'That trade is over.',
+  takeoff: 'Take it off first.',
+  crowded: 'The other player has no room for all that. Nothing changed hands.',
+  peaceful: 'You cannot attack other people here.',
+  claimed: 'That is for whoever fought hardest.',
+  owned: 'Only the one who died can open that.',
+  fixed: 'A corpse stays where it is, and nothing can be put into it.',
+  dead: 'The dead cannot do that.',
+  ghost: 'You are dead. A ghost can only walk. Find the healer.',
+  bandage: 'You have no bandages in your backpack.',
+  healthy: 'A bandage is of no use there: nothing hurts.',
+  healing: 'You are already applying a bandage.',
+  tended: 'Someone else is already applying a bandage there.',
+  unskilled: 'Only a healer with at least 80 Healing can help the dead.',
 };
 const HINDRANCES: Record<Hindrance, string> = {
-  tool: 'You no longer have the tool for that.',
-  target: 'That tool does not work on that.',
+  tool: 'You no longer have what you were using.',
+  target: 'That does not work there.',
   far: 'That is too far away. Stand next to it.',
   empty: 'There is nothing left here for now. Try somewhere else; it grows back.',
   heavy: 'You are carrying too much to go on. Drop something first.',
+  materials: 'There is not enough material left in your backpack.',
+  skill: 'You are not skilled enough for that.',
+  unrepairable: 'That cannot be repaired here.',
+  spent: 'That is too worn to be repaired again.',
+  whole: 'That is not worn enough to need a repair.',
+  locked: 'That is offered in your trade. Take it back first.',
 };
-/** How far rocks and trees reach around the centre of their tile, for clicking on them. */
-const SOURCE_SIZES: Record<Source, { side: number; up: number; down: number }> = {
+const TRADE_ENDS: Record<TradeEnd, string> = {
+  done: 'The trade is done.',
+  declined: 'The answer is no. There is no trade.',
+  cancelled: 'The trade was cancelled. Nothing changed hands.',
+  far: 'You are too far apart. The trade was cancelled.',
+  left: 'The other player left. The trade was cancelled.',
+  died: 'One of you died. The trade was cancelled.',
+};
+const HEALING_ENDS: Record<HealingEnd, string> = {
+  hurt: 'You were hit and dropped the bandage.',
+  far: 'You are too far apart. The bandage is lost.',
+  declined: 'The ghost does not want to return.',
+  silent: 'The ghost did not answer.',
+  bandage: 'You have no bandages in your backpack.',
+  left: 'You stopped healing.',
+};
+/** How far these reach around the centre of their tile, for clicking on them. */
+const WORKPLACE_SIZES: Record<Workplace, { side: number; up: number; down: number }> = {
   rock: { side: 30, up: 40, down: 16 }, tree: { side: 30, up: 95, down: 12 },
+  forge: { side: 24, up: 52, down: 12 }, anvil: { side: 22, up: 24, down: 10 },
 };
-type Action = keyof typeof SHEETS;
+const PERSON_SIZE = { side: 14, up: 48, down: 6 };
+const CORPSE_SIZE = { side: 24, up: 18, down: 14 };
 type OnGround = Extract<Place, { in: 'ground' }>;
 interface GroundItem {
   item: ItemView & { place: OnGround };
   image: Phaser.GameObjects.Image;
+}
+/** Someone in view: another player's character or a monster. */
+interface Other {
+  name: string;
+  mover: Follower;
+  sprite: Phaser.GameObjects.Sprite;
+  look: Look;
+  tint: number;
+  monster?: MonsterKind;
+  ghost: boolean;
 }
 type Welcome = Extract<ServerMessage, { type: 'welcome' }>;
 
@@ -67,9 +148,19 @@ export class WorldScene extends Phaser.Scene {
   private readonly id: number;
   private readonly name: string;
   private readonly walker: Walker;
-  private readonly others = new Map<
-    number, { name: string; mover: Follower; sprite: Phaser.GameObjects.Sprite }
-  >();
+  private readonly others = new Map<number, Other>();
+  /** Who strikes or shoots just now, by id. */
+  private readonly swings = new Map<number, { action: 'strike' | 'shoot'; direction: Direction; until: number }>();
+  /** When the arrow on its way to someone arrives. */
+  private readonly arrivals = new Map<number, number>();
+  /** Those who are falling dead. Their corpses show once they lie still. */
+  private readonly falling = new Set<{ sprite: Phaser.GameObjects.Sprite; look: Look; lies: () => void }>();
+  private target: number | null = null;
+  private ghost = false;
+  private bars!: HealthBars;
+  private ghostPanel!: GhostPanel;
+  private lifeOffer: ItemWindow | null = null;
+  private readonly closing = new AbortController();
   /** Which way those who work are facing, by their id. */
   private readonly working = new Map<number, Direction>();
   /** What lies on the ground in view. */
@@ -80,18 +171,17 @@ export class WorldScene extends Phaser.Scene {
   private typing = false;
   private dragging = false;
   /** Sent on arrival, before anything that changes it. */
-  private sheet!: Sheet;
+  private sheet!: Abilities;
   private burden = { weight: 0, limit: Infinity };
   /** Set from asking for something that may be too heavy until the server has answered. */
   private maybeHeavy = false;
   private stuck = false;
   private lastFrameAt = 0;
   private avatar!: Phaser.GameObjects.Sprite;
-  private marker!: Phaser.GameObjects.Image;
   private mapView!: MapView;
   private inventory!: Inventory;
   private keys!: Record<'W' | 'A' | 'S' | 'D' | 'SHIFT', Phaser.Input.Keyboard.Key>;
-  private hasArt = false;
+  private readonly drawn = new Set<Look>();
 
   constructor(connection: Connection, map: WorldMap, chat: Chat, welcome: Welcome) {
     super('world');
@@ -114,18 +204,25 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
     switch (message.type) {
-      case 'enter':
-        this.others.set(message.id, {
-          name: message.name,
-          mover: new Follower({ x: message.x, y: message.y }, message.direction),
-          sprite: this.addCharacter(message.tint),
-        });
-        if (message.working) this.working.set(message.id, message.direction);
+      case 'enter': {
+        const { id, name, tint, monster, ghost = false } = message;
+        const look = monster ?? 'player';
+        const other: Other = {
+          name, look, monster, ghost, tint: monster ? 0xffffff : tintOf(tint),
+          mover: new Follower({ x: message.x, y: message.y }, message.direction), sprite: this.addFigure(look),
+        };
+        this.others.set(id, other);
+        this.colour(id);
+        if (message.working) this.working.set(id, message.direction);
         break;
+      }
       case 'leave':
+        if (message.died) this.fall(message.id);
         this.others.get(message.id)?.sprite.destroy();
         this.others.delete(message.id);
         this.working.delete(message.id);
+        this.swings.delete(message.id);
+        this.arrivals.delete(message.id);
         break;
       case 'work':
         this.working.set(message.id, message.direction);
@@ -134,11 +231,110 @@ export class WorldScene extends Phaser.Scene {
         this.working.delete(message.id);
         if (message.reason) this.chat.notice(HINDRANCES[message.reason]);
         break;
+      case 'health':
+        if (message.id === this.id) {
+          this.bars.showOwn(message.health, message.maximum);
+          this.setGhost(message.health === 0);
+        } else if (message.id === this.target) {
+          this.bars.showFoe(this.others.get(message.id)?.name ?? 'Target', message.health, message.maximum);
+        }
+        break;
+      case 'target': {
+        const before = this.target;
+        this.target = message.id;
+        for (const id of [before, message.id]) if (id !== null) this.colour(id);
+        if (message.id === null) this.bars.hideFoe();
+        else if (this.strikingDistance(this.others.get(message.id)) > BOW_RANGE) {
+          this.chat.notice('You cannot hit it from here. Go closer, to where nothing is in the way.');
+        }
+        break;
+      }
+      case 'swing':
+        this.showSwing(message);
+        break;
+      case 'noArrows':
+        this.chat.notice('You have no arrows in your backpack.');
+        break;
+      case 'ghost': {
+        const { id, ghost } = message;
+        if (ghost) this.fall(id);
+        const other = this.others.get(id);
+        if (other) other.ghost = ghost;
+        if (id === this.id) {
+          this.setGhost(ghost);
+          this.chat.notice(ghost ? 'You died. Everything you had lies in your corpse.' : 'You are alive again.');
+        } else if (other) this.chat.notice(ghost ? `${other.name} died.` : `${other.name} is alive again.`);
+        this.colour(id);
+        break;
+      }
+      case 'remains':
+        this.ghostPanel.setRemains(message.at, message.left);
+        break;
+      case 'well':
+        this.chat.notice('The healer says: You are well. Come back when you are not.');
+        break;
+      case 'healing': {
+        const { id, patient } = message;
+        const name = this.nameOf(id);
+        if (name) this.chat.speech(id, name, id === patient ? '*applies a bandage*' : `*bandages ${this.nameOf(patient) ?? 'someone'}*`);
+        break;
+      }
+      case 'healed': {
+        const { id, patient, amount } = message;
+        const at = this.figure(patient);
+        if (at && amount > 0) this.bars.float(`+${amount}`, 'heal', { x: at.x, y: at.y - HEAD_HEIGHT }, 0);
+        if (id !== this.id && patient !== this.id) break;
+        const whose = id === this.id ? 'Your bandage' : `The bandage of ${this.nameOf(id) ?? 'someone'}`;
+        this.chat.notice(amount > 0 ? `${whose} gives back ${amount} health.` : `${whose} does not help.`);
+        break;
+      }
+      case 'healingEnded':
+        this.chat.notice(HEALING_ENDS[message.reason]);
+        break;
+      case 'offerLife':
+        this.showLifeOffer(message.name);
+        break;
+      case 'made': {
+        const { kind, result } = message;
+        const { one } = ITEM_KINDS[kind];
+        if (result === 'failed') {
+          this.chat.notice(kind === 'ingot' ? 'The smelting fails and ore is lost.'
+            : `You fail to make the ${one} and lose half the materials.`);
+        } else if (kind !== 'ingot') {
+          this.chat.notice(`You finish ${result === 'exceptional' ? `an ${itemLabel({ kind, amount: 1, maker: this.name })}`
+            : `the ${one}`}.`);
+        }
+        break;
+      }
+      case 'repaired': {
+        const { one } = ITEM_KINDS[message.kind];
+        this.chat.notice(message.success ? `You repair the ${one}.` : `The repair fails and weakens the ${one}.`);
+        break;
+      }
+      case 'wear': {
+        const { one } = ITEM_KINDS[message.kind];
+        this.chat.notice(message.broken ? `Your ${one} breaks and is gone.` : `Your ${one} is nearly worn out.`);
+        break;
+      }
+      case 'bought':
+      case 'sold': {
+        const { type, kind, amount, gold } = message;
+        const goods = amount === 1 ? `the ${ITEM_KINDS[kind].one}` : itemLabel({ kind, amount });
+        this.chat.notice(`You ${type === 'bought' ? 'buy' : 'sell'} ${goods} for ${itemLabel({ kind: 'gold', amount: gold })}.`);
+        break;
+      }
+      case 'trade':
+        this.inventory.showTrade(message);
+        break;
+      case 'tradeEnded':
+        this.inventory.endTrade();
+        this.chat.notice(TRADE_ENDS[message.reason]);
+        break;
       case 'step':
         this.others.get(message.id)?.mover.follow({ x: message.x, y: message.y }, message);
         break;
       case 'say': {
-        const name = message.id === this.id ? this.name : this.others.get(message.id)?.name;
+        const name = this.nameOf(message.id);
         if (name) this.chat.speech(message.id, name, message.text);
         break;
       }
@@ -152,7 +348,7 @@ export class WorldScene extends Phaser.Scene {
         for (const id of message.ids) this.removeItem(id);
         break;
       case 'opened':
-        this.inventory.opened(message.id, message.items);
+        this.inventory.opened(message.id, message.items, this.items.get(message.id)?.item.corpse);
         break;
       case 'closed':
         for (const id of message.ids) this.inventory.closed(id);
@@ -182,7 +378,9 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'refused':
         this.maybeHeavy = false;
-        this.chat.notice(REFUSALS[message.reason]);
+        this.inventory.forgetGift();
+        this.chat.notice(REFUSALS[message.reason]
+          + (message.seconds ? ` It opens to everyone in ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
         break;
       case 'correct':
         this.epoch = message.epoch;
@@ -202,10 +400,13 @@ export class WorldScene extends Phaser.Scene {
 
   preload() {
     loadTiles(this, this.map);
-    for (const [action, file] of Object.entries(SHEETS)) {
-      this.load.spritesheet(action, `placeholder/player/${file}.png`, {
-        frameWidth: FRAME_SIZE, frameHeight: FRAME_SIZE,
-      });
+    this.load.image('arrow-art', 'placeholder/arrow.png');
+    for (const [look, sheets] of Object.entries(SHEETS)) {
+      for (const [sheet, file] of Object.entries(sheets)) {
+        this.load.spritesheet(`${look}-${sheet}`, `placeholder/${look}/${file}.png`, {
+          frameWidth: FRAME_SIZE, frameHeight: FRAME_SIZE,
+        });
+      }
     }
   }
 
@@ -213,18 +414,31 @@ export class WorldScene extends Phaser.Scene {
     this.drawTextures();
     buildAtlas(this, this.map);
     this.mapView = new MapView(this, this.map);
-    this.marker = this.add.image(0, 0, 'marker').setDepth(-1);
     this.createAnimations();
-    this.avatar = this.addCharacter(this.tint);
+    this.avatar = this.addFigure('player');
+    this.addResident('shopkeeper');
+    this.addResident('healer');
 
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,SHIFT', false) as typeof this.keys;
     this.setTyping(this.typing);
     this.cameras.main.setZoom(ZOOM).startFollow(this.avatar, true);
     this.lastFrameAt = performance.now();
     this.inventory = this.addInventory();
-    this.events.once(Phaser.Scenes.Events.DESTROY, () => this.inventory.destroy());
+    const windows = document.querySelector<HTMLElement>('#windows')!;
+    this.bars = new HealthBars(windows, () => this.connection.send({ type: 'stop' }), this.closing.signal);
+    this.ghostPanel = new GhostPanel(windows);
+    this.colour(this.id);
+    this.events.once(Phaser.Scenes.Events.DESTROY, () => {
+      this.closing.abort();
+      this.bars.destroy();
+      this.setGhost(false);
+      this.inventory.destroy(); // which empties the element all windows are in
+    });
     // Once drawn, the camera's place is final for this frame, so the words cannot trail behind.
-    this.events.on(Phaser.Scenes.Events.RENDER, () => this.chat.place((id) => this.headOf(id)));
+    this.events.on(Phaser.Scenes.Events.RENDER, () => {
+      this.chat.place((id) => this.headOf(id));
+      this.bars.place((at) => this.toScreen(at));
+    });
 
     const early = this.early!;
     this.early = null;
@@ -238,14 +452,13 @@ export class WorldScene extends Phaser.Scene {
     this.lastFrameAt = now;
 
     this.walker.update(delta, this.readIntent());
-    this.show(this.avatar, this.walker, this.id);
-    const tile = tileToScreen(this.walker.tile);
-    this.marker.setPosition(tile.x, tile.y);
+    this.show(this.avatar, this.walker, this.id, 'player');
 
-    for (const [id, { mover, sprite }] of this.others) {
+    for (const [id, { mover, sprite, look }] of this.others) {
       mover.update(delta);
-      this.show(sprite, mover, id);
+      this.show(sprite, mover, id, look);
     }
+    this.ghostPanel.update(this.walker.tile, this.map.healer);
 
     this.mapView.update(this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM, this.walker.tile);
     this.inventory.hover();
@@ -262,7 +475,8 @@ export class WorldScene extends Phaser.Scene {
       itemAt: (screen) => this.itemAt(worldAt(screen)),
       tileAt: (screen) => {
         const { x, y } = screenToTile(worldAt(screen));
-        return { x: Math.round(x), y: Math.round(y) };
+        const within = (value: number) => Math.max(0, Math.min(this.map.size - 1, Math.round(value)));
+        return { x: within(x), y: within(y) };
       },
       canReach: reachable,
       itemsAtHand: () => {
@@ -272,37 +486,189 @@ export class WorldScene extends Phaser.Scene {
           .sort((a, b) => away(a) - away(b)).map(({ item }) => item);
       },
       ownTile: () => this.walker.tile,
-      targetAt: (source, screen) => {
+      workplaceUnder: (kind, screen) => {
         const point = worldAt(screen);
-        const { side, up, down } = SOURCE_SIZES[source];
-        const found = this.sourcesAtHand(source).find((tile) => {
+        const { side, up, down } = WORKPLACE_SIZES[kind];
+        return this.workplacesAtHand(kind).find((tile) => {
           const at = tileToScreen(tile);
           return Math.abs(point.x - at.x) <= side && point.y >= at.y - up && point.y <= at.y + down;
-        });
-        const { x, y } = screenToTile(point);
-        const { size } = this.map;
-        const within = (value: number) => Math.max(0, Math.min(size - 1, Math.round(value)));
-        return found ?? { x: within(x), y: within(y) };
+        }) ?? null;
       },
-      targetAtHand: (source) => {
+      workplaceAtHand: (kind) => {
         const { x, y } = this.walker.tile;
         const away = (tile: Point) => Math.hypot(tile.x - x, tile.y - y);
-        return this.sourcesAtHand(source).sort((a, b) => away(a) - away(b))[0] ?? null;
+        return this.workplacesAtHand(kind).sort((a, b) => away(a) - away(b))[0] ?? null;
+      },
+      residentUnder: (screen) => {
+        const point = worldAt(screen);
+        return (['shopkeeper', 'healer'] as const)
+          .find((who) => this.residentAtHand(who) && isOnPerson(point, tileToScreen(this.map[who]!))) ?? null;
+      },
+      residentAtHand: (who) => this.residentAtHand(who),
+      isOwn: (screen) => isOnPerson(worldAt(screen), this.avatar),
+      ownId: () => this.id,
+      isGhost: () => this.ghost,
+      wayTo: (screen) => this.wayTo(worldAt(screen)),
+      isWalking: () => this.input.activePointer.isDown && !this.dragging,
+      isOverloaded: () => this.burden.weight > this.burden.limit,
+      monsterUnder: (screen) => {
+        const point = worldAt(screen);
+        const [found] = this.monsters().filter(([, { sprite }]) => isOnPerson(point, sprite))
+          .sort((a, b) => b[1].sprite.depth - a[1].sprite.depth);
+        return found ? { id: found[0], name: capital(found[1].name) } : null;
+      },
+      nearestMonster: () => {
+        return this.monsters().sort((a, b) => this.strikingDistance(a[1]) - this.strikingDistance(b[1]))[0]?.[0] ?? null;
+      },
+      personUnder: (screen) => {
+        const point = worldAt(screen);
+        return this.peopleAtHand().sort((a, b) => b.sprite.depth - a.sprite.depth)
+          .find(({ sprite }) => isOnPerson(point, sprite)) ?? null;
+      },
+      personAtHand: () => {
+        const away = ({ sprite }: { sprite: Point }) => Math.hypot(sprite.x - this.avatar.x, sprite.y - this.avatar.y);
+        return this.peopleAtHand().sort((a, b) => away(a) - away(b))[0] ?? null;
       },
       setDragging: (dragging) => { this.dragging = dragging; },
       setTyping: (typing) => this.setTyping(typing),
       notice: (text) => this.chat.notice(text),
     }, (message) => {
       if (message.type === 'move') this.maybeHeavy ||= this.mayOverload(message);
+      if (message.type === 'buy') {
+        this.maybeHeavy ||= this.burden.weight + message.amount * kindOf(message).weight > this.burden.limit;
+      }
       this.connection.send(message);
     });
   }
 
-  /** Every rock or tree the character can work on from here, the frontmost first. */
-  private sourcesAtHand(source: Source): Point[] {
+  private peopleAtHand(): (Person & { sprite: Phaser.GameObjects.Sprite })[] {
+    return [...this.others]
+      .filter(([, { monster, mover }]) => !monster && canReach(this.map, this.walker.tile, mover.tile))
+      .map(([id, { name, sprite, ghost }]) => ({ id, name, sprite, ghost }));
+  }
+
+  private monsters(): [number, Other][] {
+    return [...this.others].filter(([, { monster }]) => monster);
+  }
+
+  /** In steps. Whoever is behind a rock, however close, comes after all that are in plain view. */
+  private strikingDistance(other: Other | undefined): number {
+    if (!other) return 0;
+    const { tile } = other.mover;
+    return distance(this.walker.tile, tile) + (hasLine(sightOf(this.map), this.walker.tile, tile) ? 0 : 1_000);
+  }
+
+  private nameOf(id: number): string | undefined {
+    return id === this.id ? this.name : this.others.get(id)?.name;
+  }
+
+  private figure(id: number): Phaser.GameObjects.Sprite | undefined {
+    return id === this.id ? this.avatar : this.others.get(id)?.sprite;
+  }
+
+  private residentAtHand(who: Resident): boolean {
+    const at = this.map[who];
+    return at !== null && canReach(this.map, this.walker.tile, at, SHOP_REACH);
+  }
+
+  private addResident(who: Resident): void {
+    if (!this.map[who]) return;
+    const at = tileToScreen(this.map[who]);
+    const sprite = this.addFigure(who).setPosition(at.x, at.y).setDepth(at.y);
+    const facing = directionToward(tileToScreen({ x: 0, y: 1 }))!; // towards the door
+    if (this.drawn.has(who)) sprite.play(`${who}-idle-${facing}`);
+  }
+
+  /** Gives a figure the colour it should have now: its own, that of the target, or that of a ghost. */
+  private colour(id: number): void {
+    const other = this.others.get(id);
+    const ghost = other?.ghost ?? this.ghost;
+    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : ghost ? 0xffffff : other?.tint ?? tintOf(this.tint))
+      .setAlpha(ghost ? GHOST_ALPHA : 1);
+  }
+
+  /** Ghosts see the world in grey. */
+  private setGhost(ghost: boolean): void {
+    this.ghost = ghost;
+    this.ghostPanel.setGhost(ghost);
+    document.querySelector('#game')!.classList.toggle('grey', ghost);
+    this.colour(this.id);
+  }
+
+  private showSwing({ id, direction, target, damage, shot }: Extract<ServerMessage, { type: 'swing' }>): void {
+    const now = performance.now();
+    this.swings.set(id, { action: shot ? 'shoot' : 'strike', direction, until: now + SWING_MS });
+    const [from, to] = [this.figure(id), this.figure(target)];
+    if (!to) return;
+    if (shot && from) {
+      const chest = HEAD_HEIGHT / 2;
+      const arrow = this.add.image(from.x, from.y - chest, this.textures.exists('arrow-art') ? 'arrow-art' : 'arrow', 'flight').setDepth(Math.max(from.depth, to.depth) + 1)
+        .setRotation(Math.atan2(to.y - from.y, to.x - from.x));
+      this.tweens.add({ targets: arrow, x: to.x, y: to.y - chest, duration: ARROW_MS, onComplete: () => arrow.destroy() });
+      this.arrivals.set(target, now + ARROW_MS);
+    }
+    this.bars.float(damage > 0 ? String(damage) : 'miss', damage > 0 ? 'hurt' : 'miss', { x: to.x, y: to.y - HEAD_HEIGHT }, shot ? ARROW_MS : 150);
+  }
+
+  /** Shows a figure falling dead. The one it was goes on as a ghost, or is gone. */
+  private fall(id: number): void {
+    const other = this.others.get(id);
+    const [from, mover, look] = [this.figure(id), other?.mover ?? this.walker, other?.look ?? 'player'];
+    if (!from || !this.drawn.has(look)) return;
+    const sprite = this.addFigure(look).setPosition(from.x, from.y).setDepth(from.depth).setTint(from.tintTopLeft);
+    const fallen = { sprite, look, lies: () => {} };
+    this.falling.add(fallen);
+    // Not before the arrow that does it has arrived.
+    const wait = Math.max(0, (this.arrivals.get(id) ?? 0) - performance.now());
+    sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+      this.falling.delete(fallen);
+      fallen.lies();
+      sprite.destroy();
+    });
+    sprite.playAfterDelay(`${look}-die-${mover.direction}`, wait);
+  }
+
+  /** Lets whoever is just falling dead there come to lie where its corpse is. */
+  private showCorpse(image: Phaser.GameObjects.Image, look: Look): void {
+    const [fallen] = [...this.falling].filter((one) => one.look === look)
+      .map((one) => ({ one, away: Math.hypot(one.sprite.x - image.x, one.sprite.y - image.y) }))
+      .filter(({ away }) => away < FALL_RANGE).sort((a, b) => a.away - b.away);
+    if (!fallen) return;
+    image.setVisible(false);
+    fallen.one.lies = () => { if (image.active) image.setVisible(true); };
+    this.tweens.add({ targets: fallen.one.sprite, x: image.x, y: image.y, duration: 150 });
+  }
+
+  private showLifeOffer(name: string | null): void {
+    this.lifeOffer?.element.remove();
+    this.lifeOffer = null;
+    if (name === null) return;
+    const answer = (yes: boolean) => {
+      this.connection.send({ type: 'answer', yes });
+      this.showLifeOffer(null);
+    };
+    const offer = new ItemWindow(document.querySelector<HTMLElement>('#windows')!, 'Return to life', () => answer(false), this.closing.signal);
+    const question = document.createElement('p');
+    question.textContent = `${name} wants to bring you back to life. It takes 10 seconds, and you must stay close.`;
+    offer.content.className = 'life';
+    offer.content.append(question, ...([['Return to life', true], ['No', false]] as const).map(([text, yes]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = text;
+      button.addEventListener('click', () => answer(yes));
+      return button;
+    }));
+    offer.moveTo(window.innerWidth / 2 - 156, 140);
+    this.lifeOffer = offer;
+    this.chat.notice(`${name} wants to bring you back to life.`);
+    offer.content.querySelector('button')!.focus();
+  }
+
+  /** Every place of a kind the character can work at from here, the frontmost first. */
+  private workplacesAtHand(kind: Workplace): Point[] {
     const { x, y } = this.walker.tile;
     return tilesIn({ x: x - 2, y: y - 2, width: 5, height: 5 })
-      .filter((tile) => this.map.sourceAt(tile) === source && canWorkOn(this.map, this.walker.tile, tile))
+      .filter((tile) => this.map.workplaceAt(tile) === kind && canWorkOn(this.map, this.walker.tile, tile))
       .sort((a, b) => (b.x + b.y) - (a.x + a.y));
   }
 
@@ -325,9 +691,15 @@ export class WorldScene extends Phaser.Scene {
     this.removeItem(item.id);
     const at = tileToScreen(place);
     // Spread a little by id, so that several items on one tile can be told apart.
-    const image = this.add.image(
-      at.x + ((item.id * 7) % 5 - 2) * 4, at.y + ((item.id * 3) % 5 - 2) * 2, `item-${item.kind}`,
-    ).setDepth(at.y - 0.5);
+    const { corpse } = item;
+    const look = corpse?.of === 'person' ? 'player' : corpse?.of;
+    const image = corpse && look && this.drawn.has(look)
+      ? this.add.image(at.x, at.y, `${look}-die`, (corpse.direction + 1) * FRAMES_PER_ROW - 1)
+        .setDisplayOrigin(FEET.x, FEET.y).setTint(look === 'player' ? tintOf(corpse.tint) : 0xffffff).setDepth(at.y - 0.6)
+      : this.add.image(
+        at.x + ((item.id * 7) % 5 - 2) * 4, at.y + ((item.id * 3) % 5 - 2) * 2, `item-${item.kind}`,
+      ).setDepth(at.y - 0.5);
+    if (look) this.showCorpse(image, look);
     this.items.set(item.id, { item: { ...item, place }, image });
   }
 
@@ -347,7 +719,8 @@ export class WorldScene extends Phaser.Scene {
     let found: GroundItem | null = null;
     for (const entry of this.items.values()) {
       const { item, image } = entry;
-      if (Math.abs(image.x - x) > ART_SIZE / 2 || Math.abs(image.y - y) > ART_SIZE / 2) continue;
+      const { side, up, down } = item.corpse ? CORPSE_SIZE : { side: ART_SIZE / 2, up: ART_SIZE / 2, down: ART_SIZE / 2 };
+      if (Math.abs(image.x - x) > side || y < image.y - up || y > image.y + down) continue;
       const roof = this.map.buildingAt(item.place);
       if (roof && roof !== building) continue;
       if (!found || image.depth >= found.image.depth) found = entry;
@@ -356,29 +729,36 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private headOf(id: number) {
-    const sprite = id === this.id ? this.avatar : this.others.get(id)?.sprite;
-    if (!sprite) return null;
-    const view = this.cameras.main.worldView;
-    return { x: (sprite.x - view.x) * ZOOM, y: (sprite.y - HEAD_HEIGHT - view.y) * ZOOM };
+    const sprite = this.figure(id);
+    return sprite ? this.toScreen({ x: sprite.x, y: sprite.y - HEAD_HEIGHT }) : null;
   }
 
-  private show(sprite: Phaser.GameObjects.Sprite, mover: Walker | Follower, id: number) {
+  private toScreen({ x, y }: Point): Point {
+    const view = this.cameras.main.worldView;
+    return { x: (x - view.x) * ZOOM, y: (y - view.y) * ZOOM };
+  }
+
+  private show(sprite: Phaser.GameObjects.Sprite, mover: Walker | Follower, id: number, look: Look) {
     const at = tileToScreen(mover.position);
     sprite.setPosition(at.x, at.y).setDepth(at.y);
-    if (this.hasArt) {
-      const facing = this.working.get(id);
-      const works = facing !== undefined && !mover.moving;
-      if (works) mover.direction = facing;
-      const action: Action = works ? 'work' : !mover.moving ? 'idle' : mover.running ? 'run' : 'walk';
-      sprite.play(`${action}-${mover.direction}`, true);
+    if (!this.drawn.has(look)) return;
+    const swing = this.swings.get(id);
+    if (swing && swing.until < performance.now()) this.swings.delete(id);
+    const facing = swing?.direction ?? this.working.get(id);
+    let action: Action = 'idle';
+    if (mover.moving) action = mover.running && look === 'player' ? 'run' : 'walk';
+    else if (facing !== undefined) {
+      mover.direction = facing;
+      action = swing?.action ?? 'work';
     }
+    if (action === 'shoot' && look !== 'player') action = 'strike';
+    sprite.play(`${look}-${action}-${mover.direction}`, true);
   }
 
-  private addCharacter(tint: number): Phaser.GameObjects.Sprite {
-    const sprite = this.hasArt
-      ? this.add.sprite(0, 0, 'idle').setDisplayOrigin(FEET.x, FEET.y)
+  private addFigure(look: Look): Phaser.GameObjects.Sprite {
+    return this.drawn.has(look)
+      ? this.add.sprite(0, 0, `${look}-idle`).setDisplayOrigin(FEET.x, FEET.y)
       : this.add.sprite(0, 0, 'stand-in').setOrigin(0.5, 1);
-    return sprite.setTint(Phaser.Display.Color.HSLToColor(tint / 360, 1, 0.85).color);
   }
 
   private readIntent(): Step | null {
@@ -403,7 +783,11 @@ export class WorldScene extends Phaser.Scene {
   private pointerDirection(): Direction | null {
     const pointer = this.input.activePointer;
     if (!pointer.isDown || this.dragging) return null;
-    const target = pointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    return this.wayTo(pointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2);
+  }
+
+  /** Which way the character walks to a point of the world, or null if it is there already. */
+  private wayTo(target: Point): Direction | null {
     const offset = { x: target.x - this.avatar.x, y: target.y - this.avatar.y };
     const onOwnTile =
       Math.abs(offset.x) / TILE_WIDTH + Math.abs(offset.y) / TILE_HEIGHT < 0.5;
@@ -411,21 +795,24 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private createAnimations() {
-    const actions = Object.keys(SHEETS) as Action[];
-    this.hasArt = actions.every((action) => this.textures.exists(action));
-    if (!this.hasArt) return;
-    for (const action of actions) {
-      for (let row = 0; row < 8; row++) {
-        this.anims.create({
-          key: `${action}-${row}`,
-          frames: this.anims.generateFrameNumbers(action, {
-            start: row * FRAMES_PER_ROW,
-            end: row * FRAMES_PER_ROW + (action === 'work' ? WORK_FRAMES : FRAMES_PER_ROW) - 1,
-          }),
-          frameRate: FRAME_RATES[action],
-          repeatDelay: action === 'work' ? WORK_PAUSE_MS : 0,
-          repeat: -1,
-        });
+    for (const look of Object.keys(SHEETS) as Look[]) {
+      const sheets = Object.keys(SHEETS[look]) as Sheet[];
+      if (!sheets.every((sheet) => this.textures.exists(`${look}-${sheet}`))) continue;
+      this.drawn.add(look);
+      for (const action of look === 'player' ? [...sheets, 'work' as const] : sheets) {
+        let [first, last] = FRAMES[action] ?? [0, FRAMES_PER_ROW - 1];
+        if (action === 'strike' && look !== 'player') last -= 1; // whose slash begins sooner
+        for (let row = 0; row < 8; row++) {
+          this.anims.create({
+            key: `${look}-${action}-${row}`,
+            frames: this.anims.generateFrameNumbers(`${look}-${action === 'work' ? 'strike' : action}`, {
+              start: row * FRAMES_PER_ROW + first, end: row * FRAMES_PER_ROW + last,
+            }),
+            frameRate: FRAME_RATES[action],
+            repeatDelay: action === 'work' ? WORK_PAUSE_MS : 0,
+            repeat: ['strike', 'shoot', 'die'].includes(action) ? 0 : -1,
+          });
+        }
       }
     }
   }
@@ -434,18 +821,28 @@ export class WorldScene extends Phaser.Scene {
     for (const kind of Object.keys(ITEM_KINDS) as ItemKind[]) {
       this.textures.addCanvas(`item-${kind}`, drawItem(kind));
     }
-    const w = TILE_WIDTH;
-    const h = TILE_HEIGHT;
-    const bake = (key: string, height: number, draw: (g: Phaser.GameObjects.Graphics) => void) => {
-      const g = this.make.graphics({}, false);
-      draw(g);
-      g.generateTexture(key, w, height);
-      g.destroy();
-    };
-    bake('marker', h, (g) => g.lineStyle(2, 0xffe28a).strokePoints([
-      new Phaser.Math.Vector2(w / 2, 0), new Phaser.Math.Vector2(w, h / 2),
-      new Phaser.Math.Vector2(w / 2, h), new Phaser.Math.Vector2(0, h / 2),
-    ], true, true));
-    bake('stand-in', 44, (g) => g.fillStyle(0xffffff).fillEllipse(w / 2, 22, 20, 44));
+    const g = this.make.graphics({}, false);
+    g.fillStyle(0xffffff).fillEllipse(TILE_WIDTH / 2, 22, 20, 44);
+    g.generateTexture('stand-in', TILE_WIDTH, 44).clear();
+    g.fillStyle(0xb98a52).fillRect(0, 1, 13, 1).fillStyle(0xd8dae0).fillRect(11, 0, 3, 3).fillStyle(0xefe6d2).fillRect(0, 0, 3, 3);
+    g.generateTexture('arrow', 14, 3);
+    this.textures.get('arrow').add('flight', 0, 0, 0, 14, 3);
+    const { x, y, width, height } = ARROW_CUT;
+    if (this.textures.exists('arrow-art')) this.textures.get('arrow-art').add('flight', 0, x, y, width, height);
+    g.destroy();
   }
+}
+
+/** `tint` is a hue in degrees. */
+function tintOf(tint: number): number {
+  return Phaser.Display.Color.HSLToColor(tint / 360, 1, 0.85).color;
+}
+
+function capital(text: string): string {
+  return text[0]!.toUpperCase() + text.slice(1);
+}
+
+function isOnPerson(point: Point, feet: Point): boolean {
+  const { side, up, down } = PERSON_SIZE;
+  return Math.abs(point.x - feet.x) <= side && point.y >= feet.y - up && point.y <= feet.y + down;
 }

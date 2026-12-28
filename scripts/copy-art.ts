@@ -1,17 +1,17 @@
 /**
  * Copies the purchased art that the game uses into public/placeholder, which Git ignores.
  *
- * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>"
+ * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>"]]
+ * Without the second, arrows are drawn in code; without the third, the mouse has the browser's own pointers.
  */
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { TiledTileset } from '../src/shared/world-map.ts';
 
-const pack = process.argv[2];
+const [pack, projectiles, cursors] = process.argv.slice(2);
 if (!pack) throw new Error('Give the folder that contains "Environment" and "Characters"');
 const target = path.join(import.meta.dirname, '../public/placeholder');
 await mkdir(path.join(target, 'tiles'), { recursive: true });
-await mkdir(path.join(target, 'player'), { recursive: true });
 
 const tileset: TiledTileset = JSON.parse(
   await readFile(path.join(import.meta.dirname, '../maps/tiles.tsj'), 'utf8'),
@@ -21,7 +21,32 @@ for (const image of tiles) {
   const name = path.basename(image);
   await copyFile(path.join(pack, 'Environment', name), path.join(target, 'tiles', name));
 }
-for (const name of ['Idle.png', 'Walk.png', 'Run.png', 'Attack1.png']) {
-  await copyFile(path.join(pack, 'Characters/Player', name), path.join(target, 'player', name));
+const SHEETS = {
+  player: ['Player', 'Idle', 'Walk', 'Run', 'Attack1', 'Attack3', 'Die'],
+  skeleton: ['Enemy 1', 'Idle', 'Walk', 'Attack1', 'Die'],
+  knight: ['Enemy 3', 'Idle', 'Walk', 'Attack1', 'Die'],
+  shopkeeper: ['NPC1', 'Idle'],
+  healer: ['NPC2', 'Idle'],
+};
+for (const [who, [folder, ...sheets]] of Object.entries(SHEETS)) {
+  await mkdir(path.join(target, who), { recursive: true });
+  for (const sheet of sheets) {
+    await copyFile(path.join(pack, 'Characters', folder!, `${sheet}.png`), path.join(target, who, `${sheet}.png`));
+  }
 }
-console.log(`Copied ${tiles.length} tiles and the player character`);
+if (projectiles) await copyFile(path.join(projectiles, 'Arrows/Arrow/0021.png'), path.join(target, 'arrow.png'));
+/** What the game calls each pointer, and its picture. */
+const CURSORS = {
+  arrow: 'cursor_7', point: 'pointer_armor_generic_1', bones: 'pointer_hand_monster_5',
+  grab: 'body_gesture_threequarter_right_glove_1', hold: 'armor_gesture_3', look: 'tool_magnifier_1', heavy: 'ui_no',
+  attack: 'weapon_sword_2', shoot: 'weapon_crossbow_1', aim: 'ui_reticle_red_simple_4',
+  mine: 'tool_pickaxe_1', chop: 'tool_axe_1', smelt: 'magic_flame_4', heal: 'body_gesture_open_palm_1',
+  smith: 'tool_hammer_2', shop: 'economy_coin_pouch_2', trade: 'economy_scales_1',
+};
+if (cursors) {
+  await mkdir(path.join(target, 'cursors'), { recursive: true });
+  for (const [name, file] of Object.entries(CURSORS)) {
+    await copyFile(path.join(cursors, 'Content', `${file}.png`), path.join(target, 'cursors', `${name}.png`));
+  }
+}
+console.log(`Copied ${tiles.length} tiles and the sheets of ${Object.keys(SHEETS).join(', ')}`);

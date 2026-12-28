@@ -9,7 +9,8 @@
 Use [Tiled](https://www.mapeditor.org), a free map editor.
 
 1. The pictures are purchased and not in Git. On a new machine, copy them in once:
-   `node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>"`
+   `node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" "<folder of the projectiles pack>" "<folder of the cursors>"`
+   The last two are optional: without them, arrows are plain shapes and the mouse has the browser's own pointers.
 2. Open `maps/world.tmj` in Tiled, change it and save it in the same format.
 3. Run `npm test`. It explains common mistakes, such as a building nobody can reach.
 4. Restart the server and reload the page. Both must have the same map, or players get pulled back.
@@ -24,11 +25,13 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 | `things` | Trees, rocks, furniture. |
 | `walls-front` | Walls on the south and east edges, and their corner. |
 | `roof-1`, `roof-2`, `roof-3` | Rings of roof, from the eaves up. |
-| `areas` | Rectangles. Their class is `building` or `spawn`. |
+| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer` or `monsters`. |
 
 - A picture's ending, `_N`, `_E`, `_S` or `_W`, is the edge a wall stands on. North is the upper right of the screen, east the lower right. For the corner `Wall D10`, `_N` covers north and east, `_E` south and east, `_S` south and west, `_W` north and west.
 - Every building needs an area of class `building` over all its tiles. The game uses it to hide the roof and, for `inn`, to know who is resting there.
 - New characters appear on the open tiles of the `spawn` area.
+- The shopkeeper stands on the first tile of the `shopkeeper` area, and the healer on that of the `healer` area.
+- An area of class `monsters` is named after what lives there, `skeleton` or `knight`, and has a number property `limit`: how many.
 - Do not flip or rotate tiles; choose another picture. Do not rename layers.
 - To add a picture, add it to the end of the tileset in Tiled, then run the copy script again.
 

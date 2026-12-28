@@ -1,0 +1,83 @@
+import type { ItemKind } from '../shared/items.ts';
+import type { MonsterKind } from '../shared/monsters.ts';
+import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
+import { maxHealth } from '../shared/skills.ts';
+import { TEMPLATES, type Template } from '../shared/templates.ts';
+import { testMap } from '../shared/test-map.ts';
+import type { ItemRecord } from './items.ts';
+import { Simulation, TICK_MS, type CharacterRecord, type Outgoing } from './simulation.ts';
+import { character } from './test-people.ts';
+
+export const ANN = 1, BOB = 2;
+/** The first monster of every world. */
+export const FOE = -1;
+
+export const item = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {}): ItemRecord => ({
+  id, kind, amount: 1, owner: ANN, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null,
+  maker: null, durability: null, maximum: null, corpse: null, ...change,
+});
+
+/** A map where one monster lives on one tile. */
+export const lair = (x = 129, y = 128, monster: MonsterKind = 'skeleton', limit = 1) =>
+  ({ monster, limit, x, y, width: limit, height: 1 });
+
+export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random = Math.random, map = {}, time = 0 }: {
+  items?: ItemRecord[];
+  people?: string[];
+  /** Makes the characters what the test needs. */
+  change?: (records: CharacterRecord[]) => void;
+  random?: () => number;
+  map?: Parameters<typeof testMap>[0];
+  time?: number;
+} = {}) {
+  const characters = people.map((name, i) => character(i + 1, name));
+  change?.(characters);
+  const sim = new Simulation({ random, characters, items, map: testMap({ spawnAreas: [lair()], ...map }), time });
+  const known = new Map(items.map((record) => [record.id, record]));
+  const saved = new Map(characters.map((record) => [record.id, record]));
+  let gold = 0;
+  let now = 0;
+  const run = (ms = TICK_MS): Outgoing[] => {
+    const messages: Outgoing[] = [];
+    for (const end = now + ms; now < end;) messages.push(...sim.tick(now += TICK_MS));
+    sync();
+    return messages;
+  };
+  const sync = () => {
+    const changes = sim.takeChanges();
+    for (const record of changes.items) known.set(record.id, record);
+    for (const id of changes.removedItems) known.delete(id);
+    for (const record of changes.characters) saved.set(record.id, record);
+    gold += changes.gold.reduce((sum, { amount }) => sum + amount, 0);
+  };
+  for (const name of people) sim.join(name);
+  const first = run();
+  const count = (kind: ItemKind, owner?: number) => [...known.values()]
+    .filter((record) => record.kind === kind && (owner === undefined || record.owner === owner))
+    .reduce((sum, { amount }) => sum + amount, 0);
+  type Order = ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' };
+  return {
+    sim, run, known, saved, count, first,
+    do: (id: number, command: Order) => sim.command(id, command),
+    get now() { return now; },
+    get gold() { return gold; },
+    corpses: () => [...known.values()].filter(({ kind }) => kind === 'corpse'),
+  };
+}
+
+export const told = <T extends ServerMessage['type']>(messages: Outgoing[], id: number, type: T) => messages
+  .flatMap(({ to, message }) => (to === id && message.type === type ? [message as Extract<ServerMessage, { type: T }>] : []));
+
+/** What a new character of a template is, wearing what it starts with. */
+export function dressed(template: Template, id = ANN): { record: Partial<CharacterRecord>; items: ItemRecord[] } {
+  const { skills, attributes, gear } = TEMPLATES[template];
+  const { skills: none } = character(id, 'Nobody');
+  const slots: Partial<Record<ItemKind, ItemRecord['slot']>> = { sword: 'right', shield: 'left', bow: 'right' };
+  return {
+    record: {
+      template, attributes: { ...attributes }, health: maxHealth(attributes),
+      skills: { ...none, ...Object.fromEntries(Object.entries(skills).map(([skill, points]) => [skill, points * 10])) },
+    },
+    items: gear.map(([kind, amount], i) => item(id * 100 + i, kind, { amount, owner: id, x: i * 32, slot: slots[kind] ?? null })),
+  };
+}

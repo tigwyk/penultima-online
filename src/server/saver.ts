@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ShardDatabase } from './database.ts';
-import type { ItemRecord } from './items.ts';
+import type { GoldRecord, ItemRecord } from './items.ts';
 import { keyOf, type ResourceRecord } from './resources.ts';
 import type { CharacterRecord, Simulation } from './simulation.ts';
 
@@ -20,6 +20,8 @@ export class Saver {
   /** Null for an item that no longer exists. */
   private readonly items = new Map<number, ItemRecord | null>();
   private readonly resources = new Map<string, ResourceRecord>();
+  /** Unlike the rest, each of these is written once and never again. */
+  private readonly gold: GoldRecord[] = [];
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<void> = Promise.resolve();
   private stopped = false;
@@ -63,11 +65,12 @@ export class Saver {
 
   /** The changes are taken in one go between ticks, so they all belong to the same moment. */
   private async snapshot(): Promise<boolean> {
-    const { time, characters, items, removedItems, resources } = this.simulation.takeChanges();
+    const { time, characters, items, removedItems, resources, gold } = this.simulation.takeChanges();
     for (const record of characters) this.characters.set(record.id, record);
     for (const record of items) this.items.set(record.id, record);
     for (const id of removedItems) this.items.set(id, null);
     for (const record of resources) this.resources.set(keyOf(record), record);
+    this.gold.push(...gold);
     try {
       await this.database.save({
         time,
@@ -75,10 +78,12 @@ export class Saver {
         items: [...this.items.values()].filter((record) => record !== null),
         removedItems: [...this.items].filter(([, record]) => record === null).map(([id]) => id),
         resources: [...this.resources.values()],
+        gold: [...this.gold],
       });
       this.characters.clear();
       this.items.clear();
       this.resources.clear();
+      this.gold.length = 0;
       return true;
     } catch (error) {
       console.error(`Saving ${this.characters.size} characters and ${this.items.size} items failed `

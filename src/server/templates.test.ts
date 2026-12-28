@@ -61,7 +61,7 @@ test('using a skill tells only its owner what rose, and more strength carries mo
   const messages = sim.tick(100);
   expect(own(messages, ann)).toMatchObject([
     { type: 'risen', what: 'mining', value: 501 }, { type: 'risen', what: 'strength', value: 51 },
-    { type: 'load', limit: carryLimit(51) },
+    { type: 'load', limit: carryLimit(51) }, { type: 'health', health: 75, maximum: 75 },
   ]);
   expect(own(messages, bob)).toEqual([]);
   expect(sim.takeChanges().characters).toMatchObject([{ id: ann, skills: { mining: 501 }, attributes: { strength: 51 } }]);

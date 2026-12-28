@@ -42,6 +42,9 @@ const turned = (name: string, rest: Omit<TileDefinition, 'image'>) =>
 const wall = (name: string) =>
   EDGES.map((edge) => ({ image: art(`${name}_${edge}`), type: 'wall', walls: edge }));
 
+/** Props that characters can work at. */
+const STATIONS: Record<string, string> = { 'Misc C8': 'forge', 'Misc C2': 'anvil' };
+
 /** Add new tiles at the end: a tile's number is its place in this list. */
 const TILES: TileDefinition[] = [
   { image: '../public/tiles/water.png', type: 'water', blocks: true },
@@ -68,7 +71,7 @@ const TILES: TileDefinition[] = [
     'Misc A9', 'Misc B1', 'Misc B2', 'Misc B5', 'Misc B7', 'Misc B14', 'Misc B17', 'Misc B18',
     'Misc B26', 'Misc B27', 'Misc B28', 'Misc B42', 'Misc B52', 'Misc C2', 'Misc C8', 'Misc E1',
     'Chest A1',
-  ].flatMap((name) => turned(name, { type: 'prop', blocks: true })),
+  ].flatMap((name) => turned(name, { type: STATIONS[name] ?? 'prop', blocks: true })),
   ...['Misc B39', 'Misc B40'].flatMap((name) => turned(name, { type: 'rug' })),
 ];
 
@@ -146,7 +149,7 @@ export function generate(seed: number) {
     ...Array.from({ length: ROOF_LAYERS }, (_, i) => `roof-${i + 1}`),
   ];
   const layers = new Map(names.map((name) => [name, new Array<number>(SIZE * SIZE).fill(0)]));
-  const areas: { name: string; type: string; x: number; y: number; width: number; height: number }[] = [];
+  const areas: { name: string; type: string; x: number; y: number; width: number; height: number; limit?: number }[] = [];
 
   const put = (layer: string, x: number, y: number, name: string | null) => {
     layers.get(layer)![y * SIZE + x] = name === null ? 0 : tile(name);
@@ -302,7 +305,18 @@ export function generate(seed: number) {
   put('detail', 140, 134, 'Misc B40_N');
 
   for (const [x, y, name] of props) put('things', x, y, name);
+  areas.push({ name: 'shopkeeper', type: 'shopkeeper', x: 139, y: 132, width: 1, height: 1 });
+  areas.push({ name: 'healer', type: 'healer', x: 139, y: 119, width: 1, height: 1 });
   areas.push({ name: 'arrivals', type: 'spawn', x: 125, y: 129, width: 7, height: 4 });
+
+  // Wide enough that a newcomer can find one skeleton away from the others, and none near the rock
+  // straight up from the square. Knights live in three corners of the world.
+  for (const [x, y] of [[48, 96], [32, 48], [128, 40], [152, 0], [176, 96], [192, 168], [112, 176], [64, 176]] as const) {
+    areas.push({ name: 'skeleton', type: 'monsters', x, y, width: 32, height: 32, limit: 10 });
+  }
+  for (const [x, y] of [[4, 8], [228, 8], [228, 228]] as const) {
+    areas.push({ name: 'knight', type: 'monsters', x, y, width: 24, height: 24, limit: 5 });
+  }
 
   const tileLayers = [...layers].map(([name, data], i) => ({
     type: 'tilelayer' as const,
@@ -341,7 +355,7 @@ export function generate(seed: number) {
       y: 0,
       opacity: 1,
       visible: true,
-      objects: areas.map(({ x, y, width, height, ...area }, i) => ({
+      objects: areas.map(({ x, y, width, height, limit, ...area }, i) => ({
         id: i + 1,
         ...area,
         rotation: 0,
@@ -350,6 +364,7 @@ export function generate(seed: number) {
         y: y * TILE.height,
         width: width * TILE.height,
         height: height * TILE.height,
+        ...(limit && { properties: [{ name: 'limit', type: 'int', value: limit }] }),
       })),
     }],
   };

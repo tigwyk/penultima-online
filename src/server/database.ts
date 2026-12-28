@@ -60,10 +60,10 @@ export class ShardDatabase {
   async load(): Promise<World> {
     const world = await this.client.query<{ time: number }>('SELECT time FROM world');
     const characters = await this.client.query<CharacterRecord>(
-      'SELECT id, name, tint, x, y, z, direction, template, skills, attributes FROM characters ORDER BY id',
+      'SELECT id, name, tint, x, y, z, direction, template, skills, attributes, health FROM characters ORDER BY id',
     );
     const items = await this.client.query<ItemRecord>(
-      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires FROM items',
+      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, corpse FROM items',
     );
     const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full" FROM resources');
     return {
@@ -76,35 +76,40 @@ export class ShardDatabase {
   }
 
   /** Writes everything or nothing. */
-  async save({ time, characters, items, removedItems, resources }: Changes): Promise<void> {
+  async save({ time, characters, items, removedItems, resources, gold }: Changes): Promise<void> {
     const deadline = setTimeout(
       () => this.lose(new Error('Writing a snapshot took too long')), WRITE_TIMEOUT_MS,
     );
     try {
       await this.transaction(async () => {
         await this.client.query(`
-          INSERT INTO characters (id, name, tint, x, y, z, direction, template, skills, attributes)
-          SELECT id, name, tint, x, y, z, direction, template, skills, attributes
+          INSERT INTO characters (id, name, tint, x, y, z, direction, template, skills, attributes, health)
+          SELECT id, name, tint, x, y, z, direction, template, skills, attributes, health
           FROM jsonb_populate_recordset(NULL::characters, $1)
           ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name, tint = EXCLUDED.tint, direction = EXCLUDED.direction,
             x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, template = EXCLUDED.template,
-            skills = EXCLUDED.skills, attributes = EXCLUDED.attributes
+            skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, health = EXCLUDED.health
         `, [JSON.stringify(characters)]);
         await this.client.query(`
-          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires)
-          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires
+          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, corpse)
+          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, corpse
           FROM jsonb_populate_recordset(NULL::items, $1)
           ON CONFLICT (id) DO UPDATE SET
             kind = EXCLUDED.kind, amount = EXCLUDED.amount, owner = EXCLUDED.owner,
             bag = EXCLUDED.bag, slot = EXCLUDED.slot,
-            x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, expires = EXCLUDED.expires
+            x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, expires = EXCLUDED.expires,
+            maker = EXCLUDED.maker, durability = EXCLUDED.durability, maximum = EXCLUDED.maximum, corpse = EXCLUDED.corpse
         `, [JSON.stringify(items)]);
         await this.client.query('DELETE FROM items WHERE id = ANY($1)', [removedItems]);
         await this.client.query(`
           INSERT INTO resources SELECT * FROM jsonb_populate_recordset(NULL::resources, $1)
           ON CONFLICT (x, y, source) DO UPDATE SET "full" = EXCLUDED."full"
         `, [JSON.stringify(resources)]);
+        await this.client.query(`
+          INSERT INTO gold_log (time, who, reason, amount)
+          SELECT time, who, reason, amount FROM jsonb_populate_recordset(NULL::gold_log, $1)
+        `, [JSON.stringify(gold)]);
         await this.client.query('UPDATE world SET time = $1', [time]);
       });
     } finally {

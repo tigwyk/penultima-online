@@ -53,6 +53,33 @@ export function canReach(terrain: Terrain, from: Point, to: Point, steps = REACH
     && canReach(terrain, neighbour(from, i as Direction), to, steps - 1));
 }
 
+/**
+ * Whether a straight line between two tiles is free, by the same rule for corners as walking. It is
+ * the same line in both directions, and so is the answer.
+ */
+export function hasLine(terrain: Terrain, from: Point, to: Point): boolean {
+  if (!terrain.isOpen(from)) return false;
+  const [across, down] = [Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
+  const [right, below] = [Math.sign(to.x - from.x), Math.sign(to.y - from.y)];
+  let tile: Point = { x: from.x, y: from.y };
+  for (let i = 0, j = 0; i < across || j < down;) {
+    // Which edge of the tile the line leaves by; 0 when it passes exactly through a corner.
+    const side = (1 + 2 * i) * down - (1 + 2 * j) * across;
+    const step = { x: side <= 0 ? right : 0, y: side >= 0 ? below : 0 };
+    const direction = STEPS.findIndex(({ x, y }) => x === step.x && y === step.y) as Direction;
+    if (!canStep(terrain, tile, direction)) return false;
+    if (side <= 0) i++;
+    if (side >= 0) j++;
+    tile = { x: tile.x + step.x, y: tile.y + step.y };
+  }
+  return true;
+}
+
+/** Counting a diagonal as one tile. */
+export function distance(a: Point, b: Point): number {
+  return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+}
+
 export function stepDuration(run: boolean): number {
   return run ? RUN_MS : WALK_MS;
 }

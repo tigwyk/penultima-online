@@ -43,7 +43,7 @@ const map = await loadMap();
 const open = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile));
 const items = Array.from({ length: Number(process.argv[4]) }, (_, i): ItemRecord => ({
   id: i + 1, kind: 'gold', amount: 5, owner: null, bag: null, slot: null,
-  ...open[Math.floor(Math.random() * open.length)]!, z: 0, expires: GROUND_MS,
+  ...open[Math.floor(Math.random() * open.length)]!, z: 0, expires: GROUND_MS, maker: null, durability: null, maximum: null,
 }));
 const simulation = new SlowSimulation({ random: Math.random, map, items });
 const database = await ShardDatabase.open(process.argv[2]!);

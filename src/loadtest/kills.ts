@@ -1,0 +1,190 @@
+/**
+ * Usage: node src/loadtest/kills.ts [kills, 20 by default]
+ * Kills the server again and again while bots move, make, sell, trade, fight, die and loot, each time at
+ * a random moment, and checks what was saved. Nothing makes or uses up the bows on the ground or the
+ * armour here, so their numbers must never change. Pairs of bots exchange two suits of armour over and
+ * over: a trade saved half done would leave both with one of them. Each fighter carries a bow with its
+ * own name on it, which shows whether a death was saved half done.
+ */
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import { ShardDatabase } from '../server/database.ts';
+import { reportGold } from '../server/gold.ts';
+import { CORPSE_MS, GROUND_MS, type ItemRecord } from '../server/items.ts';
+import { loadMap } from '../server/load-map.ts';
+import { createTestDatabase } from '../server/test-database.ts';
+import { character } from '../server/test-people.ts';
+import { ITEM_KINDS, type ItemKind } from '../shared/items.ts';
+import { tilesIn } from '../shared/world-map.ts';
+import { distance } from '../shared/world.ts';
+import { findTown, newTally } from './life.ts';
+import { Players, botName, huntingGrounds, spreadOut } from './run.ts';
+
+const TRADERS = 20;
+/** Of the others, a third lives by the forge, a third at the shop and a third on the square. */
+const BOTS = 140;
+/** Besides those: warriors among skeletons, most of them about to die. The last are ghosts at the healer's. */
+const FIGHTERS = 80;
+const GHOSTS = 20;
+const ALL = BOTS + FIGHTERS;
+/** Much more often than in the game, and each part written slowly, so that most kills hit a half-written snapshot. */
+const SNAPSHOT_MS = 100;
+const PART_SECONDS = 0.03;
+
+const kills = Number(process.argv[2] ?? 20);
+const map = await loadMap();
+const open = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile));
+const square = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
+const town = findTown(map);
+const STARTS = ['smithy', 'shop', 'home'] as const;
+const homes = [
+  // Where no monster comes.
+  ...spreadOut(map, square, 100).filter((home) => map.spawnAreas.every((area) => tilesIn(area).every((tile) => distance(tile, home) > 25)))
+    .slice(0, TRADERS / 2).flatMap((home) => [home, home]),
+  ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square][i % 3]!),
+  ...huntingGrounds(map, square, FIGHTERS - GHOSTS),
+  ...Array.from({ length: GHOSTS }, () => town.healer.tile),
+];
+if (homes.length !== ALL) throw new Error('Too few places without monsters');
+const isGhost = (i: number) => i >= ALL - GHOSTS;
+
+const items: ItemRecord[] = [];
+const add = (kind: ItemKind, amount: number, change: Partial<ItemRecord> = {}) => {
+  const durability = (ITEM_KINDS[kind] as { durability?: number }).durability ?? null;
+  items.push({
+    id: items.length + 1, kind, amount, owner: null, bag: null, slot: null, x: 0, y: 0, z: 0,
+    expires: null, maker: null, durability, maximum: durability, corpse: null, ...change,
+  });
+  return items.length;
+};
+const lay = (kind: ItemKind, amount: number, count: number) => {
+  for (let i = 0; i < count; i++) add(kind, amount, { ...open[Math.floor(Math.random() * open.length)]!, expires: GROUND_MS });
+};
+for (let i = 0; i < TRADERS; i++) add('armour', 1, { owner: i + 1 });
+for (let i = TRADERS; i < BOTS; i++) {
+  for (const [kind, amount] of [['gold', 500], ['pickaxe', 1], ['axe', 1], ['ingot', 30], ['ore', 10], ['log', 10], ['bag', 1]] as const) {
+    add(kind, amount, { owner: i + 1 });
+  }
+}
+for (let i = BOTS; i < ALL; i++) {
+  const { x, y } = homes[i]!;
+  const place = isGhost(i) ? { bag: add('corpse', 1, {
+    x, y, expires: CORPSE_MS.person,
+    corpse: { of: 'person', name: botName(i), tint: 0, direction: 0, owner: i + 1, heir: botName(i), until: null },
+  }) } : { owner: i + 1 };
+  add('bow', 1, { ...place, maker: botName(i) });
+  add('gold', 100, place);
+  add('sword', 1, place);
+  add('bandage', 100, place);
+}
+lay('gold', 5, 10_000);
+lay('bow', 1, 5_000);
+
+/** Few can take more than a blow or two. All can bring others back from death. */
+function fighter(i: number) {
+  const { skills } = character(i + 1, botName(i));
+  return { template: 'warrior' as const, health: isGhost(i) ? 0 : 5 + (i % 4) * 20, skills: { ...skills, swordsmanship: 500, healing: 1_000 } };
+}
+
+const database = await createTestDatabase();
+const look = new pg.Client(database.url);
+const problems: string[] = [];
+const tally = newTally();
+try {
+  const seeding = await ShardDatabase.open(database.url);
+  await seeding.save({
+    time: 0, items, removedItems: [], resources: [], gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS }],
+    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), ...home, ...(i >= BOTS && fighter(i)) })),
+  });
+  await seeding.close();
+  await look.connect();
+  const query = async <T extends object>(sql: string) => (await look.query<T>(sql)).rows;
+  await query(`
+    CREATE FUNCTION dawdle() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(${PART_SECONDS}); RETURN NULL; END $$;
+    CREATE TRIGGER slow_characters AFTER INSERT OR UPDATE ON characters FOR EACH STATEMENT EXECUTE FUNCTION dawdle();
+    CREATE TRIGGER slow_items BEFORE INSERT OR DELETE ON items FOR EACH STATEMENT EXECUTE FUNCTION dawdle();
+    CREATE TRIGGER slow_gold BEFORE INSERT ON gold_log FOR EACH STATEMENT EXECUTE FUNCTION dawdle()`);
+  let duringWrite = 0;
+  let before = '';
+  let exchanged = 0;
+  const returned = new Set<number>(Array.from({ length: GHOSTS }, (_, i) => ALL - i));
+  const died = new Set<number>();
+
+  for (let kill = 1; kill <= kills; kill++) {
+    const child = fork(fileURLToPath(new URL('./restart-shard.ts', import.meta.url)), [database.url, String(SNAPSHOT_MS)]);
+    const [port] = await once(child, 'message') as [number];
+    const players = new Players();
+    try {
+      await players.join(port, homes, map, {
+        restless: false, arrive: false,
+        work: (i) => ({
+          town, tally,
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i < BOTS ? { start: STARTS[(i - TRADERS) % 3]! } : { role: 'warrior' as const }),
+        }),
+      });
+      // Long enough, now and then, to get far on the way to the healer.
+      await sleep((kill % 4 === 0 ? 14_000 : 2_000) + Math.random() * 2_000);
+      const lost = players.bots.filter((bot) => bot.disconnected).length;
+      const writing = await query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'");
+      duringWrite += writing.length;
+      if (lost) problems.push(`Kill ${kill}: ${lost} bots had been disconnected before it`);
+    } finally {
+      child.kill('SIGKILL');
+      await once(child, 'exit');
+      await sleep(100); // the last messages may still be arriving
+      for (const { id, everReturned } of players.bots) if (everReturned) returned.add(id);
+      players.close();
+    }
+    const check = (what: string, found: unknown, expected: unknown) => {
+      if (JSON.stringify(found) !== JSON.stringify(expected)) {
+        problems.push(`Kill ${kill}: ${what}: ${JSON.stringify(found)} instead of ${JSON.stringify(expected)}`);
+      }
+    };
+    const [totals] = await query<{ bow: number; armour: number }>(`
+      SELECT coalesce(sum(amount) FILTER (WHERE kind = 'bow'), 0)::int AS bow,
+        coalesce(sum(amount) FILTER (WHERE kind = 'armour'), 0)::int AS armour FROM items`);
+    check('what must stay the same', totals, { bow: 5_000 + FIGHTERS, armour: TRADERS });
+    const [lost] = await query<{ count: number }>(`
+      SELECT count(*)::int AS count FROM items i WHERE
+        (bag IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items b WHERE b.id = i.bag AND b.kind IN ('bag', 'corpse')))
+        OR (owner IS NOT NULL AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.id = i.owner))
+        OR (owner IS NOT NULL AND bag IS NOT NULL) OR (owner IS NULL AND bag IS NULL AND expires IS NULL)
+        OR amount < 1`);
+    const [equipped] = await query<{ count: number }>('SELECT count(*)::int AS count FROM items i JOIN characters c ON c.id = i.owner WHERE c.health = 0');
+    check('things that ghosts have', equipped!.count, 0);
+    check('items in no place or in two', lost!.count, 0);
+    // Whose bow is where: with the living, or in a corpse of the dead and of those who have not come back for it.
+    const fates = await query<{ id: number; health: number; owner: number | null; corpse: number | null; bows: number }>(`
+      SELECT c.id, c.health, max(i.owner)::int AS owner, max((b.corpse->>'owner')::int)::int AS corpse, count(i.id)::int AS bows
+      FROM characters c LEFT JOIN items i ON i.maker = c.name AND i.kind = 'bow' LEFT JOIN items b ON b.id = i.bag
+      WHERE c.id > ${BOTS} GROUP BY c.id`);
+    check('fighters', fates.length, FIGHTERS);
+    for (const { id, health, owner, corpse, bows } of fates) {
+      if (health === 0 && !isGhost(id - 1)) died.add(id);
+      const right = bows === 1 && (owner === id || corpse === id) && (health === 0 ? corpse === id : owner === id || returned.has(id));
+      check(`fighter ${id} with ${health} health, whose bow is with ${owner} or in the corpse of ${corpse}`, right, true);
+    }
+    const armour = await query<{ id: number; owner: number }>("SELECT id, owner FROM items WHERE kind = 'armour' ORDER BY id");
+    const owners = armour.map(({ owner }) => owner);
+    for (let i = 0; i < TRADERS; i += 2) {
+      check(`owners of pair ${i / 2 + 1}`, owners.slice(i, i + 2).sort((a, b) => a - b), [i + 1, i + 2]);
+    }
+    if (before && before !== owners.join()) exchanged++;
+    before = owners.join();
+    const { logged, existing } = await reportGold(look);
+    check('gold that exists', existing, logged);
+    console.log(`Kill ${kill}: ${problems.length} problems so far; ${existing} gold, trades done: ${tally.traded}; died: ${died.size} fighters; ${duringWrite} hit a write`);
+  }
+  if (kills > 5 && exchanged < kills / 4) problems.push(`Saved armour changed hands between only ${exchanged} kills`);
+  if (kills > 5 && died.size < 10) problems.push(`Only ${died.size} fighters died`);
+} finally {
+  await look.end().catch(() => {});
+  await database.drop();
+}
+console.log('Done by the bots:', tally);
+for (const problem of problems) console.log(problem);
+console.log(problems.length ? 'FAILED' : `PASSED: ${kills} kills`);
+process.exit(problems.length ? 1 : 0);

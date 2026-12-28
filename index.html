@@ -27,6 +27,8 @@
       #create { width: min(560px, 96vw); max-height: 96vh; overflow-y: auto; }
       #create h2 { margin: 0; font-size: 20px; }
       #looks { display: flex; gap: 16px; align-items: center; }
+      body { cursor: var(--arrow, default); }
+      button, label { cursor: var(--point, pointer); }
       #looks label { flex: 1; display: grid; gap: 6px; }
       #welcome:has(#create:not([hidden])) #logo { display: none; }
       #preview { width: 120px; height: 144px; background: #7f8a78; image-rendering: pixelated; }
@@ -38,7 +40,7 @@
       #templates { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
       #templates label {
         display: grid; grid-template-columns: auto 1fr; column-gap: 10px; padding: 8px 10px;
-        background: #1a110a; border: 1px solid #5a3a1e; cursor: pointer;
+        background: #1a110a; border: 1px solid #5a3a1e;
       }
       #templates label:has(:checked) { border-color: #ffe28a; }
       #templates span { grid-column: 2; font-size: 14px; }
@@ -65,18 +67,18 @@
       #overhead p { margin: 0; overflow-wrap: anywhere; }
       #windows { position: fixed; left: 0; top: 0; }
       .window {
-        position: absolute; padding: 8px; background: #2a1c10f2; border: 2px solid #8a5a2e;
+        position: absolute; padding: 8px; background: #2a1c10; border: 2px solid #8a5a2e;
         color: #fff; font: 15px/1.4 system-ui, sans-serif; user-select: none;
       }
       .window header {
         display: flex; justify-content: space-between; align-items: center;
-        cursor: move; touch-action: none;
+        cursor: var(--grab, move); touch-action: none;
       }
       .window h2 { margin: 0; font: inherit; font-weight: 600; }
       .close { min-width: 32px; min-height: 32px; background: none; border: 0; color: inherit; font: inherit; }
       .container { position: relative; background: #1a110a; border: 1px solid #5a3a1e; }
       .item {
-        width: 32px; height: 32px; padding: 0; background: none; border: 0; cursor: grab; touch-action: none;
+        width: 32px; height: 32px; padding: 0; background: none; border: 0; cursor: var(--grab, grab); touch-action: none;
       }
       .container .item { position: absolute; }
       .slot .item { position: relative; display: block; }
@@ -86,6 +88,34 @@
         text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 2px #000; pointer-events: none;
       }
       .item canvas, #dragged { width: 32px; height: 32px; image-rendering: pixelated; }
+      .window > .all, .life button {
+        min-height: 32px; margin-top: 8px; padding: 4px 12px; background: #5a3a1e; border: 1px solid #8a5a2e; color: #fff;
+        font: 15px/1.4 system-ui, sans-serif;
+      }
+      .health, .ghost {
+        position: fixed; left: 50%; translate: -50%; padding: 6px; background: #2a1c10; border: 2px solid #8a5a2e;
+        color: #fff; font: 15px/1.4 system-ui, sans-serif;
+      }
+      .health { bottom: 12px; width: 200px; pointer-events: none; }
+      .ghost { bottom: 64px; width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
+      @media (max-width: 1080px) { .health, .ghost { left: auto; right: 12px; translate: none; } }
+      .ghost p, .life p { margin: 0; }
+      .foe { width: 200px; }
+      .foe h2::first-letter { text-transform: uppercase; }
+      .bar { position: relative; height: 20px; background: #1a110a; border: 1px solid #5a3a1e; text-align: center; }
+      .bar div { position: absolute; inset: 0 auto 0 0; background: #a5281c; transition: width 0.15s; }
+      .bar span { position: relative; font: 600 13px/20px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+      .life { width: 296px; }
+      .life button { margin-right: 8px; }
+      .life button:focus, .all:focus { outline: 2px solid #ffe28a; }
+      .grey canvas { filter: grayscale(1); }
+      .float p { font-size: 20px; animation: rise 1.1s ease-out forwards; }
+      .hurt { color: #ff8a70; }
+      .miss { color: #ddd; }
+      .miss p { font-size: 15px; }
+      .heal { color: #9dea8c; }
+      @keyframes rise { 60% { opacity: 1; } to { opacity: 0; transform: translateY(-34px); } }
+      @media (prefers-reduced-motion: reduce) { @keyframes rise { to { opacity: 1; } } }
       .worn { display: grid; gap: 6px; width: 258px; }
       .worn > div { display: flex; gap: 10px; align-items: center; }
       .slot { width: 32px; height: 32px; padding: 3px; background: #1a110a; border: 1px solid #5a3a1e; }
@@ -97,7 +127,41 @@
       .skills dd { margin: 0; font-variant-numeric: tabular-nums; }
       .skills h3 { margin-top: 8px; font: inherit; font-weight: 600; }
       .skills ul { padding-left: 18px; font-size: 14px; }
+      .craft { width: 376px; max-height: calc(100vh - 190px); overflow-y: auto; padding-right: 8px; }
+      .craft h3 { margin: 10px 0 6px; font: inherit; font-weight: 600; }
+      .craft ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+      .craft li { display: grid; grid-template-columns: 32px 1fr auto; column-gap: 10px; align-items: center; }
+      .craft canvas { width: 32px; height: 32px; image-rendering: pixelated; }
+      .craft p { margin: 0; font-size: 14px; }
+      .craft p:first-child { font-weight: 600; }
+      .craft p:first-child::first-letter { text-transform: uppercase; }
+      .shop li { grid-template-columns: 32px 1fr auto auto; }
+      .shop > p { font-weight: 600; }
+      .shop input {
+        width: 74px; min-height: 32px; box-sizing: border-box; padding: 4px 6px;
+        background: #1a110a; border: 1px solid #8a5a2e; color: inherit; font: inherit;
+      }
+      .shop input:focus { outline: 2px solid #ffe28a; }
+      .offered { opacity: 0.45; }
+      .trade > p:first-child { font-size: 15px; }
+      .trade .changed { outline: 1px solid #ffe28a; outline-offset: 2px; }
+      .trade .changed span, .trade .news { color: #ffe28a; font-size: 14px; }
+      .trade .news { margin-top: 8px; }
+      .trade .answers { display: flex; gap: 8px; margin-top: 10px; }
+      .trade .answers button, .menu button {
+        min-height: 32px; padding: 4px 12px; background: #5a3a1e; border: 1px solid #8a5a2e; color: #fff;
+        font: 15px/1.4 system-ui, sans-serif;
+      }
+      .trade .answers button[aria-disabled="true"] { background: none; color: #c9b8a6; }
+      .menu { position: absolute; z-index: 1000; white-space: nowrap; }
+      .menu button:focus { outline: 2px solid #ffe28a; }
+      .craft .lacking { color: #ffb0a0; }
+      .craft li button {
+        min-height: 32px; padding: 4px 12px; background: #5a3a1e; border: 1px solid #8a5a2e; color: inherit; font: inherit;
+      }
+      .craft li button[aria-disabled="true"] { background: none; color: #c9b8a6; }
       .heavy { color: #ffb0a0; font-weight: 600; }
+      .holding, .holding * { cursor: var(--hold, grabbing) !important; }
       #dragged { position: fixed; left: 0; top: 0; pointer-events: none; }
       #tip {
         position: fixed; left: 0; top: 0; padding: 2px 8px; background: #000d; color: #fff;
@@ -137,10 +201,11 @@
       <p id="status" role="status"></p>
       <div id="retrying" hidden><button id="stop" type="button">Stop trying</button></div>
     </div>
-    <p id="help" hidden>Walk: hold a mouse button, or WASD. Run: also hold Shift. Talk: press Enter.<br />
+    <p id="help" hidden>Walk: hold a mouse button, or WASD. Run: also hold Shift. Talk: press Enter. Trade: right-click a player, or T.<br />
       Items: drag them to and from your backpack; hold Shift to choose how many.<br />
-      Take the nearest: E. Drop the selected: Q. Open a bag, put on or take off, or use a tool: double-click or F.<br />
-      Show or hide the backpack: I, what you wear: C, and your skills: K.</p>
+      Take the nearest: E. Drop the selected: Q. Open a bag, put on or take off, or use a tool or an anvil: double-click or F.<br />
+      Show or hide the backpack: I, what you wear: C, and your skills: K. Shop: click the shopkeeper.<br />
+      Fight: double-click a monster, or R for the nearest; Escape stops. Bandage yourself: H. Open a corpse: double-click or F.</p>
     <!-- Hidden from screen readers, because the log says the same. -->
     <div id="overhead" aria-hidden="true"></div>
     <section id="chat" aria-label="Chat" hidden>

@@ -1,8 +1,10 @@
-import { ITEM_KINDS, kindOf, type ItemKind, type ItemView, type Place, type Slot } from '../shared/items.ts';
+import { ITEM_KINDS, kindOf, newDurability, type Corpse, type ItemKind, type ItemView, type Place, type Slot } from '../shared/items.ts';
 import type { Point } from '../shared/tiles.ts';
 
 /** How long an item lies on the ground before it vanishes, with everything in it. */
 export const GROUND_MS = 60 * 60_000;
+/** The same for corpses. */
+export const CORPSE_MS = { monster: 5 * 60_000, person: 15 * 60_000 };
 
 /** An item as it is saved: worn when it has a slot, else in a backpack, in a bag or on the ground. */
 export interface ItemRecord {
@@ -17,10 +19,33 @@ export interface ItemRecord {
   z: number;
   /** World time at which it vanishes from the ground. */
   expires: number | null;
+  maker: string | null;
+  durability: number | null;
+  maximum: number | null;
+  corpse?: CorpseRecord | null;
+}
+
+export interface CorpseRecord extends Corpse {
+  /** World time from which it is no longer only for its owner; null when it always is. */
+  until: number | null;
 }
 
 export interface Item extends ItemView {
   expires: number | null;
+  corpse?: CorpseRecord;
+}
+
+/** Why gold came to be or ceased to exist, and who did it, if anyone. */
+export interface Cause {
+  who: number | null;
+  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot';
+}
+
+/** Gold that came to be, or ceased to exist when the amount is negative. */
+export interface GoldRecord extends Cause {
+  /** World time. */
+  time: number;
+  amount: number;
 }
 
 /** Everything directly in a bag, or carried and worn by a character. */
@@ -44,19 +69,26 @@ export class Items {
   private readonly byTile = new Map<number, Set<Item>>();
   private readonly byOwner = new Map<number, Contents>();
   private readonly byBag = new Map<number, Contents>();
-  /** Those on the ground, the first to vanish first. All get the same time, so new ones go last. */
-  private readonly aging = new Set<Item>();
+  /** Those on the ground, by how long they may lie there, the first to vanish first. New ones go last. */
+  private readonly aging = new Map<number, Set<Item>>();
   /** Those that differ from what `takeChanges` last returned, including removed ones. */
   private readonly changed = new Set<number>();
+  /** Since the last call of `takeChanges`. */
+  private gold: GoldRecord[] = [];
   private readonly listener: Listener;
   private lastId = 0;
 
   constructor(records: ItemRecord[], listener: Listener) {
     this.listener = listener;
     for (const record of records.toSorted((a, b) => (a.expires ?? 0) - (b.expires ?? 0))) {
-      const { id, kind, amount, expires } = record;
+      const { id, kind, amount, expires, maker, durability, maximum, corpse } = record;
       if (!Object.hasOwn(ITEM_KINDS, kind)) throw new Error(`Item ${id} is of unknown kind "${kind}"`);
-      const item = { id, kind, amount, place: placeOf(record), expires };
+      const item: Item = {
+        id, kind, amount, place: placeOf(record), expires,
+        ...quality(kind, maker ?? undefined),
+        ...(durability !== null && { durability, maximum: maximum! }),
+        ...(corpse && { corpse }),
+      };
       this.byId.set(id, item);
       this.index(item);
       this.lastId = Math.max(this.lastId, id);
@@ -96,6 +128,17 @@ export class Items {
     return place;
   }
 
+  /** The corpse that an item is or lies in, however deep. */
+  corpseAround(item: Item): Item | undefined {
+    return this.around(item).find(({ corpse }) => corpse);
+  }
+
+  /** The latest corpse of a character that still has something in it. */
+  remainsOf(character: number): Item | undefined {
+    return [...this.aging.get(CORPSE_MS.person) ?? []]
+      .findLast(({ id, corpse }) => corpse!.owner === character && this.inBag(id).size > 0);
+  }
+
   /** A bag and the bags around it, from the inside out. */
   around(bag: Item): Item[] {
     const bags = [bag];
@@ -113,10 +156,25 @@ export class Items {
     return 1 + deepest;
   }
 
-  create(kind: ItemKind, amount: number, place: Place, time: number): void {
-    const item: Item = { id: ++this.lastId, kind, amount, place, expires: null };
+  /** Only gold needs a cause, here and below. */
+  create(kind: ItemKind, amount: number, place: Place, time: number, maker?: string, cause?: Cause): Item {
+    this.logGold(kind, amount, time, cause);
+    return this.add(kind, amount, place, time, maker);
+  }
+
+  /** An empty one, on the ground. */
+  createCorpse(corpse: CorpseRecord, place: Place, time: number): Item {
+    return this.add('corpse', 1, place, time, undefined, corpse);
+  }
+
+  /** Without counting it as new, because it may be split off from something. */
+  private add(kind: ItemKind, amount: number, place: Place, time: number, maker?: string, corpse?: CorpseRecord): Item {
+    const item: Item = {
+      id: ++this.lastId, kind, amount, place, expires: null, ...quality(kind, maker), ...(corpse && { corpse }),
+    };
     this.byId.set(item.id, item);
     this.arrive(item, null, place, time);
+    return item;
   }
 
   /** Moves some or all of an item; a part becomes an item of its own. */
@@ -126,31 +184,70 @@ export class Items {
       return;
     }
     this.shrink(item, amount);
-    this.create(item.kind, amount, to, time);
+    this.add(item.kind, amount, to, time);
   }
 
   /** Moves some or all of a stack onto another of the same kind. */
   merge(item: Item, amount: number, target: Item, time: number): void {
     if (amount === item.amount) this.remove(item);
     else this.shrink(item, amount);
-    this.grow(target, amount, time);
+    this.enlarge(target, amount, time);
+  }
+
+  /** Uses up some or all of an item. */
+  take(item: Item, amount: number, time: number, cause?: Cause): void {
+    this.logGold(item.kind, -amount, time, cause);
+    if (amount === item.amount) this.remove(item);
+    else this.shrink(item, amount);
   }
 
   /** Adds new ones to a stack. */
-  grow(stack: Item, amount: number, time: number): void {
+  grow(stack: Item, amount: number, time: number, cause?: Cause): void {
+    this.logGold(stack.kind, amount, time, cause);
+    this.enlarge(stack, amount, time);
+  }
+
+  private enlarge(stack: Item, amount: number, time: number): void {
     this.resize(stack, amount);
     this.put(stack, stack.place, time);
   }
 
-  removeExpired(time: number): void {
-    for (const item of this.aging) {
-      if (item.expires! > time) return;
+  /** Changes how worn an item is. It is destroyed when nothing is left of either number. */
+  setDurability(item: Item, durability: number, maximum: number): void {
+    if (durability <= 0 || maximum <= 0) {
       this.remove(item);
+      return;
+    }
+    item.durability = Math.min(durability, maximum);
+    item.maximum = maximum;
+    this.changed.add(item.id);
+    this.listener(item, item.place, item.place);
+  }
+
+  removeExpired(time: number): void {
+    for (const sameLifetime of this.aging.values()) {
+      for (const item of sameLifetime) {
+        if (item.expires! > time) break;
+        this.logVanished(item, time);
+        this.remove(item);
+      }
     }
   }
 
+  private logVanished(item: Item, time: number): void {
+    this.logGold(item.kind, -item.amount, time, { who: null, reason: 'vanished' });
+    for (const inside of this.inBag(item.id)) this.logVanished(inside, time);
+  }
+
+  /** Every creation and destruction of gold comes through here. Moving it, or splitting a pile, is neither. */
+  private logGold(kind: ItemKind, amount: number, time: number, cause?: Cause): void {
+    if (kind !== 'gold') return;
+    if (!cause) throw new Error('Gold cannot come or go without a cause');
+    this.gold.push({ ...cause, time, amount });
+  }
+
   /** What changed since the last call, as it is now, and the ids of what no longer exists. */
-  takeChanges(): { items: ItemRecord[]; removed: number[] } {
+  takeChanges(): { items: ItemRecord[]; removed: number[]; gold: GoldRecord[] } {
     const items: ItemRecord[] = [];
     const removed: number[] = [];
     for (const id of this.changed) {
@@ -159,7 +256,9 @@ export class Items {
       else removed.push(id);
     }
     this.changed.clear();
-    return { items, removed };
+    const { gold } = this;
+    this.gold = [];
+    return { items, removed, gold };
   }
 
   private put(item: Item, to: Place, time: number): void {
@@ -170,7 +269,7 @@ export class Items {
 
   private arrive(item: Item, from: Place | null, to: Place, time: number): void {
     item.place = to;
-    item.expires = to.in === 'ground' ? time + GROUND_MS : null;
+    item.expires = to.in === 'ground' ? time + lifetimeOf(item) : null;
     this.index(item);
     this.changed.add(item.id);
     this.listener(item, from, to);
@@ -202,7 +301,10 @@ export class Items {
       const there = this.byTile.get(key);
       if (there) there.add(item);
       else this.byTile.set(key, new Set([item]));
-      this.aging.add(item);
+      const lifetime = lifetimeOf(item);
+      const aging = this.aging.get(lifetime);
+      if (aging) aging.add(item);
+      else this.aging.set(lifetime, new Set([item]));
       return;
     }
     const [index, key] = this.contentsOf(place);
@@ -219,7 +321,7 @@ export class Items {
       const there = this.byTile.get(key)!;
       there.delete(item);
       if (there.size === 0) this.byTile.delete(key);
-      this.aging.delete(item);
+      this.aging.get(lifetimeOf(item))!.delete(item);
       return;
     }
     this.addWeight(place, -this.weigh(item));
@@ -248,6 +350,10 @@ export class Items {
   }
 }
 
+function lifetimeOf({ corpse }: Item): number {
+  return !corpse ? GROUND_MS : corpse.of === 'person' ? CORPSE_MS.person : CORPSE_MS.monster;
+}
+
 function tileKey({ x, y }: Point): number {
   return y * 2 ** 20 + x;
 }
@@ -258,9 +364,16 @@ function placeOf({ owner, bag, slot, x, y, z }: ItemRecord): Place {
   return slot === null ? { in: 'pack', owner, x, y } : { in: 'worn', owner, slot };
 }
 
-function record({ id, kind, amount, place, expires }: Item): ItemRecord {
+/** What sets one item apart from others of its kind when it is new. */
+function quality(kind: ItemKind, maker?: string): Pick<Item, 'maker' | 'durability' | 'maximum'> {
+  const durability = newDurability(kind, maker !== undefined);
+  return { ...(maker && { maker }), ...(durability && { durability, maximum: durability }) };
+}
+
+function record({ id, kind, amount, place, expires, maker, durability, maximum, corpse }: Item): ItemRecord {
   return {
-    id, kind, amount, expires,
+    id, kind, amount, expires, maker: maker ?? null,
+    durability: durability ?? null, maximum: maximum ?? null, corpse: corpse ?? null,
     owner: null, bag: null, slot: null, x: 0, y: 0, z: 0,
     ...withoutKind(place),
   };

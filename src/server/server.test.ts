@@ -71,6 +71,34 @@ test('two players see each other arrive and walk, and one who disconnects linger
   expect([bob.count('leave'), bob.count('enter')]).toEqual([0, 2]); // Ann once, and Cid
 });
 
+test('when two grab the same item at the same moment, exactly one gets it', async () => {
+  await server.close();
+  const ids = Array.from({ length: 30 }, (_, i) => i + 1);
+  const simulation = new Simulation({
+    random: Math.random, map: testMap(),
+    items: ids.map((id) => ({
+      id, kind: 'bow', amount: 1, owner: null, bag: null, slot: null, x: 128, y: 128, z: 0,
+      expires: 1e9, maker: null, durability: 150, maximum: 150,
+    })),
+  });
+  server = await startServer({ ...options, simulation });
+  const players = [await login('Ann'), await login('Bob')];
+  for (const id of ids) {
+    // Whoever sends first changes, so that neither always wins by that.
+    for (const player of id % 2 ? players : players.toReversed()) {
+      player.send({ type: 'move', id, amount: 1, to: { in: 'pack', at: null } });
+    }
+    await expect.poll(() => players[0]!.count('refused') + players[1]!.count('refused')).toBe(id);
+  }
+  const owners = simulation.takeChanges().items.filter(({ id }) => id <= 30).map(({ owner }) => owner);
+  expect(owners).toHaveLength(30);
+  // Each was refused exactly what the other has. In one tick, whoever joined first is served first.
+  for (const player of players) {
+    expect(owners.filter((owner) => owner === player.find('welcome').id)).toHaveLength(30 - player.count('refused'));
+  }
+  expect((players[0]!.find('refused') ?? players[1]!.find('refused')).reason).toBe('gone');
+});
+
 test.each([
   ['not JSON', 'hello'],
   ['an unknown message', '{"type":"fly"}'],

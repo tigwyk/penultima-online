@@ -1,0 +1,212 @@
+import { WebSocket } from 'ws';
+import { Walker, type Step } from '../client/walker.ts';
+import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
+import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
+import { canStep, distancesTo, neighbour, type Terrain } from '../shared/world.ts';
+
+const SPEECH_EVERY_MS = 10_000;
+const STAY_MS = 120_000;
+const LONGEST_AWAY_MS = 5_000;
+/** Steps the server may not have taken yet when a player disconnects: five planned and one on its way. */
+const MAX_UNTAKEN_STEPS = 6;
+
+export interface Sighting extends Point {
+  direction: Direction;
+}
+
+/** A player who wanders for ever around one place, walking half of the time and running the rest, talks,
+ * and now and then disconnects for a few seconds. */
+export class Bot {
+  /** Everyone in view, as the server last reported them. */
+  readonly neighbours = new Map<number, Sighting>();
+  private readonly watchers = new Map<number, (sighting: Sighting) => void>();
+  id = 0;
+  /** Whether it disconnects now and then. */
+  restless = true;
+  returns = 0;
+  /** Returns to a place too far from where the bot had been. */
+  misplaced = 0;
+  steps = 0;
+  corrections = 0;
+  heard = 0;
+  bytesReceived = 0;
+  disconnected = false;
+  private socket: WebSocket;
+  private readonly url: string;
+  private readonly name: string;
+  private untilLeaving = Math.random() * STAY_MS;
+  private away = false;
+  /** Like the browser, a bot does nothing until the server says where it is. */
+  private welcomed = false;
+  private closed = false;
+  private readonly home: Point;
+  private readonly roam: number;
+  private readonly map: Terrain;
+  /** Steps left to `home` from every tile, by `y * size + x`; null once there. */
+  private route: Int32Array | null;
+  private readonly size: number;
+  private walker: Walker | null = null;
+  private epoch = 0;
+  private target: Point;
+  private run = true;
+  private untilSpeech = Math.random() * SPEECH_EVERY_MS;
+  /** Steps still to take in a random direction, to get around an obstacle. */
+  private detour = 0;
+  private detourDirection: Direction = 0;
+
+  constructor(url: string, name: string, home: Point, roam: number, map: Terrain & { size: number }) {
+    this.url = url;
+    this.name = name;
+    this.home = home;
+    this.roam = roam;
+    this.map = map;
+    this.size = map.size;
+    this.route = distancesTo(map, map.size, home);
+    this.target = home;
+    this.socket = this.connect();
+  }
+
+  private connect(): WebSocket {
+    const socket = new WebSocket(this.url, { origin: 'http://loadtest' });
+    socket.on('open', () => this.send({ type: 'login', name: this.name }));
+    socket.on('error', () => {}); // a close always follows
+    socket.on('close', () => { if (socket === this.socket && !this.away) this.disconnected = true; });
+    socket.on('message', (data) => {
+      if (this.away) return;
+      const text = data.toString();
+      this.bytesReceived += text.length;
+      for (const message of JSON.parse(text) as ServerMessage[]) this.receive(message);
+    });
+    return socket;
+  }
+
+  /** Half of the bots say goodbye properly; the others vanish like a crashed browser. */
+  private leaveForAWhile(): void {
+    this.away = true;
+    this.welcomed = false;
+    if (Math.random() < 0.5) this.socket.close();
+    else this.socket.terminate();
+    setTimeout(() => {
+      if (this.closed) return;
+      this.away = false;
+      this.untilLeaving = STAY_MS;
+      this.returns++;
+      this.socket = this.connect();
+    }, Math.random() * LONGEST_AWAY_MS);
+  }
+
+  get isHome(): boolean {
+    return this.walker !== null && this.route === null;
+  }
+
+  update(delta: number): void {
+    if (!this.walker || !this.welcomed) return;
+    if (this.isHome && this.restless) this.untilLeaving -= delta;
+    if (this.untilLeaving <= 0) {
+      this.leaveForAWhile();
+      return;
+    }
+    this.walker.update(delta, this.choose(this.walker.tile));
+    this.untilSpeech -= delta;
+    if (this.untilSpeech > 0) return;
+    this.untilSpeech += SPEECH_EVERY_MS;
+    this.send({ type: 'say', text: 'Hail, traveller! Have you any iron ore to sell today?' });
+  }
+
+  /** Reports every move this bot sees one neighbour make. */
+  watch(id: number, watcher: (sighting: Sighting) => void): void {
+    this.watchers.set(id, watcher);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.socket.close();
+  }
+
+  private receive(message: ServerMessage): void {
+    switch (message.type) {
+      case 'welcome':
+        if (this.walker && distance(this.walker.tile, message) > MAX_UNTAKEN_STEPS) this.misplaced++;
+        this.id = message.id;
+        this.welcomed = true;
+        this.epoch = 0;
+        this.neighbours.clear();
+        this.walker = new Walker(message, message.direction, (step) => {
+          this.steps++;
+          if (this.detour > 0) this.detour--;
+          this.send({ type: 'step', ...step, epoch: this.epoch });
+        }, (tile, direction) => canStep(this.map, tile, direction));
+        break;
+      case 'enter':
+        this.see(message);
+        break;
+      case 'step':
+        this.see(message);
+        break;
+      case 'leave':
+        this.neighbours.delete(message.id);
+        break;
+      case 'say':
+        this.heard++;
+        break;
+      case 'correct':
+        this.corrections++;
+        this.epoch = message.epoch;
+        this.walker!.correct(message, message.direction);
+        break;
+    }
+  }
+
+  private see({ id, x, y, direction }: Sighting & { id: number }): void {
+    this.neighbours.set(id, { x, y, direction });
+    this.watchers.get(id)?.({ x, y, direction });
+  }
+
+  private choose(tile: Point): Step {
+    if (this.route && distance(tile, this.home) > 0) {
+      const left = (direction: Direction) => {
+        const { x, y } = neighbour(tile, direction);
+        return this.route![y * this.size + x]!;
+      };
+      return { direction: this.openDirections(tile).sort((a, b) => left(a) - left(b))[0]!, run: true };
+    }
+    this.route = null;
+    if (distance(tile, this.target) === 0) this.wander();
+    const direct = directionToward(
+      tileToScreen({ x: this.target.x - tile.x, y: this.target.y - tile.y }),
+    );
+    const direction = this.detour > 0 ? this.detourDirection : direct ?? 0;
+    if (canStep(this.map, tile, direction)) return { direction, run: this.run };
+
+    this.wander(); // the old target may be out of reach
+    this.detour = 3;
+    const open = this.openDirections(tile);
+    this.detourDirection = open[randomBetween(0, open.length - 1)]!;
+    return { direction: this.detourDirection, run: this.run };
+  }
+
+  private wander(): void {
+    this.target = {
+      x: this.home.x + randomBetween(-this.roam, this.roam),
+      y: this.home.y + randomBetween(-this.roam, this.roam),
+    };
+    this.run = Math.random() < 0.5;
+  }
+
+  /** Never empty: whoever walked in can walk out. */
+  private openDirections(tile: Point): Direction[] {
+    return ([0, 1, 2, 3, 4, 5, 6, 7] as const).filter((d) => canStep(this.map, tile, d));
+  }
+
+  private send(message: ClientMessage): void {
+    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+}
+
+function distance(a: Point, b: Point): number {
+  return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+}
+
+function randomBetween(low: number, high: number): number {
+  return low + Math.floor(Math.random() * (high - low + 1));
+}

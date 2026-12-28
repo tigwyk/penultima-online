@@ -1,0 +1,72 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { ShardDatabase } from './database.ts';
+import type { CharacterRecord, Simulation } from './simulation.ts';
+
+/** From the start of one snapshot to the start of the next. */
+export const SNAPSHOT_MS = 30_000;
+const RETRY_MS = 5_000;
+const FINAL_ATTEMPTS = 5;
+const FINAL_RETRY_MS = 1_000;
+
+/** Writes what changed in the world to the database, one snapshot at a time. */
+export class Saver {
+  private readonly simulation: Simulation;
+  private readonly database: Pick<ShardDatabase, 'save'>;
+  private readonly intervalMs: number;
+  /** Changes not yet safely written. Newer ones replace older ones. */
+  private readonly unsaved = new Map<number, CharacterRecord>();
+  private timer: NodeJS.Timeout | undefined;
+  private running: Promise<void> = Promise.resolve();
+  private stopped = false;
+
+  constructor(
+    simulation: Simulation, database: Pick<ShardDatabase, 'save'>, intervalMs = SNAPSHOT_MS,
+  ) {
+    this.simulation = simulation;
+    this.database = database;
+    this.intervalMs = intervalMs;
+    this.schedule(intervalMs);
+  }
+
+  /** Stops saving. Whatever was not written yet is lost. */
+  abandon(): void {
+    this.stopped = true;
+    clearTimeout(this.timer);
+  }
+
+  /** Writes the last snapshot, once nothing changes any more. Returns whether everything is safe. */
+  async finish(): Promise<boolean> {
+    this.abandon();
+    await this.running;
+    for (let attempt = 1; ; attempt++) {
+      if (await this.snapshot()) return true;
+      if (attempt === FINAL_ATTEMPTS) return false;
+      await sleep(FINAL_RETRY_MS);
+    }
+  }
+
+  private schedule(ms: number): void {
+    if (!this.stopped) this.timer = setTimeout(() => { this.running = this.run(); }, ms);
+  }
+
+  private async run(): Promise<void> {
+    const startedAt = performance.now();
+    const saved = await this.snapshot();
+    const next = this.intervalMs - (performance.now() - startedAt);
+    this.schedule(saved ? Math.max(0, next) : Math.min(RETRY_MS, this.intervalMs));
+  }
+
+  /** The changes are taken in one go between ticks, so they all belong to the same moment. */
+  private async snapshot(): Promise<boolean> {
+    for (const record of this.simulation.takeChanges()) this.unsaved.set(record.id, record);
+    if (this.unsaved.size === 0) return true;
+    try {
+      await this.database.save([...this.unsaved.values()]);
+      this.unsaved.clear();
+      return true;
+    } catch (error) {
+      console.error(`Saving ${this.unsaved.size} characters failed and will be retried:`, error);
+      return false;
+    }
+  }
+}

@@ -1,0 +1,125 @@
+# Penultima Online
+
+A browser-based isometric sandbox MMO in the tradition of Ultima Online, where a persistent world and a player-run society are the point of the game.
+
+## World
+
+**Shard**:
+One complete, independent copy of the world with its own characters, items and history. Nothing crosses between shards.
+_Avoid_: Server, realm, instance
+
+**Heartland**:
+The part of the world where players cannot attack each other without consent.
+_Avoid_: Safe zone, Trammel, PvE area
+
+**Lawless Lands**:
+The part of the world where any player may attack any other, and where the better resources are found.
+_Avoid_: PvP zone, Felucca, wilderness (which describes terrain, not law)
+
+**Tile**:
+The unit of position in the world; a character always stands on exactly one.
+_Avoid_: Cell, square, grid space
+
+**House**:
+A player-owned building standing on shared land in the open world, limited to one per account.
+_Avoid_: Plot, instance, base
+
+**Upkeep**:
+The recurring gold payment that keeps a house standing.
+_Avoid_: Rent, tax
+
+**Collapse**:
+The destruction of a house whose upkeep went unpaid past its warning period, which frees the land.
+_Avoid_: Decay (which applies to corpses), eviction
+
+## Items and Trade
+
+**Wear**:
+The permanent loss of an item's durability, which repair can only postpone, until the item is destroyed.
+_Avoid_: Damage, decay
+
+**Vendor**:
+A player-owned shopkeeper that sells its owner's goods from a physical spot in the world.
+_Avoid_: Auction house, shop NPC, merchant
+
+## Death
+
+**Ghost**:
+A dead character that can move but not act on the world until resurrected.
+_Avoid_: Spirit, corpse
+
+**Corpse**:
+The container left where a character or monster died, holding what it carried until it decays.
+_Avoid_: Body, loot bag, grave
+
+**Resurrection**:
+The return of a ghost to life by a healer or another player.
+_Avoid_: Respawn (which applies to monsters and resources)
+
+## Characters
+
+**Skill**:
+A named ability of a character that rises by being used.
+_Avoid_: Level, class, profession, talent
+
+**Skill Cap**:
+The hard limit on the sum of all of a character's skills, which forces every character to specialise.
+_Avoid_: Level cap, max level
+
+**Skill Lock**:
+A player's choice for each skill to rise, fall or stay fixed once the skill cap is reached.
+_Avoid_: Respec, reset
+
+**Attribute**:
+One of Strength, Dexterity or Intelligence, raised by using related skills and limited by its own combined cap.
+_Avoid_: Stat, ability score
+
+**Account**:
+One person's sign-in, holding up to two characters and at most one house per shard.
+_Avoid_: User, player (which means the person), character
+
+## Crafting and Magic
+
+**Exceptional**:
+The superior quality a skilled crafter sometimes achieves, marking the item with the maker's name.
+_Avoid_: Rare, epic, masterwork
+
+**Magery**:
+The skill of casting spells from a spellbook.
+_Avoid_: Wizardry, mage class
+
+**Reagent**:
+A gathered or bought ingredient consumed by casting a spell.
+_Avoid_: Component, material (which crafting uses)
+
+## Crime
+
+**Innocent**:
+A character who is neither a criminal nor a murderer.
+_Avoid_: Blue, civilian
+
+**Criminal**:
+A character briefly flagged for attacking an innocent.
+_Avoid_: Grey, outlaw
+
+**Murderer**:
+A character whose repeated killings of innocents make Heartland guards attack on sight, until the count fades.
+_Avoid_: Red, PK, player killer
+
+## Populating the World
+
+**Spawn Area**:
+A region that keeps a limited population of particular monsters, refilling after they are killed.
+_Avoid_: Spawner, camp, mob zone
+
+**Resource Area**:
+A small patch of land holding a limited amount of ore or wood that runs out and regrows.
+_Avoid_: Node, vein
+
+**Starting Template**:
+A new character's choice of initial skills and gear, which has no effect after creation.
+_Avoid_: Class, profession
+
+**Lingering**:
+The state of a character whose player has disconnected away from an inn or their own house, still present and vulnerable for a short time.
+_Avoid_: Logged out, offline, AFK

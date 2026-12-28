@@ -1,0 +1,37 @@
+# The map
+
+- `world.tmj` is the world: 256 x 256 tiles. The game loads this file and never regenerates it.
+- `tiles.tsj` lists the pictures and says what each does: `blocks` stops walking, and `walls` (for example `N` or `SE`) names the edges with a wall.
+- `generate.ts` made the first version from a fixed seed.
+
+## Editing it
+
+Use [Tiled](https://www.mapeditor.org), a free map editor.
+
+1. The pictures are purchased and not in Git. On a new machine, copy them in once:
+   `node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>"`
+2. Open `maps/world.tmj` in Tiled, change it and save it in the same format.
+3. Run `npm test`. It explains common mistakes, such as a building nobody can reach.
+4. Restart the server and reload the page. Both must have the same map, or players get pulled back.
+
+### Layers
+
+| Layer | Holds |
+|---|---|
+| `ground` | One tile everywhere. An empty place cannot be walked on. |
+| `detail` | Flat things on the ground: plants, rugs. |
+| `walls-back` | Walls on the north and west edges of a tile, and their corner. |
+| `things` | Trees, rocks, furniture. |
+| `walls-front` | Walls on the south and east edges, and their corner. |
+| `roof-1`, `roof-2`, `roof-3` | Rings of roof, from the eaves up. |
+| `areas` | Rectangles. Their class is `building` or `spawn`. |
+
+- A picture's ending, `_N`, `_E`, `_S` or `_W`, is the edge a wall stands on. North is the upper right of the screen, east the lower right. For the corner `Wall D10`, `_N` covers north and east, `_E` south and east, `_S` south and west, `_W` north and west.
+- Every building needs an area of class `building` over all its tiles. The game uses it to hide the roof and, for `inn`, to know who is resting there.
+- New characters appear on the open tiles of the `spawn` area.
+- Do not flip or rotate tiles; choose another picture. Do not rename layers.
+- To add a picture, add it to the end of the tileset in Tiled, then run the copy script again.
+
+## Starting again
+
+`node maps/generate.ts --overwrite` replaces both files and **throws away every change made by hand**.

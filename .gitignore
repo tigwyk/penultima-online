@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# Purchased art: its license forbids sharing the raw files, so never commit it.
+public/placeholder/

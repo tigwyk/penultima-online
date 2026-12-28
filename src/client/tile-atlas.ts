@@ -1,0 +1,121 @@
+import type Phaser from 'phaser';
+import type { Tile, WorldMap } from '../shared/world-map.ts';
+import { EDGE } from '../shared/world.ts';
+
+/** Size of every tile picture, and where the centre of its tile is inside it. */
+const IMAGE = 256;
+export const ANCHOR = { x: 128, y: 209 };
+export const ATLAS = 'tiles';
+
+const WIDTH = 2048;
+const GAP = 2;
+const STAND_IN_COLOURS: Record<string, string> = {
+  water: '#265c7c', grass: '#4d6b35', dirt: '#6b4f2f', gravel: '#5c5a55', paving: '#7d7a72',
+  floor: '#80603a', tree: '#2f4a22', rock: '#8d877c', wall: '#9b9182', prop: '#a0763f',
+};
+
+export function loadTiles(scene: Phaser.Scene, map: WorldMap): void {
+  for (const [id, tile] of map.tiles) scene.load.image(`tile-${id}`, tile.image);
+}
+
+/**
+ * Gathers the loaded pictures into one texture without their empty borders, so that thousands of
+ * tiles can be drawn together. Pictures that failed to load get a plain shape instead.
+ */
+export function buildAtlas(scene: Phaser.Scene, map: WorldMap): void {
+  const scratch = document.createElement('canvas');
+  scratch.width = scratch.height = IMAGE;
+  const context = scratch.getContext('2d', { willReadFrequently: true })!;
+  const draw = (id: number, tile: Tile) => {
+    context.clearRect(0, 0, IMAGE, IMAGE);
+    const key = `tile-${id}`;
+    if (scene.textures.exists(key)) {
+      context.drawImage(scene.textures.get(key).getSourceImage() as HTMLImageElement, 0, 0);
+    } else {
+      drawStandIn(context, tile);
+    }
+  };
+
+  const pictures = [...map.tiles].flatMap(([id, tile]) => {
+    draw(id, tile);
+    const box = opaqueBox(context.getImageData(0, 0, IMAGE, IMAGE).data);
+    return box ? [{ id, tile, ...box }] : [];
+  }).sort((a, b) => b.height - a.height);
+
+  let x = 0;
+  let y = 0;
+  let rowHeight = 0;
+  const places = pictures.map((picture) => {
+    if (x + picture.width > WIDTH) {
+      x = 0;
+      y += rowHeight + GAP;
+      rowHeight = 0;
+    }
+    const place = { x, y };
+    x += picture.width + GAP;
+    rowHeight = Math.max(rowHeight, picture.height);
+    return place;
+  });
+
+  const atlas = scene.textures.createCanvas(ATLAS, WIDTH, y + rowHeight)!;
+  pictures.forEach(({ id, tile, left, top, width, height }, i) => {
+    const place = places[i]!;
+    draw(id, tile);
+    atlas.context.drawImage(scratch, left, top, width, height, place.x, place.y, width, height);
+    atlas.add(id, 0, place.x, place.y, width, height)!
+      .setTrim(IMAGE, IMAGE, left, top, width, height);
+  });
+  atlas.refresh();
+  for (const id of map.tiles.keys()) {
+    if (scene.textures.exists(`tile-${id}`)) scene.textures.remove(`tile-${id}`);
+  }
+}
+
+function opaqueBox(pixels: Uint8ClampedArray) {
+  let left = IMAGE;
+  let top = IMAGE;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < IMAGE; y++) {
+    for (let x = 0; x < IMAGE; x++) {
+      if (pixels[(y * IMAGE + x) * 4 + 3] === 0) continue;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = y;
+    }
+  }
+  return right < 0 ? null : { left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+/** Roofs, doorways and small plants have no stand-in; nothing is drawn for them. */
+function drawStandIn(context: CanvasRenderingContext2D, { kind, walls }: Tile): void {
+  const colour = STAND_IN_COLOURS[kind];
+  if (!colour) return;
+  context.fillStyle = colour;
+  const { x, y } = ANCHOR;
+  const shape = (points: [number, number][]) => {
+    context.beginPath();
+    for (const [px, py] of points) context.lineTo(px, py);
+    context.fill();
+  };
+  if (kind === 'wall') {
+    const north: [number, number] = [x, y - 32];
+    const east: [number, number] = [x + 64, y];
+    const south: [number, number] = [x, y + 32];
+    const west: [number, number] = [x - 64, y];
+    const sides = [
+      [EDGE.N, north, east], [EDGE.E, east, south], [EDGE.S, south, west], [EDGE.W, west, north],
+    ] as const;
+    for (const [edge, a, b] of sides) {
+      if (walls & edge) shape([[...a], [...b], [b[0], b[1] - 100], [a[0], a[1] - 100]]);
+    }
+  } else if (kind === 'tree' || kind === 'rock' || kind === 'prop') {
+    const height = kind === 'tree' ? 170 : 50;
+    context.beginPath();
+    context.ellipse(x, y - height / 2 + 10, 32, height / 2, 0, 0, Math.PI * 2);
+    context.fill();
+  } else {
+    shape([[x, y - 32], [x + 64, y], [x, y + 32], [x - 64, y]]);
+  }
+}

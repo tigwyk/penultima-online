@@ -1,0 +1,16 @@
+# The database for development and tests. Only this machine can reach it.
+name: penultima-online
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: password
+    ports:
+      - 127.0.0.1:7771:5432
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready -U postgres -h 127.0.0.1
+      interval: 1s
+volumes:
+  db:

@@ -1,0 +1,26 @@
+{
+  "name": "penultima-online",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "db": "docker compose up --wait",
+    "server": "node --watch src/server/main.ts --dev-login",
+    "test": "vitest run",
+    "loadtest": "node src/loadtest/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "phaser": "^4.3.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

@@ -2,7 +2,7 @@ import { RECIPES, choicesFor, type Craftable } from './crafting.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import {
-  ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Destination, type ItemKind, type ItemView, type Offer,
+  BANK_BOX, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Destination, type ItemKind, type ItemView, type Offer,
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
 import { ATTRIBUTES, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
@@ -72,7 +72,7 @@ export type ClientMessage =
   | { type: 'stop' };
 
 /** Why something the player asked for did not happen. */
-export type Refusal = 'gone' | 'far' | 'full' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted'
+export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted'
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting';
 
@@ -176,7 +176,7 @@ export type ServerMessage =
   | { type: 'items'; items: ItemView[] }
   /** Items that no longer exist or are out of the receiver's sight. */
   | { type: 'gone'; ids: number[] }
-  /** What is in a bag that the receiver opened. */
+  /** What is in a bag, or in its bank box, that the receiver opened. */
   | { type: 'opened'; id: number; items: ItemView[] }
   /** Bags the receiver no longer looks into, by its own choice or because it cannot any more. */
   | { type: 'closed'; ids: number[] }
@@ -221,7 +221,7 @@ export function isValidName(name: string): boolean {
 
 const RESERVED = new Set([
   'admin', 'admins', 'administrator', 'moderator', 'mod', 'gm', 'gamemaster', 'staff', 'support', 'official', 'system', 'server',
-  'penultima', 'healer', 'shopkeeper',
+  'penultima', 'healer', 'shopkeeper', 'banker',
 ]);
 
 /** Whether a name could pass for the game itself. */
@@ -284,7 +284,8 @@ export function parseClientMessage(text: string): ClientMessage | null {
       ? { type: 'move', id, amount, to } : null;
   }
   if (message.type === 'open' || message.type === 'close' || message.type === 'takeAll' || message.type === 'bandage') {
-    return isWhole(message.id, 1, MAX_ID) ? { type: message.type, id: message.id } : null;
+    const least = message.type === 'open' || message.type === 'close' ? BANK_BOX : 1;
+    return isWhole(message.id, least, MAX_ID) ? { type: message.type, id: message.id } : null;
   }
   if (message.type === 'use' || message.type === 'repair' || message.type === 'recycle') {
     const { id, x, y } = message;
@@ -363,7 +364,7 @@ function parseDestination(value: unknown): Destination | null {
   const at = parseSpot(to.at);
   if (at === undefined) return null;
   if (to.in === 'bag') return isWhole(to.id, 1, MAX_ID) ? { in: 'bag', id: to.id, at } : null;
-  return to.in === 'pack' ? { in: 'pack', at } : null;
+  return to.in === 'pack' || to.in === 'bank' ? { in: to.in, at } : null;
 }
 
 /** A spot inside a container, null for any spot, or undefined when it is neither. */

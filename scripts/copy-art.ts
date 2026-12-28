@@ -28,6 +28,7 @@ const SHEETS = {
   knight: ['Enemy 3', 'Idle', 'Walk', 'Attack1', 'Die'],
   shopkeeper: ['NPC1', 'Idle'],
   healer: ['NPC2', 'Idle'],
+  banker: ['NPC3', 'Idle'],
 };
 for (const [who, [folder, ...sheets]] of Object.entries(SHEETS)) {
   await mkdir(path.join(target, who), { recursive: true });

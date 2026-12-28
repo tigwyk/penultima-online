@@ -264,7 +264,7 @@ export function generate(seed: number) {
     });
   };
 
-  // Town: a square with a well, and five buildings around it
+  // Town: a square with a well, and six buildings around it
   fill(123, 123, 133, 133, (x, y) => {
     clear(x, y);
     put('ground', x, y, `Ground H1_${turn(8, x, y)}`);
@@ -299,6 +299,10 @@ export function generate(seed: number) {
   fill(139, 123, 139, 126, dirt);
   props.push([138, 119, 'Misc B7_N'], [140, 119, 'Misc B7_N'], [142, 120, 'Chest A1_E'], [142, 122, 'Misc B1_S']);
 
+  building('bank', 130, 116, 6, 4, { side: 'S', at: 132 }, 'C');
+  fill(132, 120, 132, 122, dirt);
+  props.push([131, 116, 'Chest A1_N'], [133, 116, 'Chest A1_N'], [135, 116, 'Misc B2_S'], [135, 118, 'Chest A1_E'], [130, 118, 'Misc A9_S']);
+
   building('shop', 137, 132, 6, 4, { side: 'S', at: 139 }, 'C');
   fill(139, 136, 139, 137, dirt);
   fill(134, 130, 135, 137, dirt);
@@ -312,6 +316,7 @@ export function generate(seed: number) {
   for (const [x, y, name] of props) put('things', x, y, name);
   areas.push({ name: 'shopkeeper', type: 'shopkeeper', x: 139, y: 132, width: 1, height: 1 });
   areas.push({ name: 'healer', type: 'healer', x: 139, y: 119, width: 1, height: 1 });
+  areas.push({ name: 'banker', type: 'banker', x: 132, y: 116, width: 1, height: 1 });
   areas.push({ name: 'arrivals', type: 'spawn', x: 125, y: 129, width: 7, height: 4 });
 
   // Wide enough that a newcomer can find one skeleton away from the others, and none near the rock

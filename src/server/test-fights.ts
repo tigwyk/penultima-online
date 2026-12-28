@@ -14,7 +14,7 @@ export const FOE = -1;
 
 export const item = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {}): ItemRecord => ({
   id, kind, amount: 1, owner: ANN, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null,
-  maker: null, durability: null, maximum: null, material: null, corpse: null, ...change,
+  maker: null, durability: null, maximum: null, material: null, corpse: null, banked: false, ...change,
 });
 
 /** A map where one monster lives on one tile. */

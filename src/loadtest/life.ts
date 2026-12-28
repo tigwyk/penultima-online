@@ -1,7 +1,7 @@
 import { pieceOf } from '../shared/armour.ts';
 import { RECIPES, choicesFor, isCraftable, meeting, needsOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need } from '../shared/crafting.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
-import { kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
+import { BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
 import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
@@ -16,6 +16,7 @@ const DIG_RANGE = 12;
 const TOWN_EVERY_MS = 180_000;
 /** An attempt at gathering takes 2 seconds, so this allows for two or three. */
 const DIG_MS = 5_500;
+const BANK_ERRANDS = 8;
 const TRADE_MS = 8_000;
 /** Longest wait for an answer that should come after one attempt. */
 const WORK_MS = 3_000;
@@ -36,13 +37,13 @@ const SPOILS: ItemKind[] = ['hide', 'wool', 'feather'];
 
 /** How often each thing was really done, by all bots together. */
 export type Tally = Record<
-  'taken' | 'dropped' | 'stowed' | 'gathered' | 'smelted' | 'crafted' | 'tinkered' | 'carved' | 'arrowsMade' | 'sewn' | 'repaired' | 'recycled' | 'bought' | 'sold' | 'traded'
+  'taken' | 'dropped' | 'stowed' | 'banked' | 'withdrawn' | 'gathered' | 'smelted' | 'crafted' | 'tinkered' | 'carved' | 'arrowsMade' | 'sewn' | 'repaired' | 'recycled' | 'bought' | 'sold' | 'traded'
   | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
   return {
-    taken: 0, dropped: 0, stowed: 0, gathered: 0, smelted: 0, crafted: 0, tinkered: 0, carved: 0, arrowsMade: 0, sewn: 0, repaired: 0, recycled: 0, bought: 0, sold: 0, traded: 0, skinned: 0, foundBetter: 0, workedBetter: 0, dressed: 0, blocked: 0, parryingRose: 0,
+    taken: 0, dropped: 0, stowed: 0, banked: 0, withdrawn: 0, gathered: 0, smelted: 0, crafted: 0, tinkered: 0, carved: 0, arrowsMade: 0, sewn: 0, repaired: 0, recycled: 0, bought: 0, sold: 0, traded: 0, skinned: 0, foundBetter: 0, workedBetter: 0, dressed: 0, blocked: 0, parryingRose: 0,
     struck: 0, shot: 0, killed: 0, looted: 0, healed: 0, died: 0, returned: 0, recovered: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
@@ -59,7 +60,7 @@ export interface Work {
   /** With a partner, it does nothing but exchange plate tunics, over and over. */
   partner?: { name: string; asks: boolean };
   /** Where it begins, as if it had just come there. */
-  start?: 'home' | 'smithy' | 'shop';
+  start?: 'home' | 'smithy' | 'shop' | 'bank';
 }
 
 export interface Place {
@@ -86,6 +87,7 @@ export interface Town {
   /** Where each thing the bots craft is made and repaired. */
   stations: Map<Workplace, Point>;
   shop: Place;
+  bank: Place;
   healer: Place;
 }
 
@@ -101,6 +103,7 @@ export function findTown(map: WorldMap): Town {
     workshop: placeAt(map, open.find((tile) => canWorkOn(map, tile, bench) && canWorkOn(map, tile, loom))!),
     smithy: placeAt(map, open.find((tile) => canWorkOn(map, tile, forge) && canWorkOn(map, tile, anvil))!),
     shop: placeAt(map, open.find((tile) => canReach(map, tile, map.shopkeeper!, SHOP_REACH))!),
+    bank: placeAt(map, open.find((tile) => canReach(map, tile, map.banker!, SHOP_REACH))!),
     healer: placeAt(map, open.find((tile) => canReach(map, tile, map.healer!, SHOP_REACH))!),
   };
 }
@@ -139,7 +142,9 @@ export class Life {
   private still = 0;
   private untilTown = Math.random() * TOWN_EVERY_MS;
   /** The move that the server has yet to answer. */
-  private asked: 'taken' | 'dropped' | 'stowed' | null = null;
+  private asked: 'taken' | 'dropped' | 'stowed' | 'banked' | 'withdrawn' | null = null;
+  /** How many more things it does at the bank. */
+  private errands = BANK_ERRANDS;
   private digging = false;
   /** On its way to its rock or tree. */
   private toDig = false;
@@ -202,7 +207,9 @@ export class Life {
       if (!this.smelt() && !this.craft('anvil')) this.travel('workshop', this.town.workshop);
     } else if (this.at === 'workshop') {
       if (!this.craft('workbench') && !this.craft('loom')) this.travel('shop', this.town.shop);
-    } else if (!this.shop()) {
+    } else if (this.at === 'shop') {
+      if (!this.shop()) this.travel('bank', this.town.bank);
+    } else if (!this.bank()) {
       this.at = 'home';
       this.goal = this.home;
       this.untilTown = TOWN_EVERY_MS;
@@ -284,7 +291,12 @@ export class Life {
         this.healing = false;
         break;
       case 'opened':
-        if (this.items.get(message.id)?.corpse?.of !== 'person') tally.looted++;
+        if (message.id !== BANK_BOX && this.items.get(message.id)?.corpse?.of !== 'person') tally.looted++;
+        for (const item of message.id === BANK_BOX ? message.items : []) this.items.set(item.id, item);
+        break;
+      case 'closed':
+        // The server says no more about what is in the bank box.
+        if (message.ids.includes(BANK_BOX)) for (const { id, place } of [...this.items.values()]) if (place.in === 'bank') this.items.delete(id);
         break;
       case 'enter':
         if (message.monster) this.foes.set(message.id, message);
@@ -294,7 +306,7 @@ export class Life {
         for (const item of message.items) {
           if (this.digging && item.place.in === 'pack' && (item.kind === 'ore' || item.kind === 'log')) tally[item.material ? 'foundBetter' : 'gathered']++;
           if (item.place.in === 'worn' && pieceOf(item.kind) && this.items.get(item.id)?.place.in === 'pack') tally.dressed++;
-          if (item.place.in === 'pack' && SPOILS.includes(item.kind) && this.items.get(item.id)?.place.in !== 'pack') tally.skinned++;
+          if (item.place.in === 'pack' && SPOILS.includes(item.kind) && !['pack', 'bank'].includes(this.items.get(item.id)?.place.in ?? '')) tally.skinned++;
           this.items.set(item.id, item);
         }
         break;
@@ -354,7 +366,7 @@ export class Life {
     this.wait = least + Math.random() * (most - least);
   }
 
-  private travel(to: 'smithy' | 'workshop' | 'shop', goal: Place): void {
+  private travel(to: 'smithy' | 'workshop' | 'shop' | 'bank', goal: Place): void {
     this.at = to;
     this.goal = goal;
     this.pause(200, 1_000);
@@ -588,6 +600,24 @@ export class Life {
     if (gold >= SELLS.bag && bags < 3) this.send({ type: 'buy', kind: 'bag', amount: 1 });
     else if (gold >= 10) this.send({ type: 'buy', kind: 'arrow', amount: 5 });
     return false;
+  }
+
+  /** Opens its bank box, puts things in and takes others out, and closes it. */
+  private bank(): boolean {
+    this.pause(300, 800);
+    if (this.errands === BANK_ERRANDS) this.send({ type: 'open', id: BANK_BOX });
+    else if (this.errands === 0) {
+      this.send({ type: 'close', id: BANK_BOX });
+      this.errands = BANK_ERRANDS;
+      return false;
+    } else {
+      const inside = pick([...this.items.values()].filter(({ place }) => place.in === 'bank'));
+      const item = pick(this.goods);
+      if (inside && Math.random() < 0.5) this.move(inside, { in: 'pack', at: null }, 'withdrawn');
+      else if (item) this.move(item, { in: 'bank', at: null }, 'banked');
+    }
+    this.errands--;
+    return true;
   }
 
   private supply(gold: number): boolean {

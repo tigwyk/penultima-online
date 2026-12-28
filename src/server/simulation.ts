@@ -9,7 +9,7 @@ import {
 } from '../shared/crafting.ts';
 import { GATHER_MS, canWorkOn, useOf, type Source } from '../shared/gathering.ts';
 import {
-  ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
+  BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
   type Destination, type ItemKind, type ItemView, type Offer, type Place,
 } from '../shared/items.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
@@ -150,8 +150,8 @@ interface Healing {
   until: number;
 }
 
-/** A backpack or a bag, as the first part of a place inside it. */
-type Container = { in: 'pack'; owner: number } | { in: 'bag'; bag: number };
+/** A backpack, bank box or bag, as the first part of a place inside it. */
+type Container = { in: 'pack' | 'bank'; owner: number } | { in: 'bag'; bag: number };
 
 export interface Character extends Sheet {
   readonly id: number;
@@ -172,7 +172,7 @@ export interface Character extends Sheet {
   speechUntil: number;
   /** When a lingering character vanishes; null while a player controls it. */
   lingerUntil: number | null;
-  /** The bags whose contents the player is told about. */
+  /** The bags whose contents the player is told about, and `BANK_BOX` while its own is open. */
   open: Set<number>;
   /** What it is doing; the next attempt succeeds or fails at `due`. */
   work: { job: Job; due: number } | null;
@@ -1259,7 +1259,7 @@ export class Simulation {
 
   private carries(character: Character, item: Item): boolean {
     const place = this.items.outermost(item);
-    return place.in !== 'ground' && place.owner === character.id;
+    return (place.in === 'pack' || place.in === 'worn') && place.owner === character.id;
   }
 
   /** Puts something new into the backpack, or on the ground at the character's feet when it is full. */
@@ -1310,6 +1310,11 @@ export class Simulation {
     this.give(character, 'gold', gold, {}, { who: character.id, reason: 'sale' });
     this.send(character, { type: 'sold', kind: item.kind, material: item.material, amount, gold });
     return null;
+  }
+
+  private atBank(character: Character): boolean {
+    const { banker } = this.map;
+    return banker !== null && canReach(this.map, character.tile, banker, SHOP_REACH);
   }
 
   private atShop(character: Character): boolean {
@@ -1551,7 +1556,8 @@ export class Simulation {
       return null;
     }
 
-    let container: Container = { in: 'pack', owner: character.id };
+    if (to.in === 'bank' && !character.open.has(BANK_BOX)) return 'far';
+    let container: Container = { in: to.in === 'bank' ? 'bank' : 'pack', owner: character.id };
     if (to.in === 'bag') {
       const bag = this.items.get(to.id);
       if (!bag || !kindOf(bag).bag) return 'gone';
@@ -1570,9 +1576,15 @@ export class Simulation {
       this.items.merge(item, amount, stack, this.time);
       return null;
     }
+    if (this.isBanked(container) && (isPart(item, amount) || !this.isBanked(place))
+      && this.items.count(this.items.inBank(character.id)) + (isPart(item, amount) ? 1 : this.items.count([item])) > BANK_ITEMS) return 'bankFull';
     if (contents.length >= MAX_ITEMS && (isPart(item, amount) || !contents.includes(item))) return 'full';
     this.items.move(item, amount, to.at ? { ...container, ...to.at } : this.spotIn(container), this.time);
     return null;
+  }
+
+  private isBanked(place: Place | Container): boolean {
+    return place.in === 'bank' || (place.in === 'bag' && this.items.outermost(this.items.get(place.bag)!).in === 'bank');
   }
 
   private wear(character: Character, item: Item): Refusal | null {
@@ -1600,14 +1612,24 @@ export class Simulation {
     return this.isAtHand(character, item) ? null : 'far';
   }
 
-  /** Whether an item is on the character or within its reach, also when it is inside bags. */
+  /** Whether an item is on the character, in its open bank box or within its reach, also when it is inside bags. */
   private isAtHand(character: Character, item: Item): boolean {
     const place = this.items.outermost(item);
     return this.carries(character, item)
+      || (place.in === 'bank' && place.owner === character.id && character.open.has(BANK_BOX))
       || (place.in === 'ground' && canReach(this.map, character.tile, place));
   }
 
   private openBag(character: Character, id: number): void {
+    if (id === BANK_BOX) {
+      if (!this.atBank(character)) {
+        this.refuse(character, 'far');
+        return;
+      }
+      character.open.add(id);
+      this.send(character, { type: 'opened', id, items: [...this.items.inBank(character.id)].map(viewItem) });
+      return;
+    }
     const bag = this.items.get(id);
     const reason = bag && kindOf(bag).bag ? this.whyNotTouch(character, bag) : 'gone';
     if (reason) {
@@ -1631,11 +1653,17 @@ export class Simulation {
   private closeBag(character: Character, id: number): void {
     this.lookAway(character, id);
     this.send(character, { type: 'closed', ids: [id] });
+    if (id === BANK_BOX) this.closeLost(character); // the bags in it
   }
 
   /** Closes the bags that are gone or no longer at hand. */
   private closeLost(character: Character): void {
+    if (character.open.has(BANK_BOX) && !this.atBank(character)) {
+      this.closeBag(character, BANK_BOX);
+      return;
+    }
     const lost = [...character.open].filter((id) => {
+      if (id === BANK_BOX) return false;
       const bag = this.items.get(id);
       return !bag || !this.isAtHand(character, bag);
     });
@@ -1668,6 +1696,7 @@ export class Simulation {
 
   private contentsOf(container: Container): Item[] {
     return container.in === 'bag' ? [...this.items.inBag(container.bag)]
+      : container.in === 'bank' ? [...this.items.inBank(container.owner)]
       : [...this.items.ownedBy(container.owner)].filter(({ place }) => place.in === 'pack');
   }
 
@@ -1686,7 +1715,8 @@ export class Simulation {
 
   private sees(character: Character, place: Place): boolean {
     if (place.in === 'ground') return inView(character.tile, place);
-    return place.in === 'bag' ? character.open.has(place.bag) : place.owner === character.id;
+    if (place.in === 'bag') return character.open.has(place.bag);
+    return place.owner === character.id && (place.in !== 'bank' || character.open.has(BANK_BOX));
   }
 
   private announce(item: Item, from: Place | null, to: Place | null): void {
@@ -1720,7 +1750,7 @@ export class Simulation {
     if (place?.in === 'ground') return this.grid.near(place);
     if (place?.in === 'bag') return this.watching.get(place.bag) ?? new Set();
     const owner = place && this.present.get(place.owner);
-    return new Set(owner ? [owner] : []);
+    return new Set(owner && this.sees(owner, place) ? [owner] : []);
   }
 
   /** Tells a player who just arrived about itself and every item it can see. */

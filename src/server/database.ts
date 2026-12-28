@@ -66,7 +66,7 @@ export class ShardDatabase {
       'SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, locks, health FROM characters ORDER BY id',
     );
     const items = await this.client.query<ItemRecord>(
-      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse FROM items',
+      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked FROM items',
     );
     const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full", holds FROM resources');
     // Everyone begins with gold, so the log knows even those who were deleted.
@@ -113,14 +113,15 @@ export class ShardDatabase {
             skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, locks = EXCLUDED.locks, health = EXCLUDED.health
         `, [JSON.stringify(characters)]);
         await this.client.query(`
-          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse)
-          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse
+          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked)
+          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, coalesce(banked, false)
           FROM jsonb_populate_recordset(NULL::items, $1)
           ON CONFLICT (id) DO UPDATE SET
             kind = EXCLUDED.kind, amount = EXCLUDED.amount, owner = EXCLUDED.owner,
             bag = EXCLUDED.bag, slot = EXCLUDED.slot,
             x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, expires = EXCLUDED.expires,
-            maker = EXCLUDED.maker, durability = EXCLUDED.durability, maximum = EXCLUDED.maximum, material = EXCLUDED.material, corpse = EXCLUDED.corpse
+            maker = EXCLUDED.maker, durability = EXCLUDED.durability, maximum = EXCLUDED.maximum, material = EXCLUDED.material, corpse = EXCLUDED.corpse,
+            banked = EXCLUDED.banked
         `, [JSON.stringify(items)]);
         await this.client.query('DELETE FROM items WHERE id = ANY($1)', [removedItems]);
         await this.client.query('DELETE FROM characters WHERE id = ANY($1)', [removedCharacters]);

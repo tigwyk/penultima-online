@@ -13,6 +13,32 @@ const looks = $('#looks');
 const abilities = $('#abilities');
 const next = $<HTMLButtonElement>('#next');
 
+/** Intelligence does nothing until there is magic, so nobody is asked to spend points on it. */
+const ATTRIBUTE_USES = {
+  strength: 'More health, harder hits, heavier loads.',
+  dexterity: 'Faster blows and shots.',
+} satisfies Partial<Record<Attribute, string>>;
+const UNUSED = { intelligence: START_ATTRIBUTES.least } as const;
+
+const SKILL_USES: Record<Skill, string> = {
+  swordsmanship: 'Hit more and be hit less with a sword.',
+  archery: 'Hit more and be hit less with a bow.',
+  tactics: 'Every blow and shot does more damage.',
+  healing: 'Bandages heal more and fail less.',
+  mining: 'Dig ore from rocks and smelt it.',
+  lumberjacking: 'Chop trees for logs.',
+  blacksmithing: 'Make and repair metal gear.',
+};
+
+/** A line that says what a control is for, also to those who cannot see it. */
+function describe(control: HTMLElement, id: string): HTMLElement {
+  const about = document.createElement('p');
+  about.id = id;
+  about.className = 'about';
+  control.setAttribute('aria-describedby', id);
+  return about;
+}
+
 /** A slider with its value beside it. */
 function slider(label: string, least: number, most: number, onInput: () => void) {
   const input = document.createElement('input');
@@ -32,13 +58,19 @@ function slider(label: string, least: number, most: number, onInput: () => void)
   };
 }
 
-const ATTRIBUTE_NAMES = Object.keys(ATTRIBUTES) as Attribute[];
+const ATTRIBUTE_NAMES = Object.keys(ATTRIBUTE_USES) as (keyof typeof ATTRIBUTE_USES)[];
 const attributes = ATTRIBUTE_NAMES.map((attribute, i) => {
   const { least, most } = START_ATTRIBUTES;
-  const made = slider(ATTRIBUTES[attribute], least, most, () => balance(attributes, i, { ...START_ATTRIBUTES, exact: true }));
+  const total = START_ATTRIBUTES.total - UNUSED.intelligence;
+  const made = slider(ATTRIBUTES[attribute], least, most, () => {
+    balance(attributes, i, { least, most, total, exact: true });
+    markPreset();
+  });
   const heading = document.createElement('h4');
   heading.textContent = ATTRIBUTES[attribute];
-  $('#attributes').append(heading, made.row);
+  const about = describe(made.input, `about-${attribute}`);
+  about.textContent = ATTRIBUTE_USES[attribute];
+  $('#attributes').append(heading, about, made.row);
   return made;
 });
 
@@ -49,17 +81,19 @@ const skills = Array.from({ length: START_SKILLS.count }, (_, i) => {
   select.ariaLabel = `Skill ${i + 1}`;
   select.append(new Option('No skill', ''), ...Object.entries(SKILLS).map(([skill, { name }]) => new Option(name, skill)));
   select.addEventListener('change', () => balanceSkills(i));
-  $('#skills').append(select, made.row);
-  return Object.assign(made, { select });
+  const about = describe(select, `about-skill-${i + 1}`);
+  $('#skills').append(select, about, made.row);
+  return Object.assign(made, { select, about });
 });
 
-for (const template of Object.keys(TEMPLATES) as Template[]) {
+const presets = (Object.keys(TEMPLATES) as Template[]).map((template) => {
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = TEMPLATES[template].name;
   button.addEventListener('click', () => fill(TEMPLATES[template]));
   $('#presets').append(button);
-}
+  return { button, start: TEMPLATES[template] as Start };
+});
 
 function balance(sliders: { points: number }[], changed: number, limits: Parameters<typeof rebalance>[2]): void {
   rebalance(sliders.map(({ points }) => points), changed, limits).forEach((points, i) => { sliders[i]!.points = points; });
@@ -76,20 +110,39 @@ function chosenSkills(): Start['skills'] {
   return Object.fromEntries(skills.filter(({ select }) => select.value).map(({ select, points }) => [select.value, points]));
 }
 
+function chosenStart(): Start {
+  const [strength, dexterity] = attributes.map(({ points }) => points) as [number, number];
+  return { skills: chosenSkills(), attributes: { strength, dexterity, ...UNUSED } };
+}
+
+/** Marks the ready-made start that the choices still match, if any. */
+function markPreset(): void {
+  const chosen = chosenStart();
+  for (const { button, start } of presets) {
+    button.ariaPressed = String(isSame(chosen.skills, start.skills) && isSame(chosen.attributes, start.attributes));
+  }
+}
+
+function isSame(a: Record<string, number>, b: Record<string, number>): boolean {
+  return Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([key, value]) => b[key] === value);
+}
+
 /** Shows what follows from the chosen skills: which are left to choose, the points and the gear. */
 function showSkills(): void {
   const chosen = chosenSkills();
   const count = Object.keys(chosen).length;
-  for (const { select, input, row } of skills) {
+  for (const { select, input, row, about } of skills) {
     for (const option of select.options) option.disabled = option.value !== '' && option.value !== select.value && option.value in chosen;
     input.disabled = !select.value;
     input.ariaLabel = select.value ? `Points for ${select.selectedOptions[0]!.text}` : 'No skill';
     row.classList.toggle('unused', !select.value);
+    about.textContent = select.value ? SKILL_USES[select.value as Skill] : 'Choose a skill, or leave this empty.';
   }
   const left = Math.min(START_SKILLS.total, count * START_SKILLS.most) - sum(Object.values(chosen));
   $('#left').textContent = count === 0 ? 'Choose at least one skill.' : left > 0 ? `${left} ${left === 1 ? 'point' : 'points'} of skill left.` : 'All points of skill are used.';
   $('#gear').textContent = `You start with ${gearOf(chosen).map(([kind, amount]) => itemLabel({ kind, amount })).join(', ')}.`;
   next.disabled = !abilities.hidden && count === 0;
+  markPreset();
 }
 
 function fill(start: Start): void {
@@ -134,10 +187,7 @@ export function askChoice(
       return;
     }
     hideChoice();
-    onChoice({
-      tint: tint.valueAsNumber, template: 'custom', skills: chosenSkills(),
-      attributes: Object.fromEntries(ATTRIBUTE_NAMES.map((attribute, i) => [attribute, attributes[i]!.points])) as Start['attributes'],
-    });
+    onChoice({ tint: tint.valueAsNumber, template: 'custom', ...chosenStart() });
   };
   $('#back').onclick = () => {
     if (looks.hidden) showStep('looks');

@@ -19,6 +19,7 @@ export class HealthBars {
   constructor(root: HTMLElement, onStop: () => void, signal: AbortSignal) {
     this.panel.className = 'health';
     this.panel.ariaLabel = 'Your health';
+    this.own.element.classList.add('own');
     this.panel.append(this.own.element);
     this.window = new ItemWindow(root, 'Target', onStop, signal);
     this.window.element.classList.add('foe');
@@ -29,8 +30,9 @@ export class HealthBars {
     this.window.moveTo(window.innerWidth / 2 - 110, 184);
   }
 
-  showOwn(health: number, maximum: number): void {
-    this.own.show('Your health', health, maximum);
+  showOwn(health: number, maximum: number, low: boolean): void {
+    this.own.show('Your health', health, maximum, low ? 'Badly hurt: ' : 'You: ');
+    this.own.element.classList.toggle('low', low);
   }
 
   /** `name` is what the player fights. */
@@ -89,11 +91,11 @@ class Bar {
     this.element.append(this.fill, this.text);
   }
 
-  show(name: string, health: number, maximum: number): void {
+  show(name: string, health: number, maximum: number, label = ''): void {
     this.element.ariaLabel = name;
     this.element.ariaValueNow = String(health);
     this.element.ariaValueMax = String(maximum);
     this.fill.style.width = `${100 * health / maximum}%`;
-    this.text.textContent = `${health} / ${maximum}`;
+    this.text.textContent = `${label}${health} / ${maximum}`;
   }
 }

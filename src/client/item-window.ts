@@ -39,6 +39,17 @@ export class ItemWindow {
     for (const end of ['pointerup', 'pointercancel'] as const) {
       window.addEventListener(end, () => { grip = null; }, { signal });
     }
+
+    let { innerWidth: before } = window;
+    window.addEventListener('resize', () => {
+      const { innerWidth, innerHeight } = window;
+      const { offsetWidth, offsetHeight, style } = this.element; // no size while hidden
+      const left = parseFloat(style.left) || 0;
+      // What was in the right third stays as far from the right edge.
+      const moved = left + offsetWidth / 2 > before * 2 / 3 ? left + innerWidth - before : left;
+      before = innerWidth;
+      this.moveTo(Math.max(0, Math.min(innerWidth - offsetWidth, moved)), Math.min(innerHeight - offsetHeight, parseFloat(style.top) || 0));
+    }, { signal });
   }
 
   moveTo(x: number, y: number): void {

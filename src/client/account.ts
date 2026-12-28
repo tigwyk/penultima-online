@@ -146,9 +146,13 @@ export class AccountScreen {
     newCharacter.hidden = list.hidden || characters.length >= 2;
     list.replaceChildren(...characters.map(({ name }) => {
       const row = document.createElement('div');
-      row.append(button(`Play ${name}`, () => this.play(name)), button('Delete', () => this.askRemoval(
+      const play = button(`Play ${name}`, () => this.play(name));
+      const remove = button('Delete', () => this.askRemoval(
         `Delete ${name} and everything ${name} has? This cannot be undone.`, name, 'delete-character', 'name',
-      ), `Delete ${name}`));
+      ), `Delete ${name}`);
+      play.className = 'primary';
+      remove.className = 'danger';
+      row.append(play, remove);
       return row;
     }));
     list.querySelector('button')?.focus();

@@ -92,7 +92,10 @@ test('no cap can be passed, whatever is tried', () => {
 });
 
 test('every template is one that a player could put together', () => {
-  for (const template of Object.values(TEMPLATES)) expect(isAllowedStart(template), template.name).toBe(true);
+  for (const template of Object.values(TEMPLATES)) {
+    expect(isAllowedStart(template), template.name).toBe(true);
+    expect(template.attributes.intelligence).toBe(START_ATTRIBUTES.least); // which the player is not asked for
+  }
 });
 
 test('moving one slider moves the others only as far as needed', () => {

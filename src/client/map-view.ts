@@ -13,6 +13,11 @@ const REACH = { side: 96, up: 230, down: 32 };
 const KEEP = 128;
 /** Front walls would hide a character who stands close behind them. */
 const FRONT_WALL_ALPHA = 0.35;
+/** Trees, and whatever else is taller than a figure, while they hide someone who matters. */
+const HIDING_ALPHA = 0.35;
+const FADE_MS = 150;
+/** The part of a figure that has to stay in sight, around its feet. */
+const FIGURE = { side: 8, up: 44 };
 /** Where upright things sort within their tile. Characters are at 0, and roofs are above all of these. */
 const DEPTHS: Record<string, number> = { 'walls-back': -8, things: 0, 'walls-front': 8 };
 const ROOF_DEPTH = 12;
@@ -21,6 +26,8 @@ interface Chunk {
   images: Phaser.GameObjects.Image[];
   /** Roofs and front walls, which give way when the player is inside. */
   covers: { image: Phaser.GameObjects.Image; roof: boolean; building: Area }[];
+  /** What is tall enough to hide a figure, with the box around its picture. */
+  tall: { image: Phaser.GameObjects.Image; left: number; right: number; top: number; bottom: number }[];
 }
 
 /** Draws the part of the map around the camera. */
@@ -69,6 +76,19 @@ export class MapView {
     }
   }
 
+  /** Lets tall things in front of these figures fade, and all others return. `delta` is in milliseconds. */
+  reveal(figures: (Point & { depth: number })[], delta: number): void {
+    const step = delta / FADE_MS;
+    for (const { tall } of this.chunks.values()) {
+      for (const { image, left, right, top, bottom } of tall) {
+        const hides = figures.some(({ x, y, depth }) => image.depth > depth
+          && x + FIGURE.side > left && x - FIGURE.side < right && y > top && y - FIGURE.up < bottom);
+        const alpha = hides ? Math.max(HIDING_ALPHA, image.alpha - step) : Math.min(1, image.alpha + step);
+        if (alpha !== image.alpha) image.setAlpha(alpha);
+      }
+    }
+  }
+
   private isNear(index: number, centre: Point, width: number, height: number): boolean {
     const x = (index % this.across) * CHUNK + (CHUNK - 1) / 2;
     const y = Math.floor(index / this.across) * CHUNK + (CHUNK - 1) / 2;
@@ -82,7 +102,7 @@ export class MapView {
   private draw(left: number, top: number): Chunk {
     const { size, layers } = this.map;
     const atlas = this.scene.textures.get(ATLAS);
-    const chunk: Chunk = { images: [], covers: [] };
+    const chunk: Chunk = { images: [], covers: [], tall: [] };
     for (let y = top; y < Math.min(top + CHUNK, size); y++) {
       for (let x = left; x < Math.min(left + CHUNK, size); x++) {
         const at = tileToScreen({ x, y });
@@ -104,6 +124,12 @@ export class MapView {
           ));
           const building = roof || name === 'walls-front' ? this.map.buildingAt({ x, y }) : null;
           if (building) chunk.covers.push({ image, roof, building });
+          const { x: cutLeft, y: cutTop, cutWidth, cutHeight } = image.frame;
+          if (name === 'things' && cutHeight * ART_SCALE > FIGURE.up) {
+            const left = image.x + (cutLeft - ANCHOR.x) * ART_SCALE;
+            const top = image.y + (cutTop - ANCHOR.y) * ART_SCALE;
+            chunk.tall.push({ image, left, top, right: left + cutWidth * ART_SCALE, bottom: top + cutHeight * ART_SCALE });
+          }
         }
       }
     }

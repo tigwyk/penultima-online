@@ -1,4 +1,5 @@
 import { ITEM_KINDS, kindOf, newDurability, type Corpse, type ItemKind, type ItemView, type Place, type Slot } from '../shared/items.ts';
+import { isMaterial, type Material } from '../shared/materials.ts';
 import type { Point } from '../shared/tiles.ts';
 
 /** How long an item lies on the ground before it vanishes, with everything in it. */
@@ -22,6 +23,8 @@ export interface ItemRecord {
   maker: string | null;
   durability: number | null;
   maximum: number | null;
+  /** Null or missing when it is plain. */
+  material?: Material | null;
   corpse?: CorpseRecord | null;
 }
 
@@ -34,6 +37,9 @@ export interface Item extends ItemView {
   expires: number | null;
   corpse?: CorpseRecord;
 }
+
+/** What sets a new item apart from others of its kind. */
+export type Make = Pick<ItemView, 'maker' | 'material'>;
 
 /** Why gold came to be or ceased to exist, and who did it, if anyone. */
 export interface Cause {
@@ -81,11 +87,12 @@ export class Items {
   constructor(records: ItemRecord[], listener: Listener) {
     this.listener = listener;
     for (const record of records.toSorted((a, b) => (a.expires ?? 0) - (b.expires ?? 0))) {
-      const { id, kind, amount, expires, maker, durability, maximum, corpse } = record;
+      const { id, kind, amount, expires, maker, durability, maximum, material, corpse } = record;
       if (!Object.hasOwn(ITEM_KINDS, kind)) throw new Error(`Item ${id} is of unknown kind "${kind}"`);
+      if (material && !isMaterial(material)) throw new Error(`Item ${id} is of unknown material "${material}"`);
       const item: Item = {
         id, kind, amount, place: placeOf(record), expires,
-        ...quality(kind, maker ?? undefined),
+        ...quality(kind, { maker: maker ?? undefined, material: material ?? undefined }),
         ...(durability !== null && { durability, maximum: maximum! }),
         ...(corpse && { corpse }),
       };
@@ -157,20 +164,20 @@ export class Items {
   }
 
   /** Only gold needs a cause, here and below. */
-  create(kind: ItemKind, amount: number, place: Place, time: number, maker?: string, cause?: Cause): Item {
+  create(kind: ItemKind, amount: number, place: Place, time: number, make: Make = {}, cause?: Cause): Item {
     this.logGold(kind, amount, time, cause);
-    return this.add(kind, amount, place, time, maker);
+    return this.add(kind, amount, place, time, make);
   }
 
   /** An empty one, on the ground. */
   createCorpse(corpse: CorpseRecord, place: Place, time: number): Item {
-    return this.add('corpse', 1, place, time, undefined, corpse);
+    return this.add('corpse', 1, place, time, {}, corpse);
   }
 
   /** Without counting it as new, because it may be split off from something. */
-  private add(kind: ItemKind, amount: number, place: Place, time: number, maker?: string, corpse?: CorpseRecord): Item {
+  private add(kind: ItemKind, amount: number, place: Place, time: number, make: Make, corpse?: CorpseRecord): Item {
     const item: Item = {
-      id: ++this.lastId, kind, amount, place, expires: null, ...quality(kind, maker), ...(corpse && { corpse }),
+      id: ++this.lastId, kind, amount, place, expires: null, ...quality(kind, make), ...(corpse && { corpse }),
     };
     this.byId.set(item.id, item);
     this.arrive(item, null, place, time);
@@ -184,10 +191,10 @@ export class Items {
       return;
     }
     this.shrink(item, amount);
-    this.add(item.kind, amount, to, time);
+    this.add(item.kind, amount, to, time, item);
   }
 
-  /** Moves some or all of a stack onto another of the same kind. */
+  /** Moves some or all of a stack onto another that `stacksWith` it. */
   merge(item: Item, amount: number, target: Item, time: number): void {
     if (amount === item.amount) this.remove(item);
     else this.shrink(item, amount);
@@ -387,15 +394,15 @@ function placeOf({ owner, bag, slot, x, y, z }: ItemRecord): Place {
   return slot === null ? { in: 'pack', owner, x, y } : { in: 'worn', owner, slot };
 }
 
-/** What sets one item apart from others of its kind when it is new. */
-function quality(kind: ItemKind, maker?: string): Pick<Item, 'maker' | 'durability' | 'maximum'> {
-  const durability = newDurability(kind, maker !== undefined);
-  return { ...(maker && { maker }), ...(durability && { durability, maximum: durability }) };
+/** What an item is like when it is new. */
+function quality(kind: ItemKind, { maker, material }: Make): Pick<Item, 'maker' | 'material' | 'durability' | 'maximum'> {
+  const durability = newDurability(kind, maker !== undefined, material);
+  return { ...(maker && { maker }), ...(material && { material }), ...(durability && { durability, maximum: durability }) };
 }
 
-function record({ id, kind, amount, place, expires, maker, durability, maximum, corpse }: Item): ItemRecord {
+function record({ id, kind, amount, place, expires, maker, material, durability, maximum, corpse }: Item): ItemRecord {
   return {
-    id, kind, amount, expires, maker: maker ?? null,
+    id, kind, amount, expires, maker: maker ?? null, material: material ?? null,
     durability: durability ?? null, maximum: maximum ?? null, corpse: corpse ?? null,
     owner: null, bag: null, slot: null, x: 0, y: 0, z: 0,
     ...withoutKind(place),

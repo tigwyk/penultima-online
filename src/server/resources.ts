@@ -1,4 +1,5 @@
 import type { Source } from '../shared/gathering.ts';
+import { drawMaterial, type Material } from '../shared/materials.ts';
 import type { Point } from '../shared/tiles.ts';
 
 /** Tiles along each side of a resource area. */
@@ -18,6 +19,8 @@ export interface ResourceRecord {
   source: Source;
   /** World time at which it will be full again. */
   full: number;
+  /** What is found there besides the plain material, or null when that is not drawn yet. */
+  holds?: Material | 'plain' | null;
 }
 
 /**
@@ -28,8 +31,10 @@ export class Resources {
   /** Areas not listed are full. */
   private readonly used = new Map<string, ResourceRecord>();
   private readonly changed = new Set<ResourceRecord>();
+  private readonly random: () => number;
 
-  constructor(records: ResourceRecord[]) {
+  constructor(records: ResourceRecord[], random: () => number) {
+    this.random = random;
     for (const record of records) this.used.set(keyOf(record), { ...record });
   }
 
@@ -40,16 +45,22 @@ export class Resources {
     return missing <= REGROW_MS - REGROW_MS / capacity(area) + ROUNDING_MS;
   }
 
-  /** Takes one and returns whether there was any. */
-  take(source: Source, tile: Point, time: number): boolean {
-    if (!this.has(source, tile, time)) return false;
+  /**
+   * Takes one, and returns from where and what better material the area held then; null when nothing was left.
+   * That is drawn when the first piece is taken, and anew after the last. Nobody can tell it was not there
+   * before, nor work it out from this code.
+   */
+  take(source: Source, tile: Point, time: number): { area: string; holds: Material | null } | null {
+    if (!this.has(source, tile, time)) return null;
     const area = areaOf(source, tile);
     const key = keyOf(area);
     let record = this.used.get(key);
     if (!record) this.used.set(key, record = { ...area, full: 0 });
     record.full = Math.max(record.full, time) + REGROW_MS / capacity(area);
+    const holds = record.holds ??= drawMaterial(source, this.random()) ?? 'plain';
+    if (!this.has(source, tile, time)) record.holds = null;
     this.changed.add(record);
-    return true;
+    return { area: key, holds: holds === 'plain' ? null : holds };
   }
 
   takeChanges(): ResourceRecord[] {
@@ -59,7 +70,7 @@ export class Resources {
   }
 }
 
-type AreaOfSource = Omit<ResourceRecord, 'full'>;
+type AreaOfSource = Omit<ResourceRecord, 'full' | 'holds'>;
 
 function areaOf(source: Source, { x, y }: Point): AreaOfSource {
   return { x: Math.floor(x / AREA_SIZE), y: Math.floor(y / AREA_SIZE), source };

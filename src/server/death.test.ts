@@ -69,10 +69,11 @@ test('on a tie, the corpse is for whoever struck first', () => {
   expect(slay(w).corpse!.owner).toBe(ANN);
 });
 
-/** Ann with 125 things in her backpack, 5 bags inside each other, and something in both hands and on her body. */
+/** Ann with 125 things in her backpack, 5 bags inside each other, and something in both hands and in every place for armour. */
 function hoarder(): ItemRecord[] {
   return [
-    SWORD, item(2, 'shield', { slot: 'left' }), item(3, 'armour', { slot: 'body' }), item(4, 'gold', { amount: 77 }),
+    SWORD, item(2, 'shield', { slot: 'left' }), item(3, 'platetunic', { slot: 'chest' }), item(5, 'chaincoif', { slot: 'head' }), item(6, 'plategorget', { slot: 'neck' }),
+    item(7, 'platesleeves', { slot: 'arms' }), item(8, 'ringgloves', { slot: 'hands' }), item(9, 'chainleggings', { slot: 'legs' }), item(4, 'gold', { amount: 77 }),
     ...Array.from({ length: MAX_NESTING }, (_, i) => item(10 + i, 'bag', i ? { owner: null, bag: 9 + i } : {})),
     item(20, 'gold', { amount: 5, owner: null, bag: 9 + MAX_NESTING }),
     ...Array.from({ length: 123 }, (_, i) => item(100 + i, 'axe')),
@@ -103,7 +104,7 @@ test('death moves everything into a corpse at once and loses nothing, also with 
   expect(corpse).toMatchObject({ x: 128, y: 128, corpse: { of: 'person', name: 'Ann', owner: ANN, until: null } });
   expect(told(messages, ANN, 'remains').at(-1)).toMatchObject({ at: { x: 128, y: 128 }, left: CORPSE_MS.person });
   expect([...w.known.values()].filter(({ owner }) => owner === ANN)).toEqual([]);
-  expect(inside(w, corpse!.id)).toHaveLength(3 + 1 + 1 + 123);
+  expect(inside(w, corpse!.id)).toHaveLength(8 + 1 + 1 + 123);
   expect([...w.known.values()].filter(({ id }) => id !== corpse!.id).map(({ kind, amount }) => `${kind} ${amount}`).sort()).toEqual(before);
   expect(w.saved.get(ANN)!.health).toBe(0);
   expect(told(messages, ANN, 'load').at(-1)!.weight).toBe(0);
@@ -159,9 +160,9 @@ test('nobody else can ever open the corpse of a player, and its owner can take e
   w.sim.open(ANN, corpse!.id);
   w.do(ANN, { type: 'takeAll', id: corpse!.id });
   const messages = w.run();
-  // 128 things do not fit where 125 may be, but all the rest does.
+  // 133 things do not fit where 125 may be, but all the rest does.
   expect(reasons(messages, ANN)).toEqual(['full']);
-  expect(inside(w, corpse!.id)).toHaveLength(3);
+  expect(inside(w, corpse!.id)).toHaveLength(8);
   expect([...w.known.values()].filter(({ owner, slot }) => owner === ANN && slot === null)).toHaveLength(125);
   expect(w.count('gold')).toBe(82);
   w.do(ANN, { type: 'healer' });

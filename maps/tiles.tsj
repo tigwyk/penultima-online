@@ -10,7 +10,7 @@
  },
  "margin": 0,
  "spacing": 0,
- "tilecount": 197,
+ "tilecount": 201,
  "tilewidth": 256,
  "tileheight": 256,
  "tileoffset": {
@@ -1869,7 +1869,7 @@
    "image": "../public/placeholder/tiles/Misc B28_N.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "workbench",
    "properties": [
     {
      "name": "blocks",
@@ -1883,7 +1883,7 @@
    "image": "../public/placeholder/tiles/Misc B28_E.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "workbench",
    "properties": [
     {
      "name": "blocks",
@@ -1897,7 +1897,7 @@
    "image": "../public/placeholder/tiles/Misc B28_S.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "workbench",
    "properties": [
     {
      "name": "blocks",
@@ -1911,7 +1911,7 @@
    "image": "../public/placeholder/tiles/Misc B28_W.png",
    "imagewidth": 256,
    "imageheight": 256,
-   "type": "prop",
+   "type": "workbench",
    "properties": [
     {
      "name": "blocks",
@@ -2319,6 +2319,62 @@
    "imageheight": 256,
    "type": "rug",
    "properties": []
+  },
+  {
+   "id": 197,
+   "image": "../public/placeholder/tiles/Misc B60_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "loom",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 198,
+   "image": "../public/placeholder/tiles/Misc B60_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "loom",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 199,
+   "image": "../public/placeholder/tiles/Misc B60_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "loom",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 200,
+   "image": "../public/placeholder/tiles/Misc B60_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "loom",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
   }
  ]
 }

@@ -1,5 +1,6 @@
 import { itemDetails, itemLabel, type Offer } from '../shared/items.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
+import { gearDetails } from '../shared/combat.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
 
@@ -125,7 +126,8 @@ export class TradeWindow {
           : `Holds ${offer.inside.map((held) => (held.amount === 1 ? '1 ' : '') + itemLabel(held)).join(', ')}`;
         text.append(inside);
       }
-      row.append(drawItem(offer.kind), text);
+      row.title = gearDetails(offer) ?? '';
+      row.append(drawItem(offer), text);
       if (own) {
         const back = document.createElement('button');
         back.type = 'button';

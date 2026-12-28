@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import {
-  ATTRIBUTE_CAP, MAX_ATTRIBUTE, MAX_SKILL, SKILLS, SKILL_CAP, attempt, noSkills, successChance,
-  type Sheet, type Skill,
+  ATTRIBUTES, ATTRIBUTE_CAP, LEAST_ATTRIBUTE, LOCKS, MAX_ATTRIBUTE, MAX_SKILL, SKILLS, SKILL_CAP, attempt, learn, noLocks, noSkills, raise,
+  successChance, type Lock, type Sheet, type Skill,
 } from './skills.ts';
 import { START_ATTRIBUTES, START_SKILLS, TEMPLATES, isAllowedStart, rebalance } from './templates.ts';
 
@@ -15,6 +15,7 @@ function seeded(seed = 12345) {
 const sheet = (skill = 0): Sheet => ({
   skills: { ...noSkills(), mining: skill * 10 },
   attributes: { strength: 45, dexterity: 25, intelligence: 10 },
+  locks: noLocks(),
 });
 const ANY = { from: 0, sure: 100 };
 const sum = (values: Record<string, number>) => Object.values(values).reduce((a, b) => a + b, 0);
@@ -25,9 +26,9 @@ function attempts(from: number, to: number): number {
   const characters = 50;
   let count = 0;
   for (let i = 0; i < characters; i++) {
-    const { skills, attributes } = sheet(from);
-    while (skills.mining < to * 10) {
-      attempt({ skills, attributes }, 'mining', ANY, random);
+    const now = sheet(from);
+    while (now.skills.mining < to * 10) {
+      attempt(now, 'mining', ANY, random);
       count++;
     }
   }
@@ -58,15 +59,16 @@ test.each([[19.9, 0], [60, 1]])('at %f points the task teaches nothing', (skill,
   const before = sheet(skill);
   const now = structuredClone(before);
   for (let i = 0; i < 1_000; i++) {
-    expect(attempt(now, 'mining', task, () => 0)).toEqual({ success: chance === 1, risen: [] });
+    expect(attempt(now, 'mining', task, () => 0)).toEqual({ success: chance === 1, learned: [] });
   }
   expect(now).toEqual(before);
 });
 
 test('each skill raises its own attribute, and no other', () => {
   for (const [skill, { raises }] of Object.entries(SKILLS)) {
-    const { skills, attributes } = sheet();
-    expect(attempt({ skills, attributes }, skill as Skill, ANY, () => 0).risen).toEqual([skill, raises]);
+    const now = sheet();
+    const { skills, attributes } = now;
+    expect(attempt(now, skill as Skill, ANY, () => 0).learned).toEqual([skill, raises]);
     expect(sum(skills)).toBe(1);
     expect(attributes[raises]).toBe({ ...sheet().attributes }[raises] + 1);
   }
@@ -80,7 +82,7 @@ test('no cap can be passed, whatever is tried', () => {
     const skills = { ...all.skills, magery: 950 };
     for (let i = 0; i < 60_000; i++) {
       const names = Object.keys(SKILLS) as Skill[];
-      attempt({ skills, attributes: all.attributes }, names[i % names.length]!, ANY, random);
+      attempt({ ...all, skills }, names[i % names.length]!, ANY, random);
       if (i % 100) continue;
       expect(Math.max(...Object.values(skills))).toBeLessThanOrEqual(MAX_SKILL);
       expect(sum(skills)).toBeLessThanOrEqual(SKILL_CAP);
@@ -88,6 +90,69 @@ test('no cap can be passed, whatever is tried', () => {
       expect(sum(all.attributes)).toBeLessThanOrEqual(ATTRIBUTE_CAP);
     }
     if (random() === 0) expect(sum(skills)).toBe(SKILL_CAP);
+  }
+});
+
+test('below the cap nothing falls, and only what is set to rise does', () => {
+  const now = sheet(50);
+  Object.assign(now.locks, { archery: 'fall', mining: 'stay', dexterity: 'fall', strength: 'rise' });
+  now.skills.archery = 300;
+  expect(learn(now, 'mining', () => 0)).toEqual(['strength']);
+  expect(learn(now, 'archery', () => 0)).toEqual([]);
+  expect(learn(now, 'lumberjacking', () => 0)).toEqual(['lumberjacking', 'strength']);
+  expect([now.skills.mining, now.skills.archery, now.attributes.dexterity]).toEqual([500, 300, 25]);
+});
+
+test('at the cap a gain is taken from the highest that is set to fall and can, or does not happen', () => {
+  const limits = { least: 10, most: 100, cap: 225 };
+  const values = { a: 100, b: 60, c: 55, d: 10 };
+  const locks: Record<keyof typeof values, Lock> = { a: 'stay', b: 'fall', c: 'rise', d: 'fall' };
+  expect(raise(values, locks, 'c', limits, () => false)).toEqual([]);
+  expect(raise(values, locks, 'c', limits, () => true)).toEqual(['c', 'b']);
+  expect(values).toEqual({ a: 100, b: 59, c: 56, d: 10 });
+  locks.b = 'rise';
+  expect(raise(values, locks, 'c', limits, () => true)).toEqual([]); // d is at its least
+  expect(values).toEqual({ a: 100, b: 59, c: 56, d: 10 });
+});
+
+test('with thirteen skills and changing locks, no limit is ever passed', () => {
+  for (const luck of [() => 0, seeded()]) {
+    const random = seeded(77);
+    const pick = <T>(all: readonly T[]) => all[Math.floor(random() * all.length)]!;
+    const made = ['fencing', 'macefighting', 'parrying', 'tailoring', 'carpentry', 'tinkering'];
+    const now = sheet();
+    const skills: Record<string, number> = Object.assign(now.skills, Object.fromEntries(made.map((name) => [name, 0])));
+    const locks: Record<string, Lock> = Object.assign(now.locks, Object.fromEntries(made.map((name) => [name, 'rise' as Lock])));
+    const names = Object.keys(skills);
+    expect(names).toHaveLength(13);
+    let falls = 0;
+    let most = 0;
+    for (let i = 0; i < 150_000; i++) {
+      if (i % 50 === 0) locks[pick([...names, ...Object.keys(ATTRIBUTES)])] = pick([...LOCKS, 'rise']);
+      const before = { ...skills, ...now.attributes };
+      // A few at a time, so that some get to the top.
+      const name = random() < 0.9 ? names[Math.floor(i / 10_000) % 13]! : pick(names);
+      if (name in SKILLS) learn(now, name as Skill, luck);
+      else raise(skills, locks, name, { least: 0, most: MAX_SKILL, cap: SKILL_CAP }, () => luck() < 0.5);
+      const after: Record<string, number> = { ...skills, ...now.attributes };
+      for (const [what, value] of Object.entries(before)) {
+        const change = after[what]! - value;
+        if (change > 0) expect(locks[what]).toBe('rise');
+        if (change < 0) expect(locks[what]).toBe('fall');
+        if (change < 0) falls++;
+      }
+      if (sum(skills) > SKILL_CAP || sum(now.attributes) > ATTRIBUTE_CAP) throw new Error(`Over a cap after ${i}`);
+      if (i % 100) continue;
+      expect(Math.min(...Object.values(skills))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...Object.values(skills))).toBeLessThanOrEqual(MAX_SKILL);
+      expect(Math.min(...Object.values(now.attributes))).toBeGreaterThanOrEqual(LEAST_ATTRIBUTE);
+      expect(Math.max(...Object.values(now.attributes))).toBeLessThanOrEqual(MAX_ATTRIBUTE);
+      const full = Object.values(skills).filter((value) => value === MAX_SKILL).length;
+      expect(full).toBeLessThanOrEqual(7);
+      most = Math.max(most, full);
+    }
+    expect(falls).toBeGreaterThan(1_000);
+    if (luck() === 0) expect(most).toBeGreaterThan(2);
   }
 });
 

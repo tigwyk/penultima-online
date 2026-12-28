@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
-import { swingMs } from '../shared/combat.ts';
+import { FISTS, WEAPONS, blockChance, swingMs } from '../shared/combat.ts';
+import type { ItemKind } from '../shared/items.ts';
 import type { Hindrance } from '../shared/protocol.ts';
+import { maxHealth } from '../shared/skills.ts';
 import { EDGE } from '../shared/world.ts';
 import { TICK_MS } from './simulation.ts';
 import { ANN, BOB, FOE, fightWorld, item, lair, told } from './test-fights.ts';
@@ -8,7 +10,7 @@ import { ANN, BOB, FOE, fightWorld, item, lair, told } from './test-fights.ts';
 const SWORD = item(1, 'sword', { slot: 'right' });
 const BOW = item(2, 'bow', { slot: 'right' });
 const ARROWS = item(3, 'arrow', { amount: 20 });
-const SWING = swingMs(10); // the dexterity of everyone here
+const SWING = swingMs(WEAPONS.sword!, 10); // the dexterity of everyone here
 /** Hits always, for the least damage. Learns every time. */
 const always = () => 0;
 /** Never hits. */
@@ -47,6 +49,42 @@ test('nothing makes a swing come earlier', () => {
   for (const [i, time] of at.entries()) if (i > 0) expect(time - at[i - 1]!).toBeGreaterThanOrEqual(SWING - TICK_MS / 2);
 });
 
+test('whatever is taken up in a fight, no blow comes earlier than either weapon allows, but for rounding to ticks', () => {
+  let seed = 7;
+  const pick = (n: number) => Math.floor((seed = (seed * 48271) % 2147483647) / 2147483647 * n);
+  const kinds = ['dagger', 'mace', 'warhammer', 'spear', 'sword'] as const;
+  const w = fightWorld({ items: [...kinds.map((kind, i) => item(i + 1, kind)), item(9, 'shield', { slot: 'left' })], random: never });
+  w.do(ANN, { type: 'attack', id: FOE });
+  let before: { time: number; pace: number } | null = null;
+  let changes = 0;
+  for (let i = 0; i < 3_000; i++) {
+    if (pick(8) === 0) {
+      const held = [...w.known.values()].find(({ slot }) => slot === 'right');
+      if (held) w.sim.move(ANN, held.id, 1, { in: 'pack', at: null });
+      if (pick(6)) w.sim.move(ANN, 1 + pick(kinds.length), 1, { in: 'worn' });
+    }
+    if (!told(w.run(), ANN, 'swing').some(({ id }) => id === ANN)) continue;
+    const held = [...w.known.values()].find(({ slot }) => slot === 'right');
+    const pace = swingMs(held ? WEAPONS[held.kind]! : FISTS, 10);
+    if (before) {
+      expect(w.now - before.time).toBeGreaterThanOrEqual(Math.max(pace, before.pace) - TICK_MS);
+      if (pace !== before.pace) changes++;
+    }
+    before = { time: w.now, pace };
+  }
+  expect(changes).toBeGreaterThan(20); // the test did what it is for
+});
+
+test('a spear and a mace are used as a sword is, and teach their own skills', () => {
+  for (const [kind, skill] of [['spear', 'fencing'], ['mace', 'macefighting'], ['waraxe', 'swordsmanship']] as const) {
+    const w = fightWorld({ items: [item(1, kind, { slot: 'right' })], random: always });
+    w.do(ANN, { type: 'attack', id: FOE });
+    const swings = told(w.run(60_000), ANN, 'swing').filter(({ id }) => id === ANN);
+    expect(w.known.get(1)).toMatchObject({ durability: 150 - swings.length });
+    expect(w.saved.get(ANN)!.skills).toMatchObject({ [skill]: swings.length, tactics: swings.length, lumberjacking: 0 });
+  }
+});
+
 test('nobody but a monster in view can be attacked', () => {
   const w = fightWorld({ items: [SWORD], random: always });
   for (const id of [BOB, ANN, 77, -77]) w.do(ANN, { type: 'attack', id });
@@ -83,7 +121,7 @@ test('a sword that breaks still counts, and the fight goes on with fists, which 
 test('something much weaker teaches nothing', () => {
   const w = fightWorld({ items: [SWORD], random: always, change: ([ann]) => { ann!.skills.swordsmanship = 701; } });
   w.do(ANN, { type: 'attack', id: FOE });
-  expect(told(w.run(9_000), ANN, 'risen')).toEqual([]);
+  expect(told(w.run(9_000), ANN, 'learned')).toEqual([]);
 });
 
 test('work ends a fight, and a fight ends work', () => {
@@ -135,6 +173,31 @@ test('a bow shoots 10 tiles far, and every arrow is used exactly once', () => {
   expect(w.known.get(2)).toMatchObject({ durability: 150 - used.length });
 });
 
+test('a crossbow shoots 8 tiles far with the same arrows', () => {
+  for (const [away, reaches] of [[8, true], [9, false]] as const) {
+    const w = archer({ items: [item(2, 'crossbow', { slot: 'right' }), ARROWS], map: { spawnAreas: [lair(128 + away)] } });
+    w.sim.command(ANN, { type: 'attack', id: FOE });
+    const used = shots(w.run(1_000)).length;
+    expect([used, w.count('arrow', ANN)], String(away)).toEqual(reaches ? [1, 19] : [0, 20]);
+  }
+});
+
+test('an ash bow shoots 5% more often, whatever the ticks', () => {
+  const pause = (material: 'ash' | null) => {
+    const w = archer({
+      items: [{ ...BOW, material, durability: 1e6, maximum: 1e6 }, item(3, 'arrow', { amount: 5_000 })],
+      change: ([ann]) => { ann!.attributes.dexterity = 25; }, map: { spawnAreas: [lair(138, 128, 'bear')], blocked: [[137, 127], [137, 128], [137, 129], [138, 127], [138, 129], [139, 127], [139, 128], [139, 129]] },
+    });
+    w.do(ANN, { type: 'attack', id: FOE });
+    let used = 0;
+    // The random numbers let every shot miss, so the bear lives.
+    for (let i = 0; i < 10; i++) used += shots(w.run(60_000)).length;
+    return 600_000 / used;
+  };
+  expect(pause(null)).toBeCloseTo(2_625, -1.3);
+  expect(pause('ash') / pause(null)).toBeCloseTo(0.95, 2);
+});
+
 test('arrows that miss fall under the target or are gone, half of each, also when the bow breaks', () => {
   const w = archer({ items: [{ ...BOW, durability: 1, maximum: 150 }, ARROWS], random: () => 0.49, change: ([ann]) => { ann!.skills.archery = 0; } });
   w.do(ANN, { type: 'attack', id: FOE }); // a chance of 28%, so it misses, and then finds the arrow
@@ -181,4 +244,74 @@ test('without arrows in the backpack nothing is shot, and the player is told onc
   expect(told(messages, ANN, 'noArrows')).toHaveLength(1);
   expect(shots(messages)).toEqual([]);
   expect(w.count('arrow')).toBe(20);
+});
+
+/** Ann, who can take every blow, is struck at by a skeleton for a long time. */
+function struckAt(kind: ItemKind, parrying: number, { random = Math.random, ms = 6_000_000, durability = 1e6 } = {}) {
+  const w = fightWorld({
+    items: [item(1, kind, { slot: 'left', durability, maximum: durability })], random,
+    change: ([ann]) => {
+      ann!.attributes.strength = 1_000_000;
+      ann!.health = maxHealth(ann!.attributes);
+      ann!.skills.parrying = parrying;
+      ann!.locks.parrying = 'stay';
+    },
+  });
+  const messages = [...w.first, ...w.run(ms)];
+  return { w, messages, swings: told(messages, ANN, 'swing').filter(({ target }) => target === ANN) };
+}
+
+test('over many blows each shield blocks its share, and wears by one for each it blocks', () => {
+  for (const kind of ['buckler', 'shield', 'heater'] as const) {
+    for (const parrying of [0, 500, 1_000]) {
+      const { w, swings } = struckAt(kind, parrying);
+      const blocked = swings.filter((swing) => swing.blocked);
+      const landed = swings.filter(({ blocked, damage }) => blocked || damage > 0).length;
+      const share = blockChance({ kind }, parrying);
+      expect(landed).toBeGreaterThan(500);
+      expect(blocked.every(({ damage }) => damage === 0)).toBe(true);
+      // Five standard deviations either way.
+      expect(Math.abs(blocked.length - landed * share), `${kind} at ${parrying}`).toBeLessThan(5 * Math.sqrt(landed * share * (1 - share)));
+      expect(w.known.get(1)!.durability).toBe(1e6 - blocked.length);
+    }
+  }
+});
+
+test('a miss is no block, a shield that breaks has still blocked, and a blocked blow leaves a bandage alone', () => {
+  const missed = struckAt('shield', 1_000, { random: never, ms: 60_000 });
+  expect(missed.swings.length).toBeGreaterThan(5);
+  expect(missed.swings.some(({ blocked }) => blocked)).toBe(false);
+  expect(missed.w.known.get(1)!.durability).toBe(1e6);
+
+  const broken = struckAt('shield', 0, { random: always, ms: 9_000, durability: 1 });
+  expect(broken.swings.map(({ blocked }) => blocked).slice(0, 2)).toEqual([true, false]);
+  expect(broken.swings[1]!.damage).toBeGreaterThan(0);
+  expect(told(broken.messages, ANN, 'wear')).toEqual([{ type: 'wear', kind: 'shield', broken: true }]);
+  expect(told(broken.messages, BOB, 'swing')).toEqual(told(broken.messages, ANN, 'swing')); // who watches sees the same
+
+  const w = fightWorld({
+    items: [item(1, 'shield', { slot: 'left' }), item(2, 'bandage', { amount: 5 })], random: always, change: ([ann]) => { ann!.health = 20; },
+  });
+  w.do(ANN, { type: 'bandage', id: ANN });
+  const messages = w.run(6_000);
+  expect(told(messages, ANN, 'swing').some(({ blocked }) => blocked)).toBe(true);
+  expect(told(messages, ANN, 'healed')).toHaveLength(1);
+  expect(told(messages, ANN, 'healingEnded')).toEqual([]);
+});
+
+test('Parrying rises by being struck at with a shield in hand, also by a miss, but not by the weak', () => {
+  const rises = (items: Parameters<typeof item>[], parrying: number, random = always) => {
+    const w = fightWorld({
+      items: items.map((one) => item(...one)), random, change: ([ann]) => { ann!.skills.parrying = parrying; },
+    });
+    return told([...w.first, ...w.run(4_000)], ANN, 'learned').some(({ what }) => what === 'parrying');
+  };
+  const SHIELD: Parameters<typeof item> = [1, 'buckler', { slot: 'left' }];
+  expect(rises([SHIELD], 0)).toBe(true);
+  expect(rises([], 0)).toBe(false);
+  expect(rises([[1, 'buckler']], 0)).toBe(false); // in the backpack
+  expect(rises([SHIELD], 700)).toBe(true);
+  expect(rises([SHIELD], 701)).toBe(false); // a skeleton has 40
+  let call = 0;
+  expect(rises([SHIELD], 0, () => (call++ % 2 ? 0 : 0.999))).toBe(true);
 });

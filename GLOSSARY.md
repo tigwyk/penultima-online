@@ -34,9 +34,17 @@ _Avoid_: Decay (which applies to corpses), eviction
 
 ## Items and Trade
 
+**Block**:
+The complete stopping of a blow or arrow that would have hit, by a shield. The skill for it is Parrying.
+_Avoid_: Parry, miss, dodge
+
 **Wear**:
 The permanent loss of an item's durability, which repair can only postpone, until the item is destroyed.
 _Avoid_: Damage, decay
+
+**Recycling**:
+Turning a crafted item back into half of its main material, however worn it is.
+_Avoid_: Smelting (which makes ingots from ore), salvage, scrapping
 
 **Vendor**:
 A figure owned by a player that sells its owner's goods from a physical spot in the world.
@@ -83,7 +91,7 @@ The hard limit on the sum of all of a character's skills, which forces every cha
 _Avoid_: Level cap, max level
 
 **Skill Lock**:
-A player's choice for each skill to rise, fall or stay fixed once the skill cap is reached.
+A player's choice for each skill and attribute to rise, fall or stay. What is set to fall gives way once the cap is reached.
 _Avoid_: Respec, reset
 
 **Attribute**:
@@ -154,9 +162,17 @@ _Avoid_: Red, PK, player killer
 A creature of the game itself that can be fought and leaves a corpse.
 _Avoid_: Mob, enemy, NPC
 
+**Animal**:
+A creature that is not a monster but is fought in the same way. Some run away, some only defend themselves, some hunt. It leaves hides, wool or feathers and no gold.
+_Avoid_: Critter, beast, wildlife
+
 **Spawn Area**:
-A region that keeps a limited population of particular monsters, refilling after they are killed.
+A region that keeps a limited population of particular monsters or animals, refilling after they are killed.
 _Avoid_: Spawner, camp, mob zone
+
+**Material**:
+What an item is made of. Iron, plain wood and plain hide are its plain form and are not named; copper, silver and steelstone, oak, ash and yew, and thick hide are better, each in its own way.
+_Avoid_: Ore type, quality, tier
 
 **Resource Area**:
 A small patch of land holding a limited amount of ore or wood that runs out and regrows.

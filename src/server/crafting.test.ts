@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { CRAFT_MS, RECIPES, craftChances, lossOf, materialsOf, type Craftable } from '../shared/crafting.ts';
+import { CRAFT_MS, craftChances, lossOf, makesOf, materialsOf, recipeOf, recycled, RECIPES, type Craftable } from '../shared/crafting.ts';
 import { GATHER_MS } from '../shared/gathering.ts';
-import { MAX_ITEMS, carryLimit, type ItemKind } from '../shared/items.ts';
+import { MAX_ITEMS, carryLimit, kindOf, type ItemKind } from '../shared/items.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { testMap } from '../shared/test-map.ts';
 import type { Direction } from '../shared/tiles.ts';
@@ -11,19 +11,23 @@ import { character } from './test-people.ts';
 
 const FORGE = { x: 126, y: 128 };
 const ANVIL = { x: 130, y: 128 };
+const BENCH = { x: 128, y: 126 };
+const LOOM = { x: 126, y: 126 };
+const stationOf = (kind: Craftable) => (recipeOf(kind).station === 'anvil' ? ANVIL : BENCH);
 const S = 2 as Direction;
 
 const item = (id: number, kind: ItemKind, amount: number, change: Partial<ItemRecord> = {}): ItemRecord => ({
-  id, kind, amount, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null, ...change,
+  id, kind, amount, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null, material: null, ...change,
 });
 
-/** Ann, who has these items, and Bob, who has nothing, both between a forge and an anvil. */
-function world(items: ItemRecord[], { skill = 500, random = (): number => 0.5 } = {}) {
+/** Ann, who has these items and tools, and Bob, who has nothing, both between a forge, an anvil and a workbench. */
+function world(things: ItemRecord[], { tools = ['hammer', 'tinkertools'] as ItemKind[], skill = 500, carpentry = 0, tailoring = 0, random = (): number => 0.5 } = {}) {
+  const items = [...things, ...tools.map((kind, i) => item(900 + i, kind, 1))];
   const people = [character(1, 'Ann'), character(2, 'Bob')];
-  Object.assign(people[0]!.skills, { blacksmithing: skill, mining: skill });
+  Object.assign(people[0]!.skills, { blacksmithing: skill, tinkering: skill, mining: skill, carpentry, tailoring });
   const sim = new Simulation({
     random, characters: people, items,
-    map: testMap({ sources: [[FORGE.x, FORGE.y, 'forge'], [ANVIL.x, ANVIL.y, 'anvil']] }),
+    map: testMap({ sources: [[FORGE.x, FORGE.y, 'forge'], [ANVIL.x, ANVIL.y, 'anvil'], [BENCH.x, BENCH.y, 'workbench'], [LOOM.x, LOOM.y, 'loom']] }),
   });
   const ann = sim.join('Ann');
   const bob = sim.join('Bob');
@@ -91,7 +95,7 @@ test('ore can be smelted by someone who carries too much to walk', () => {
 
 test('a recipe takes its materials, from several stacks, and gives the item at once', () => {
   const { sim, ann, run, count } = world([item(1, 'ingot', 3), item(2, 'ingot', 8), item(3, 'log', 2)]);
-  sim.craft(ann, 'pickaxe', ANVIL);
+  sim.craft(ann, 'pickaxe', BENCH);
   run(CRAFT_MS);
   expect([count('ingot'), count('log'), count('pickaxe')]).toEqual([11, 2, 0]);
   const messages = run(TICK_MS);
@@ -105,10 +109,10 @@ test('a recipe takes its materials, from several stacks, and gives the item at o
 });
 
 test('a failure costs half the materials, rounded up', () => {
-  const { sim, ann, run, count } = world([item(1, 'ingot', 25)], { skill: 600, random: () => 0.99 });
-  sim.craft(ann, 'armour', ANVIL);
-  expect(own(run(2 * CRAFT_MS), ann, 'made')).toEqual([{ type: 'made', kind: 'armour', result: 'failed' }]);
-  expect([count('ingot'), count('armour')]).toEqual([12, 0]);
+  const { sim, ann, run, count } = world([item(1, 'ingot', 25)], { skill: 800, random: () => 0.99 });
+  sim.craft(ann, 'platetunic', ANVIL);
+  expect(own(run(2 * CRAFT_MS), ann, 'made')).toEqual([{ type: 'made', kind: 'platetunic', result: 'failed' }]);
+  expect([count('ingot'), count('platetunic')]).toEqual([12, 0]);
 });
 
 test('walking away or stopping cancels without cost', () => {
@@ -143,11 +147,16 @@ test('the wrong place, too little skill and too few materials are refused', () =
   expect(craft('sword', FORGE.x, FORGE.y)).toEqual(['target']);
   expect(craft('sword', 2 ** 31 - 1, 5)).toEqual(['target']);
   expect(craft('shield', ANVIL.x, ANVIL.y)).toEqual(['skill']);
-  expect(craft('pickaxe', ANVIL.x, ANVIL.y)).toEqual(['materials']);
+  expect(craft('pickaxe', ANVIL.x, ANVIL.y)).toEqual(['target']);
+  expect(craft('pickaxe', BENCH.x, BENCH.y)).toEqual(['skill']);
+  expect(craft('tinkertools', BENCH.x, BENCH.y)).toEqual([undefined]);
+  expect(craft('saw', BENCH.x, BENCH.y)).toEqual([undefined]);
+  expect(craft('axe', BENCH.x, BENCH.y)).toEqual(['materials']); // no logs, and by now skilled enough
+  expect(craft('platetunic', ANVIL.x, ANVIL.y)).toEqual(['skill']);
   sim.use(ann, 2, ANVIL);
   expect(reasons(run(GATHER_MS + TICK_MS), ann)).toEqual(['target']);
-  sim.craft(bob, 'pickaxe', ANVIL);
-  expect(reasons(run(CRAFT_MS + TICK_MS), bob)).toEqual(['materials']);
+  sim.craft(bob, 'tinkertools', BENCH);
+  expect(reasons(run(CRAFT_MS + TICK_MS), bob)).toEqual(['needed']);
   for (let i = 0; i < 2; i++) {
     sim.step(ann, S, true, 0);
     run(300);
@@ -156,12 +165,12 @@ test('the wrong place, too little skill and too few materials are refused', () =
   sim.step(ann, S, true, 0);
   run(300);
   expect(craft('sword', ANVIL.x, ANVIL.y)).toEqual(['far']);
-  expect([count('ingot'), count('ore'), count('sword')]).toEqual([14, 9, 1]);
+  expect([count('ingot'), count('ore'), count('sword')]).toEqual([8, 9, 1]);
 });
 
 test('with a full backpack the result falls at the feet', () => {
-  const fill = Array.from({ length: MAX_ITEMS - 1 }, (_, i) => item(i + 2, 'arrow', 1));
-  const { sim, ann, run, all } = world([item(1, 'ingot', 11), ...fill]);
+  const fill = Array.from({ length: MAX_ITEMS - 2 }, (_, i) => item(i + 2, 'arrow', 1));
+  const { sim, ann, run, all } = world([item(1, 'ingot', 11), ...fill], { tools: ['hammer'] });
   sim.craft(ann, 'sword', ANVIL);
   run(2 * CRAFT_MS);
   expect(all().find(({ kind }) => kind === 'sword')).toMatchObject({ owner: null, x: 128, y: 128 });
@@ -188,13 +197,13 @@ test('an exceptional item carries its maker, also for others who see it', () => 
 
 test('results come as often as the menu says', () => {
   const TRIES = 4_000;
-  for (const [kind, skill] of [['pickaxe', 0], ['axe', 350], ['sword', 500], ['armour', 1_000]] as const) {
+  for (const [kind, skill] of [['tinkertools', 0], ['axe', 350], ['sword', 500], ['platetunic', 1_000]] as const) {
     const random = seeded(skill + 1);
     const seen = { failed: 0, ordinary: 0, exceptional: 0 };
     // A new world each time, so that the skill stays where it is.
     for (let i = 0; i < TRIES; i++) {
       const { sim, ann, run } = world([item(1, 'ingot', 25), item(2, 'log', 2)], { skill, random });
-      sim.craft(ann, kind, ANVIL);
+      sim.craft(ann, kind, stationOf(kind));
       for (const message of own(run(CRAFT_MS + TICK_MS), ann, 'made')) {
         seen[(message as ServerMessage & { type: 'made' }).result]++;
       }
@@ -204,7 +213,7 @@ test('results come as often as the menu says', () => {
     expect(Math.abs((TRIES - seen.failed) / TRIES - success), kind).toBeLessThan(0.03);
     expect(Math.abs(seen.exceptional / TRIES - exceptional), kind).toBeLessThan(0.03);
   }
-});
+}, 30_000);
 
 test('the chances rise with skill and are never worth more than certain', () => {
   for (const kind of Object.keys(RECIPES) as Craftable[]) {
@@ -217,9 +226,9 @@ test('the chances rise with skill and are never worth more than certain', () => 
       last = now;
     }
     expect(last.success).toBe(1);
-    expect(last.exceptional).toBeCloseTo(0.3);
+    expect(last.exceptional).toBeCloseTo(kindOf({ kind }).durability ? 0.3 : 0);
   }
-  expect(craftChances(499, 'armour')).toEqual({ success: 0, exceptional: 0 });
+  expect(craftChances(749, 'platetunic')).toEqual({ success: 0, exceptional: 0 });
 });
 
 test('whatever is moved meanwhile, every ingot and log is still there or was paid for a counted attempt', () => {
@@ -236,7 +245,8 @@ test('whatever is moved meanwhile, every ingot and log is still there or was pai
     const items = all().filter(({ kind }) => kind !== 'bag');
     const some = items[pick(items.length)]!;
     const action = pick(6);
-    if (action === 0) sim.craft(who, kinds[pick(kinds.length)]!, ANVIL);
+    const kind = kinds[pick(kinds.length)]!;
+    if (action === 0) sim.craft(who, kind, stationOf(kind));
     else if (action === 1) sim.use(who, items.filter(({ kind }) => kind === 'ore')[0]?.id ?? 2, FORGE);
     else if (action === 2) {
       const to = pick(3);
@@ -262,4 +272,174 @@ test('whatever is moved meanwhile, every ingot and log is still there or was pai
     expect(now).toEqual(expected);
   }
   expect(attempts).toBeGreaterThan(50);
+});
+
+test('a recipe brings its own skill, station and materials, also for repairs', () => {
+  const attempt = (rolls: number[], { at = BENCH, carpentry = 850, repair = false } = {}) => {
+    let setUp = true;
+    // Smithing would always succeed, so only Carpentry can explain a failure or a refusal.
+    const w = world([item(1, 'log', 20), item(2, 'ingot', 9), item(3, 'crossbow', 1, { durability: 50, maximum: 150 })], {
+      skill: 1_000, tools: ['hammer', 'saw'], carpentry, random: () => (setUp ? 0.5 : rolls.shift() ?? 0.99),
+    });
+    setUp = false;
+    if (repair) w.sim.repair(w.ann, 3, at);
+    else w.sim.craft(w.ann, 'crossbow', at);
+    const messages = own(w.run(CRAFT_MS + TICK_MS), w.ann, 'made', 'repaired', 'rest', 'learned');
+    return { messages, left: [w.count('log'), w.count('ingot'), w.count('crossbow')], crossbow: w.all().find(({ id }) => id === 3) };
+  };
+  // Rolls: success, gain in skill, gain in the attribute, exceptional.
+  const ordinary = attempt([0, 0, 0.99, 0.99]);
+  expect(ordinary.messages).toContainEqual({ type: 'made', kind: 'crossbow', result: 'ordinary' });
+  expect(JSON.stringify(ordinary.messages)).toContain('carpentry');
+  expect(JSON.stringify(ordinary.messages)).not.toContain('blacksmithing');
+  expect(ordinary.left).toEqual([13, 7, 2]);
+  expect(attempt([0, 0.99, 0.99, 0]).messages).toContainEqual({ type: 'made', kind: 'crossbow', result: 'exceptional' });
+  const failed = attempt([0.99]);
+  expect(failed.messages).toContainEqual({ type: 'made', kind: 'crossbow', result: 'failed' });
+  expect(failed.left).toEqual([16, 8, 1]);
+
+  const mended = attempt([0], { repair: true });
+  expect(mended.messages).toContainEqual({ type: 'repaired', kind: 'crossbow', success: true });
+  expect(mended.left).toEqual([18, 9, 1]); // a quarter of the logs, and no ingots
+  expect(mended.crossbow).toMatchObject({ durability: 120, maximum: 120 });
+
+  for (const repair of [false, true]) {
+    expect(attempt([0], { at: ANVIL, repair }).messages).toMatchObject([{ type: 'rest', reason: 'target' }]);
+    expect(attempt([0], { carpentry: 599, repair }).messages).toMatchObject([{ type: 'rest', reason: 'skill' }]);
+  }
+});
+
+test('arrows come twenty at a time, always plain and never exceptional', () => {
+  const things = [item(1, 'log', 9, { material: 'yew' }), item(2, 'log', 2), item(3, 'feather', 9), item(4, 'arrow', 5)];
+  const w = world(things, { tools: ['saw'], carpentry: 1_000, random: () => 0 });
+  const make = () => { w.sim.craft(w.ann, 'arrow', BENCH); return own(w.run(CRAFT_MS + TICK_MS), w.ann, 'made', 'rest'); };
+  for (const arrows of [25, 45]) {
+    expect(make()).toEqual([{ type: 'made', kind: 'arrow', result: 'ordinary' }, { type: 'rest', id: w.ann }]);
+    expect(w.all().filter(({ kind }) => kind === 'arrow')).toMatchObject([{ id: 4, amount: arrows, maker: null, material: null }]);
+  }
+  expect(make()).toEqual([{ type: 'rest', id: w.ann, reason: 'materials' }]); // the yew stays
+  expect([w.count('log'), w.count('feather')]).toEqual([9, 5]);
+  expect([makesOf('arrow'), makesOf('bow')]).toEqual([20, 1]);
+});
+
+test('cloth needs the loom, and all else of the tailor can be made and repaired anywhere', () => {
+  const kinds = (Object.keys(RECIPES) as Craftable[]).filter((kind) => recipeOf(kind).skill === 'tailoring');
+  expect(kinds).toHaveLength(14);
+  for (const kind of kinds) {
+    const things = materialsOf(kind).map(([material, amount], i) => item(1 + i, material, amount));
+    const w = world(things, { tools: ['sewingkit'], tailoring: 1_000 });
+    const here = { x: 128, y: 128 };
+    w.sim.craft(w.ann, kind, here);
+    const first = own(w.run(CRAFT_MS + TICK_MS), w.ann, 'made', 'rest');
+    if (kind === 'cloth') {
+      expect(first).toEqual([{ type: 'rest', id: w.ann, reason: 'target' }]);
+      w.sim.craft(w.ann, kind, LOOM);
+      expect(own(w.run(CRAFT_MS + TICK_MS), w.ann, 'made')).toMatchObject([{ kind, result: 'ordinary' }]);
+    } else expect(first, kind).toEqual([{ type: 'made', kind, result: 'ordinary' }, { type: 'rest', id: w.ann }]);
+    expect([w.count(kind), w.count(materialsOf(kind)[0]![0])], kind).toEqual([{ cloth: 2, bandage: 4 }[kind as string] ?? 1, 0]);
+  }
+  const w = world([item(1, 'hide', 9), item(2, 'studdedtunic', 1, { durability: 20, maximum: 200 })], { tools: ['sewingkit'], tailoring: 1_000 });
+  w.sim.repair(w.ann, 2, { x: 128, y: 128 });
+  expect(own(w.run(CRAFT_MS + TICK_MS), w.ann, 'repaired')).toEqual([{ type: 'repaired', kind: 'studdedtunic', success: true }]);
+  expect([w.count('hide'), w.all().find(({ id }) => id === 2)!.durability]).toEqual([5, 160]);
+});
+
+test('thick hide cannot be worked below 60, and is used only when chosen', () => {
+  for (const [tailoring, reason] of [[599, 'skill'], [600, undefined]] as const) {
+    const w = world([item(1, 'hide', 2, { material: 'thick' }), item(2, 'hide', 2)], { tools: ['sewingkit'], tailoring, random: () => 0 });
+    w.sim.craft(w.ann, 'leathercap', { x: 128, y: 128 }, 'thick');
+    expect(own(w.run(CRAFT_MS + TICK_MS), w.ann, 'rest')).toEqual([{ type: 'rest', id: w.ann, ...(reason && { reason }) }]);
+    expect(w.all().filter(({ kind }) => kind === 'leathercap').map(({ material }) => material)).toEqual(reason ? [] : ['thick']);
+    expect(w.all().filter(({ kind }) => kind === 'hide').map(({ material }) => material)).toEqual(reason ? ['thick', null] : [null]);
+  }
+});
+
+test('without the tool nothing is made, repaired or used up, and the player hears what is missing', () => {
+  const things = [
+    item(1, 'ingot', 20), item(2, 'log', 9), item(3, 'sword', 1, { durability: 9, maximum: 150 }), item(4, 'tinkertools', 1, { durability: 9, maximum: 150 }),
+    item(5, 'bag', 1), item(6, 'hammer', 1, { owner: null, bag: 5 }), item(7, 'hammer', 1, { owner: null, x: 128, y: 128, expires: 1e9 }),
+  ];
+  const { sim, ann, run, all } = world(things, { tools: [] });
+  const before = structuredClone(all());
+  const rests = () => own(run(CRAFT_MS + TICK_MS), ann, 'rest', 'made', 'repaired');
+  sim.craft(ann, 'sword', ANVIL);
+  expect(rests()).toEqual([{ type: 'rest', id: ann, reason: 'needed', tool: 'hammer' }]);
+  sim.repair(ann, 3, ANVIL);
+  expect(rests()).toEqual([{ type: 'rest', id: ann, reason: 'needed', tool: 'hammer' }]);
+  sim.repair(ann, 4, BENCH); // not with itself
+  expect(rests()).toEqual([{ type: 'rest', id: ann, reason: 'needed', tool: 'tinkertools' }]);
+  expect(all()).toEqual(before);
+
+  sim.open(ann, 5);
+  sim.move(ann, 6, 1, { in: 'pack', at: null });
+  sim.craft(ann, 'sword', ANVIL);
+  run(CRAFT_MS / 2);
+  sim.move(ann, 6, 1, { in: 'ground', x: 128, y: 128 }); // too soon
+  expect(rests()).toEqual([{ type: 'rest', id: ann, reason: 'needed', tool: 'hammer' }]);
+});
+
+test('every attempt and repair wears the most worn tool, and one that breaks still finishes its work', () => {
+  for (const roll of [0, 0.99]) {
+    const { sim, ann, run, all, count } = world([
+      item(1, 'ingot', 100), item(2, 'hammer', 1), item(3, 'hammer', 1, { durability: 2, maximum: 90 }),
+      item(4, 'sword', 1, { durability: 9, maximum: 150 }),
+    ], { tools: [], skill: 300, random: () => roll });
+    const hammers = () => all().filter(({ kind }) => kind === 'hammer').map(({ durability }) => durability ?? 150);
+    sim.repair(ann, 4, ANVIL);
+    expect(own(run(CRAFT_MS + TICK_MS), ann, 'repaired', 'wear')).toEqual([{ type: 'repaired', kind: 'sword', success: roll === 0 }]);
+    expect(hammers()).toEqual([150, 1]);
+    sim.craft(ann, 'sword', ANVIL);
+    expect(own(run(CRAFT_MS + TICK_MS), ann, 'made', 'wear')).toMatchObject([{ type: 'made', kind: 'sword' }, { type: 'wear', kind: 'hammer', broken: true }]);
+    expect(hammers()).toEqual([150]);
+    expect(count('sword')).toBe(roll === 0 ? 2 : 1);
+    sim.craft(ann, 'sword', ANVIL);
+    run(CRAFT_MS + TICK_MS);
+    expect(hammers()).toEqual([149]);
+  }
+});
+
+test('recycling gives back half of the main material, however worn the thing is, and teaches nothing', () => {
+  const amounts = (Object.keys(RECIPES) as Craftable[]).filter((kind) => kindOf({ kind }).durability).map((kind) => [kind, recycled({ kind })!.amount]);
+  for (const [kind, amount] of amounts) expect(amount, String(kind)).toBe(Math.floor(materialsOf(kind as Craftable)[0]![1] / 2));
+  expect(amounts).toContainEqual(['leathercap', 1]);
+  for (const kind of ['arrow', 'bandage', 'cloth', 'bag', 'ingot', 'gold'] as const) expect(recycled({ kind }), kind).toBeNull();
+
+  const w = world([item(1, 'crossbow', 1, { material: 'yew', maker: 'Bob', durability: 1, maximum: 9 }), item(2, 'log', 5)], { tools: ['saw'], random: () => 0 });
+  w.sim.recycle(w.ann, 1, BENCH); // without any Carpentry
+  expect(own(w.run(CRAFT_MS - TICK_MS), w.ann, 'recycled', 'rest')).toEqual([]);
+  expect(own(w.run(2 * TICK_MS), w.ann, 'recycled', 'rest', 'learned')).toEqual([{ type: 'recycled', kind: 'crossbow', material: 'yew' }, { type: 'rest', id: w.ann }]);
+  expect(w.all().map(({ kind, amount, material, durability }) => [kind, amount, material, durability]).sort())
+    .toEqual([['log', 3, 'yew', null], ['log', 5, null, null], ['saw', 1, null, 149]]);
+});
+
+test('recycling is refused for what is worn, gives nothing, or lacks its station or tool', () => {
+  const w = world([
+    item(1, 'sword', 1, { slot: 'right' }), item(2, 'bag', 1), item(3, 'ingot', 5), item(4, 'dagger', 1), item(5, 'staff', 1),
+    item(6, 'dagger', 1, { owner: 2 }), item(7, 'dagger', 1, { owner: null, x: 128, y: 128, expires: 1e9 }),
+  ]);
+  const before = structuredClone(w.all());
+  const reason = (id: number, at = ANVIL) => {
+    w.sim.recycle(w.ann, id, at);
+    return own(w.run(CRAFT_MS + TICK_MS), w.ann, 'rest', 'recycled').map((message) => 'reason' in message && message.reason);
+  };
+  expect([1, 2, 3, 6, 7, 99].map((id) => reason(id))).toEqual([['takeoff'], ['unrecyclable'], ['unrecyclable'], ['tool'], ['tool'], ['tool']]);
+  expect([reason(4, BENCH), reason(5, BENCH), reason(901, BENCH)]).toEqual([['target'], ['needed'], ['needed']]); // no saw, and no second set of tinker's tools
+  expect(w.all()).toEqual(before);
+
+  // What is put on or away after the work began stays.
+  w.sim.recycle(w.ann, 4, ANVIL);
+  w.run(CRAFT_MS / 2);
+  w.sim.move(w.ann, 4, 1, { in: 'ground', x: 128, y: 128 });
+  expect(own(w.run(CRAFT_MS), w.ann, 'rest')).toEqual([{ type: 'rest', id: w.ann, reason: 'tool' }]);
+  expect([w.count('dagger'), w.count('ingot')]).toEqual([3, 5]);
+});
+
+test('what recycling gives falls to the ground when the backpack is full', () => {
+  // From a bag, so nothing in the backpack makes room for it.
+  const full = Array.from({ length: MAX_ITEMS - 2 }, (_, i) => item(10 + i, 'pickaxe', 1));
+  const w = world([item(1, 'bag', 1), item(2, 'sword', 1, { owner: null, bag: 1 }), ...full], { tools: ['hammer'] });
+  w.sim.recycle(w.ann, 2, ANVIL);
+  w.run(CRAFT_MS + TICK_MS);
+  expect(w.count('sword')).toBe(0);
+  expect(w.all().filter(({ kind }) => kind === 'ingot')).toMatchObject([{ amount: 5, owner: null, bag: null, x: 128, y: 128 }]);
 });

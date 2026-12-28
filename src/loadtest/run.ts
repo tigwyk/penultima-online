@@ -6,11 +6,12 @@ import { loadMap } from '../server/load-map.ts';
 import { createTestDatabase } from '../server/test-database.ts';
 import { createSessions } from '../server/test-sessions.ts';
 import { TICK_MS } from '../server/simulation.ts';
+import { MONSTERS, type MonsterKind } from '../shared/monsters.ts';
 import type { Point } from '../shared/tiles.ts';
 import { tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { distancesTo } from '../shared/world.ts';
 import { Bot } from './bot.ts';
-import { findTown, newTally, type Work } from './life.ts';
+import { MELEE, RANGED, findTown, newTally, type Work } from './life.ts';
 import type { ShardReport } from './shard.ts';
 
 export const TICK_LIMIT_MS = 50;
@@ -49,8 +50,11 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     const work = busy ? { town: findTown(map), tally: newTally() } : undefined;
     const roles = homes.map((_, i) => (busy && i >= crowd && i % 3 === 0 ? (['warrior', 'archer'] as const)[i % 2]! : 'worker'));
     const grounds = huntingGrounds(map, square, count);
-    for (const [i, role] of roles.entries()) if (role !== 'worker') homes[i] = grounds[i]!;
-    await players.join(port, homes, map, { work: work && ((i) => ({ ...work, role: roles[i]! })) });
+    const pastures = huntingGrounds(map, square, count, (kind) => !MONSTERS[kind].undead);
+    // Some archers, and warriors with the dagger they begin with, live among the animals.
+    for (const [i, role] of roles.entries()) if (role !== 'worker') homes[i] = (i % 12 === 3 || i % 48 === 0 ? pastures : grounds)[i]!;
+    const arms = roles.map((role, i) => { const some = role === 'archer' ? RANGED : MELEE; return some[Math.floor(i / 6) % some.length]!; });
+    await players.join(port, homes, map, { work: work && ((i) => ({ ...work, role: roles[i]!, favourite: arms[i]! })) });
     const { bots } = players;
 
     players.lateMs = [];
@@ -108,7 +112,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
         && !(result.snapshotTickP95Ms >= TICK_LIMIT_MS) // not a number in runs too short for a snapshot
         && disconnected === 0 && result.misplaced === 0
         // A server is not tested by bots that fail to do what they should.
-        && (!tally || Object.values(tally).every((count) => typeof count !== 'number' || count > 0)),
+        && (!tally || Object.values(tally).every((count) => typeof count !== 'number' || count > 0) && Object.values(tally.foughtWith).every((blows) => blows > 0)),
     };
   } finally {
     players?.close();
@@ -178,10 +182,10 @@ export function spreadOut(map: WorldMap, start: Point, count: number): Point[] {
   });
 }
 
-/** Places spread over the areas where skeletons live. */
-export function huntingGrounds(map: WorldMap, start: Point, count: number): Point[] {
+/** Places spread over the areas where skeletons live, or others. */
+export function huntingGrounds(map: WorldMap, start: Point, count: number, wanted: (kind: MonsterKind) => boolean = (kind) => kind === 'skeleton'): Point[] {
   const distances = distancesTo(map, map.size, start);
-  const areas = map.spawnAreas.filter(({ monster }) => monster === 'skeleton')
+  const areas = map.spawnAreas.filter(({ monster }) => wanted(monster))
     .map((area) => tilesIn(area).filter(({ x, y }) => distances[y * map.size + x]! >= 0));
   return Array.from({ length: count }, (_, i) => {
     const tiles = areas[i % areas.length]!;

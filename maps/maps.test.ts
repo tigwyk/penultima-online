@@ -2,8 +2,9 @@ import { expect, test } from 'vitest';
 import { loadMap } from '../src/server/load-map.ts';
 import { WorldMap, contains, tilesIn, type Rect, type TiledMap } from '../src/shared/world-map.ts';
 import { canWorkOn } from '../src/shared/gathering.ts';
+import { MONSTERS, type MonsterKind } from '../src/shared/monsters.ts';
 import { SHOP_REACH } from '../src/shared/shop.ts';
-import { canReach, distancesTo } from '../src/shared/world.ts';
+import { VIEW_RANGE, canReach, distancesTo } from '../src/shared/world.ts';
 import { generate, makeTileset } from './generate.ts';
 
 test('a seed always gives the same map, and another seed a different one', () => {
@@ -19,7 +20,7 @@ test('in the committed map every town building can be reached from every startin
   const reached = (tile: { x: number; y: number }) => distances[tile.y * map.size + tile.x]! >= 0;
   expect(starts.every(reached)).toBe(true);
   const buildings = map.areas.filter((area) => area.kind === 'building');
-  expect(buildings.map((area) => area.name).sort()).toEqual(['healer', 'inn', 'shop', 'smithy']);
+  expect(buildings.map((area) => area.name).sort()).toEqual(['healer', 'inn', 'shop', 'smithy', 'workshop']);
   for (const building of buildings) {
     const open = tilesIn(building).filter((tile) => map.isOpen(tile));
     expect(open.length, building.name).toBeGreaterThan(5);
@@ -39,13 +40,12 @@ test('there is rock and wood to work on, with somewhere to stand', async () => {
   }
 });
 
-test('the smithy has a forge and an anvil that can be worked at from one tile', async () => {
+test.each([['smithy', 'forge', 'anvil'], ['workshop', 'workbench', 'loom']] as const)('the %s has a %s and a %s that can be worked at from one tile', async (name, ...kinds) => {
   const map = await loadMap();
-  const smithy = tilesIn(map.areas.find((area) => area.name === 'smithy')!);
-  const [forge, anvil] = (['forge', 'anvil'] as const).map((kind) =>
-    smithy.find((tile) => map.workplaceAt(tile) === kind)!);
-  expect(smithy.some((from) => map.isOpen(from)
-    && canWorkOn(map, from, forge!) && canWorkOn(map, from, anvil!))).toBe(true);
+  const inside = tilesIn(map.areas.find((area) => area.name === name)!);
+  const [one, other] = kinds.map((kind) => inside.find((tile) => map.workplaceAt(tile) === kind)!);
+  expect(inside.some((from) => map.isOpen(from)
+    && canWorkOn(map, from, one!) && canWorkOn(map, from, other!))).toBe(true);
 });
 
 test('the inn, where characters may vanish at once, is where its area says', async () => {
@@ -83,7 +83,7 @@ test('mistakes made in the editor are explained', () => {
   expect(load((map) => { tiles(map).fill(1); })).toThrow('Nobody can stand');
 });
 
-test('monsters live far from the town, the knights furthest, and everywhere they live can be reached', async () => {
+test('what attacks lives far from the town, wolves and bears out of sight of a newcomer, and everywhere they live can be reached', async () => {
   const map = await loadMap();
   const start = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
   const distances = distancesTo(map, map.size, start);
@@ -91,22 +91,31 @@ test('monsters live far from the town, the knights furthest, and everywhere they
   const between = (a: Rect, b: Rect) => Math.max(
     b.x - (a.x + a.width - 1), a.x - (b.x + b.width - 1), b.y - (a.y + a.height - 1), a.y - (b.y + b.height - 1),
   );
-  const nearest = { skeleton: Infinity, knight: Infinity };
-  const count = { skeleton: 0, knight: 0 };
+  const nearest: Partial<Record<MonsterKind, number>> = {};
+  const count: Partial<Record<MonsterKind, number>> = {};
+  const skeletons = map.spawnAreas.find(({ monster, x, y }) => monster === 'skeleton' && x === 112 && y === 176)!;
+  // Where the first steps lead: the rock straight up from the square, the skeletons down and left of it, and the ways there.
+  const newcomers = [map.spawn, ...town, { x: 95, y: 95, width: 33, height: 33 }, { x: 112, y: 128, width: 32, height: 48 }, skeletons];
   for (const area of map.spawnAreas) {
     const fromSquare = between(area, map.spawn);
-    for (const building of town) expect(between(area, building)).toBeGreaterThanOrEqual(25);
+    if (MONSTERS[area.monster].nature === 'hunts') {
+      for (const building of town) expect(between(area, building)).toBeGreaterThanOrEqual(25);
+      // New Smiths are sent straight up from the square, to the rock around (103, 103).
+      expect(between(area, { x: 95, y: 95, width: 33, height: 33 })).toBeGreaterThan(15);
+    }
+    if (area.monster === 'wolf' || area.monster === 'bear') {
+      for (const place of newcomers) expect(between(area, place), `${area.monster} at ${area.x}, ${area.y}`).toBeGreaterThan(VIEW_RANGE);
+    }
     expect(area.x >= 0 && area.y >= 0 && area.x + area.width <= map.size && area.y + area.height <= map.size).toBe(true);
     const open = tilesIn(area).filter((tile) => map.isOpen(tile));
     expect(open.filter((tile) => distances[tile.y * map.size + tile.x]! >= 0).length / open.length).toBeGreaterThan(0.9);
     expect(open.length).toBeGreaterThan(area.width * area.height / 2);
-    nearest[area.monster] = Math.min(nearest[area.monster], fromSquare);
-    count[area.monster] += area.limit;
-    // New Smiths are sent straight up from the square, to the rock around (103, 103).
-    expect(between(area, { x: 95, y: 95, width: 33, height: 33 })).toBeGreaterThan(15);
+    nearest[area.monster] = Math.min(nearest[area.monster] ?? Infinity, fromSquare);
+    count[area.monster] = (count[area.monster] ?? 0) + area.limit;
   }
-  expect(count).toEqual({ skeleton: 80, knight: 15 });
-  expect(nearest.knight).toBeGreaterThan(nearest.skeleton + 20);
+  expect(count).toEqual({ skeleton: 80, knight: 15, chicken: 12, sheep: 16, boar: 10, deer: 16, wolf: 20, bear: 12 });
+  expect(nearest.knight).toBeGreaterThan(nearest.skeleton! + 20);
+  for (const near of [nearest.chicken, nearest.sheep]) expect(near).toBeLessThan(20);
 });
 
 test('the healer can be reached by a ghost at the door', async () => {

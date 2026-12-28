@@ -2,7 +2,8 @@
  * A world to be killed in tests: two characters who always step together, east along one row,
  * leaving a trail of gold and handing a bag with a sword in it back and forth. A shopkeeper
  * goes with them, to whom Ann sells ore and from whom she buys arrows.
- * Carl and Dora stay behind and swap a bow for a suit of armour, over and over.
+ * Bob, at the cap, learns Strength for Dexterity and back, changing what may rise each time.
+ * Carl and Dora stay behind and swap a bow for a chainmail tunic, over and over.
  * Arguments: database address, milliseconds between snapshots. Reports every tile reached.
  */
 import { testMap } from '../shared/test-map.ts';
@@ -19,6 +20,8 @@ const { characters, items } = people(['Ann', 'Bob']);
 items[1]!.amount = 50_000;
 characters[0]!.attributes.strength = 100_000; // to carry that
 items.push({ ...items[0]!, id: 99, amount: 40, owner: null, x: 10, y: 10, expires: 1_000 }); // vanishes on the way
+// At the cap, so that in him one falls whenever the other rises.
+Object.assign(characters[1]!.attributes, { strength: 60, dexterity: 100, intelligence: 65 });
 characters.push(character(CARL, 'Carl'), character(DORA, 'Dora'));
 items.push({ ...items[8]!, id: BOW, owner: CARL }, { ...items[9]!, id: ARMOUR, owner: DORA });
 await database.save({
@@ -26,8 +29,9 @@ await database.save({
   gold: [{ time: 0, who: null, reason: 'start', amount: 240 }],
 });
 const map = { ...testMap({ size: 100_000, spawn: START }), shopkeeper: START };
+let luck = 0.5;
 const simulation = new Simulation({
-  random: () => 0.5,
+  random: () => luck,
   map,
   ...await database.load(),
 });
@@ -45,6 +49,12 @@ setInterval(() => {
   now += 200;
   for (const id of walkers) simulation.step(id, 1, true, 0);
   const [ann, bob] = walkers as [number, number];
+  const strong = x % 2 === 0;
+  simulation.setLock(bob, 'strength', strong ? 'rise' : 'fall');
+  simulation.setLock(bob, 'dexterity', strong ? 'fall' : 'rise');
+  luck = 0;
+  simulation.useSkill(bob, strong ? 'mining' : 'archery', { from: 0, sure: 101 });
+  luck = 0.5;
   const [from, to] = x % 2 ? [ann, bob] : [bob, ann];
   simulation.trade(CARL, { type: 'trade', id: DORA });
   // Dora never asks, or they would swap back at once and look as if they had never traded.

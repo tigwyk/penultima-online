@@ -1,15 +1,18 @@
+import { SUITS, dexterityCost } from '../shared/armour.ts';
+import { EXCEPTIONAL, SHIELDS, WEAPONS, blockChance, gearDetails, percentOf, protectionOf } from '../shared/combat.ts';
 import {
-  RECIPES, craftChances, isCraftable, materialsOf, repairCost, whyNotRepair, type Craftable,
+  RECIPES, choicesFor, craftChances, isCraftable, makesOf, materialsOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need,
 } from '../shared/crafting.ts';
 import {
-  ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, itemDetails, itemLabel, kindOf, type Destination, type ItemKind, type ItemView,
+  EXCEPTIONAL_DURABILITY, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, countLabel, effectOf, itemDetails, itemLabel, kindOf, nameOf, stacksWith, type Destination, type ItemKind, type ItemView,
   type Corpse, type Slot,
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
+import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
 import type { ClientMessage } from '../shared/protocol.ts';
 import { LOTS, SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import {
-  ATTRIBUTES, SKILLS, maxHealth, maxStamina, type Attribute, type Sheet, type Skill,
+  ATTRIBUTES, ATTRIBUTE_CAP, LOCKS, SKILLS, SKILL_CAP, maxHealth, maxStamina, noSkills, total, type Attribute, type Lock, type Sheet, type Skill,
 } from '../shared/skills.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
@@ -65,8 +68,8 @@ export interface Ground {
   /** Whether the mouse is walking the character. */
   isWalking(): boolean;
   isOverloaded(): boolean;
-  /** The monster drawn at a point, however far away. */
-  monsterUnder(screen: Point): { id: number; name: string } | null;
+  /** The monster drawn at a point, and how many tiles away it is: far more where something is in the way. */
+  monsterUnder(screen: Point): { id: number; name: string; away: number } | null;
   nearestMonster(): number | null;
   /** The nearest one. */
   personAtHand(): Person | null;
@@ -78,7 +81,15 @@ export interface Ground {
 }
 
 /** What the pointer shows on something that a tool in use, or a bandage, is good for. */
-const USES: Record<Workplace | 'person', Cursor> = { rock: 'mine', tree: 'chop', forge: 'smelt', anvil: 'smith', person: 'heal' };
+const USES: Record<Workplace | 'person', Cursor> = { rock: 'mine', tree: 'chop', forge: 'smelt', anvil: 'smith', workbench: 'smith', loom: 'smith', person: 'heal' };
+
+/** Where things are made. */
+const STATIONS = [...new Set(Object.values(RECIPES).map(({ station }) => station))].filter((station) => station !== null);
+/** Whether a thing is made or repaired there. What needs no station can also be made at the loom, next to its cloth. */
+const isMadeAt = (kind: Craftable, place: Workplace | 'anywhere') => {
+  const { station } = recipeOf(kind);
+  return station ? station === place : place === 'anywhere' || place === 'loom';
+};
 
 interface Drag {
   item: ItemView;
@@ -106,12 +117,22 @@ export class Inventory {
   private readonly help: ItemWindow;
   /** What a newcomer could try, ticked off from here and from the world. */
   readonly firstSteps: FirstSteps;
-  /** What can be made at an anvil; shown while the character is at one. */
+  /** What can be made and repaired at a station, shown while the character is at it, or anywhere. */
   private readonly craft: ItemWindow;
+  private station: Workplace | 'anywhere' | null = null;
+  /** What to make things of, by the first ingredient. The plain one where nothing is listed. */
+  private readonly chosen = new Map<ItemKind, Material | undefined>();
+  private readonly choices = document.createElement('div');
+  private readonly recipeList = document.createElement('ul');
   private readonly recipes = new Map<Craftable, CraftRow>();
   private readonly repairs = document.createElement('ul');
   private readonly noRepairs = document.createElement('p');
-  private blacksmithing = 0;
+  private readonly recyclables = document.createElement('ul');
+  private readonly noRecyclables = document.createElement('p');
+  private readonly recycleDialog = $<HTMLDialogElement>('#recycle');
+  /** What the box that asks whether to recycle is about. */
+  private recycling: ItemView | null = null;
+  private skillsNow = noSkills();
   /** Shown while the character is close to the shopkeeper. */
   private readonly shop: ItemWindow;
   private readonly gold = document.createElement('p');
@@ -123,8 +144,12 @@ export class Inventory {
   /** Whom a button was pressed on that is not yet let go. */
   private hailing: Resident | null = null;
   private readonly values = document.createElement('dl');
+  /** One for each skill, attribute and other number, by its key. */
+  private readonly rows = new Map<string, SheetRow>();
+  private readonly caps = document.createElement('p');
   private readonly slots: Record<Slot, HTMLElement>;
   private readonly weight = document.createElement('p');
+  private readonly protection = document.createElement('p');
   private readonly bags = new Map<number, ItemWindow>();
   private readonly items = new Map<number, { item: ItemView; button: HTMLButtonElement }>();
   private readonly listeners = new AbortController();
@@ -165,7 +190,7 @@ export class Inventory {
     this.firstSteps = new FirstSteps(steps, ground.ownId());
     this.help = this.addWindow('Help', () => this.toggle(this.help));
     this.fillHelp();
-    this.craft = this.addWindow('Blacksmithing', () => this.closeCraft());
+    this.craft = this.addWindow('Crafting', () => this.closeCraft());
     this.craft.content.className = 'craft';
     this.craft.moveTo(12, 12);
     this.fillCraft();
@@ -212,7 +237,7 @@ export class Inventory {
       } else if (item && ground.canReach(item) && kindOf(item).fixed) ground.setDragging(true);
       else if (item && ground.canReach(item)) {
         this.begin(item, event, { x: ITEM_SIZE / 2, y: ITEM_SIZE / 2 });
-      } else if (event.button === 0 && ground.workplaceUnder('anvil', at(event))) {
+      } else if (event.button === 0 && this.stationUnder(at(event))) {
         ground.setDragging(true);
       } else if (resident) {
         ground.setDragging(true);
@@ -235,7 +260,7 @@ export class Inventory {
       const item = ground.itemAt(at(event));
       if (monster) this.send({ type: 'attack', id: monster.id });
       else if (item && ground.canReach(item)) this.use(item);
-      else if (ground.workplaceUnder('anvil', at(event))) this.openCraft();
+      else this.openCraft(this.stationUnder(at(event)));
     }, { signal });
     window.addEventListener('pointermove', (event) => this.moveTo(event), { signal });
     window.addEventListener('pointerup', (event) => this.drop(event), { signal });
@@ -250,6 +275,14 @@ export class Inventory {
       this.splitting = null;
     }, { signal });
     this.dialog.addEventListener('close', () => ground.setTyping(this.dialog.open), { signal });
+    $('#recycle form').addEventListener('submit', (event) => {
+      const { recycling } = this;
+      const { submitter } = event as SubmitEvent;
+      const tile = recycling && this.spotFor(recycling.kind as Craftable);
+      if ((submitter as HTMLButtonElement | null)?.value === 'recycle' && tile) this.send({ type: 'recycle', id: recycling.id, x: tile.x, y: tile.y });
+      this.recycling = null;
+    }, { signal });
+    this.recycleDialog.addEventListener('close', () => ground.setTyping(this.recycleDialog.open), { signal });
   }
 
   /** Shows an item as it is now, wherever that is in these windows. */
@@ -271,14 +304,18 @@ export class Inventory {
     }
     this.markOffered(item, button);
     button.lastElementChild!.textContent = item.amount > 1 ? item.amount.toLocaleString('en') : '';
-    if (this.described === item.id) this.tip.textContent = itemDetails(item);
-    this.showHands();
+    if (this.described === item.id) this.tip.textContent = tipOf(item);
+    this.showWorn();
     this.showCraft();
     this.showShop();
     if (item.kind === 'ore' && place.in === 'pack') this.firstSteps.did('mine');
     if (item.kind === 'log' && place.in === 'pack') this.firstSteps.did('chop');
-    if (this.holds('bow')) this.firstSteps.did('holdBow');
-    if (this.holds('sword') && this.holds('shield')) this.firstSteps.did('holdSword');
+    if (this.shootingRange) this.firstSteps.did('holdBow');
+    if ((Object.keys(SHIELDS) as ItemKind[]).some((kind) => this.holds(kind))) {
+      if (this.holds('sword')) this.firstSteps.did('holdSword');
+      if (this.holds('dagger')) this.firstSteps.did('holdDagger');
+      if (this.holds('mace')) this.firstSteps.did('holdMace');
+    }
   }
 
   get(id: number): ItemView | undefined {
@@ -296,7 +333,7 @@ export class Inventory {
     }
     button.remove();
     this.tip.hidden = true;
-    this.showHands();
+    this.showWorn();
     this.showCraft();
     this.showShop();
   }
@@ -350,22 +387,17 @@ export class Inventory {
     this.weight.classList.toggle('heavy', heavy);
   }
 
-  showSheet({ skills, attributes }: Sheet, arrived = false): void {
-    const rows = [
-      ...Object.entries(SKILLS).map(([skill, { name }]) => [name, (skills[skill as Skill] / 10).toFixed(1)]),
-      ...Object.entries(ATTRIBUTES).map(([attribute, name]) => [name, attributes[attribute as Attribute]]),
-      ['Health', maxHealth(attributes)], ['Stamina', maxStamina(attributes)],
-    ];
-    this.values.replaceChildren(...rows.map(([name, value]) => {
-      const row = document.createElement('div');
-      const term = document.createElement('dt');
-      const detail = document.createElement('dd');
-      term.textContent = String(name);
-      detail.textContent = String(value);
-      row.append(term, detail);
-      return row;
-    }));
-    this.blacksmithing = skills.blacksmithing;
+  showSheet({ skills, attributes, locks }: Sheet, arrived = false): void {
+    for (const skill of Object.keys(SKILLS) as Skill[]) this.rows.get(skill)!.show((skills[skill] / 10).toFixed(1), locks[skill]);
+    for (const attribute of Object.keys(ATTRIBUTES) as Attribute[]) {
+      this.rows.get(attribute)!.show(String(attributes[attribute]), locks[attribute]);
+    }
+    this.rows.get('health')!.show(String(maxHealth(attributes)));
+    this.rows.get('stamina')!.show(String(maxStamina(attributes)));
+    this.caps.textContent = `Your skills add up to ${(total(skills) / 10).toFixed(1)} of ${SKILL_CAP / 10}, your attributes to ${total(attributes)} of ${ATTRIBUTE_CAP}. `
+      + `At the limit, one marked ${MARKS.rise} only rises when another marked ${MARKS.fall} falls. ${MARKS.stay} stays. Click a mark to change it.`;
+    this.skillsNow = skills;
+    this.showWorn();
     this.showCraft();
     if (arrived) this.firstSteps.choose(skills);
   }
@@ -375,24 +407,26 @@ export class Inventory {
     const { pointer } = this;
     const item = pointer && !this.drag && pointer.target === this.canvas
       ? this.ground.itemAt(pointer.at) : null;
-    if (!this.craft.element.hidden && !this.ground.workplaceAtHand('anvil')) this.closeCraft();
+    if (this.station && this.station !== 'anywhere' && !this.ground.workplaceAtHand(this.station)) this.closeCraft();
     if (!this.shop.element.hidden && !this.ground.residentAtHand('shopkeeper')) this.closeShop();
     const monster = pointer?.target === this.canvas && !this.drag && this.ground.monsterUnder(pointer.at);
     const free = pointer?.target === this.canvas && !item && !monster;
     const resident = free && this.ground.residentUnder(pointer.at);
-    const onAnvil = free && this.ground.workplaceUnder('anvil', pointer.at);
-    const person = free && !this.drag && !resident && !onAnvil && this.ground.personUnder(pointer.at);
+    const station = free && this.stationUnder(pointer.at);
+    const person = free && !this.drag && !resident && !station && this.ground.personUnder(pointer.at);
     if (pointer?.target === this.canvas) {
       this.setCursor(this.aiming ? cursor(this.fits(this.aiming.at, pointer.at) ? USES[this.aiming.at] : 'aim')
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
         : resident === 'healer' ? cursor('heal')
         : this.ground.isGhost() ? this.wayCursor(pointer.at) // nothing else answers the dead
-        : monster ? cursor(this.holds('bow') ? 'shoot' : 'attack')
+        : monster ? cursor(!this.shootingRange ? 'attack' : monster.away > this.shootingRange ? 'aim' : 'shoot')
         : item && this.ground.canReach(item) ? cursor(kindOf(item).fixed ? 'look' : 'grab')
-        : onAnvil ? cursor('smith') : resident ? cursor('shop') : person ? cursor('trade')
+        : station ? cursor(USES[station]) : resident ? cursor('shop') : person ? cursor('trade')
         : this.wayCursor(pointer.at));
     }
-    if (monster) this.showText(`${monster.name}. Double-click to attack.`, pointer!.at);
+    if (monster) {
+      this.showText(`${monster.name}. ${monster.away > (this.shootingRange ?? Infinity) ? 'You cannot hit it from here.' : 'Double-click to attack.'}`, pointer!.at);
+    }
     else if (item) this.showTip(item, pointer!.at);
     else if (person) this.showText(person.ghost ? `The ghost of ${person.name}` : `${person.name}. Right-click to trade.`, pointer!.at);
     else if (resident === 'healer') this.showText('The healer. Click to be brought back to life.', pointer!.at);
@@ -413,6 +447,12 @@ export class Inventory {
     return this.ground.isOverloaded() ? cursor('heavy') : walkCursor(way, this.ground.isGhost() ? 'bones' : 'point');
   }
 
+  /** How far the bow or crossbow in hand shoots, or null without one. */
+  get shootingRange(): number | null {
+    const held = [...this.items.values()].find(({ item }) => item.place.in === 'worn' && (WEAPONS[item.kind]?.range ?? 1) > 1);
+    return held ? WEAPONS[held.item.kind]!.range : null;
+  }
+
   private holds(kind: ItemKind): boolean {
     return [...this.items.values()].some(({ item }) => item.kind === kind && item.place.in === 'worn');
   }
@@ -427,6 +467,7 @@ export class Inventory {
     this.listeners.abort();
     this.endDrag();
     this.dialog.close();
+    this.recycleDialog.close();
     this.root.hidden = true;
     $('#panels').hidden = true;
     this.tip.hidden = true;
@@ -467,17 +508,26 @@ export class Inventory {
       label.textContent = name;
       place.className = 'slot';
       row.append(place, label);
+      row.style.gridArea = slot;
       content.append(row);
       return [slot, place];
     });
-    content.append(this.weight);
+    content.append(this.protection, this.weight);
     return Object.fromEntries(slots) as Record<Slot, HTMLElement>;
   }
 
   private fillSkills(): void {
     const { content } = this.skills;
     content.className = 'skills';
-    content.append(this.values);
+    for (const [key, name] of [
+      ...Object.entries(SKILLS).map(([skill, { name }]) => [skill, name] as const), ...Object.entries(ATTRIBUTES),
+      ['health', 'Health'], ['stamina', 'Stamina'],
+    ] as const) {
+      const row = new SheetRow(name, (lock) => this.send({ type: 'lock', what: key as Skill | Attribute, lock }));
+      this.rows.set(key, row);
+      this.values.append(row.element);
+    }
+    content.append(this.values, this.caps);
   }
 
   private fillHelp(): void {
@@ -490,87 +540,192 @@ export class Inventory {
   }
 
   private fillCraft(): void {
-    const list = document.createElement('ul');
     const heading = document.createElement('h3');
-    for (const kind of Object.keys(RECIPES) as Craftable[]) {
-      const row = new CraftRow(kind, ITEM_KINDS[kind].one, 'Make', () => {
-        const anvil = this.ground.workplaceAtHand('anvil');
-        if (anvil) this.send({ type: 'craft', kind, x: anvil.x, y: anvil.y });
-      });
-      this.recipes.set(kind, row);
-      list.append(row.element);
-    }
+    const note = document.createElement('p');
+    const percent = (share: number) => `${Math.round(share * 100)}%`;
+    note.textContent = `Every attempt wears your tool a little. Exceptional things last ${percent(EXCEPTIONAL_DURABILITY - 1)} longer. Weapons then also do `
+      + `${percent(EXCEPTIONAL.damage)} more damage, and armour protects ${percent(EXCEPTIONAL.protection)} more.`;
     heading.textContent = 'Repair';
+    const recycleHeading = document.createElement('h3');
+    const recycleNote = document.createElement('p');
+    recycleHeading.textContent = 'Recycle';
+    recycleNote.textContent = 'Gives back half of the main material, however worn a thing is. Take off first what you wear.';
+    this.noRecyclables.textContent = 'Nothing in your backpack can be recycled here.';
+    this.choices.className = 'choices';
     this.noRepairs.textContent = 'Nothing you carry or wear needs it.';
-    this.craft.content.append(list, heading, this.noRepairs, this.repairs);
+    this.craft.content.append(this.choices, this.recipeList, note, heading, this.noRepairs, this.repairs,
+      recycleHeading, recycleNote, this.noRecyclables, this.recyclables);
   }
 
-  /** Compares every recipe and repair with the skill and with what is directly in the backpack, as the server does. */
+  /** Compares every recipe, repair and recycling with the skill and with what is directly in the backpack, as the server does. */
   private showCraft(): void {
-    if (this.craft.element.hidden) return;
+    if (!this.station) return;
     const percent = (chance: number) => `${Math.round(chance * 100)}%`;
-    const show = (row: CraftRow, kind: Craftable, materials: [ItemKind, number][], odds: string) => {
-      const needs = materials.map(([material, amount]) => ({ material, amount, has: this.held(material) }));
-      const { from } = RECIPES[kind].task;
-      const skilled = this.blacksmithing >= from * 10;
+    /** What is missing to work on a thing, which cannot be its own tool. */
+    const missing = (kind: Craftable, worked?: number) => {
+      const { tool } = recipeOf(kind);
+      const equipped = [...this.items.values()].some(({ item: { id, kind: other, place } }) =>
+        other === tool && place.in === 'pack' && id !== worked && !this.isOffered(id));
+      return equipped ? null : `Needs ${tool === kind && worked ? 'another' : 'a'} ${ITEM_KINDS[tool].one}`;
+    };
+    const show = (row: CraftRow, thing: { kind: Craftable; material?: Material }, wanted: Need[], odds: string, repaired?: number) => {
+      const { kind, material } = thing;
+      const needs = wanted.map((need) => ({ ...need, has: this.held(need) }));
+      const { skill } = recipeOf(kind);
+      const { from } = taskOf(kind, material);
+      const unequipped = missing(kind, repaired);
+      const skilled = this.skillsNow[skill] >= from * 10;
       row.show(
-        `${needs.map(({ material, amount }) => (amount === 1 ? '1 ' : '') + itemLabel({ kind: material, amount })).join(', ')}`
+        `${needs.map((need) => countLabel({ ...need, material: need.material === 'any' ? undefined : need.material })).join(', ')}`
           + ` (you have ${needs.map(({ has }) => has).join(', ')})`,
         needs.every(({ amount, has }) => has >= amount),
-        skilled ? odds : `Needs Blacksmithing ${from}`, skilled,
+        !skilled ? `Needs ${SKILLS[skill].name} ${from}`
+          : unequipped ?? odds,
+        skilled && !unequipped,
       );
     };
+    for (const button of this.choices.querySelectorAll('button')) {
+      const { raw, material } = button.dataset as { raw: ItemKind; material?: Material };
+      button.lastElementChild!.textContent = `${propertiesOf(material).name ?? PLAIN[raw]} ${this.held({ kind: raw, material })}`;
+      button.ariaPressed = String(this.chosen.get(raw) === material);
+    }
     for (const [kind, row] of this.recipes) {
-      const { success, exceptional } = craftChances(this.blacksmithing, kind);
-      show(row, kind, materialsOf(kind), `Success ${percent(success)}, exceptional ${percent(exceptional)}`);
+      const thing = { kind, material: this.chosenFor(kind) };
+      const { success, exceptional } = craftChances(this.skillsNow[recipeOf(kind).skill], kind, thing.material);
+      row.look(thing);
+      show(row, thing, needsOf(kind, thing.material), `Success ${percent(success)}, exceptional ${percent(exceptional)}`);
     }
 
-    const focused = this.repairs.contains(document.activeElement);
+    const focused = [this.repairs, this.recyclables].find((list) => list.contains(document.activeElement));
     const chosen = (document.activeElement as HTMLElement | null)?.dataset.item;
     this.repairs.replaceChildren();
+    this.recyclables.replaceChildren();
     for (const { item } of this.items.values()) {
-      const { id, kind, place, durability, maximum } = item;
+      const { id, kind, place, durability, maximum, material: own } = item;
       const state = whyNotRepair(item);
-      if (!isCraftable(kind) || place.in === 'bag' || durability === maximum || state === 'whole' || this.isOffered(id)) continue;
-      const row = new CraftRow(kind, `${itemLabel(item)}, ${durability} of ${maximum}`, 'Repair', () => {
-        const anvil = this.ground.workplaceAtHand('anvil');
-        if (anvil) this.send({ type: 'repair', id, x: anvil.x, y: anvil.y });
+      if (!isCraftable(kind) || !isMadeAt(kind, this.station) || place.in === 'bag' || durability === maximum || state === 'whole' || this.isOffered(id)) continue;
+      const row = new CraftRow(item, `${itemLabel(item)}, ${durability} of ${maximum}`, 'Repair', () => {
+        const tile = this.spotFor(kind);
+        if (tile) this.send({ type: 'repair', id, x: tile.x, y: tile.y });
       });
-      const { ingots, loss } = repairCost(kind);
+      const { material, amount, loss } = repairCost(kind);
       if (state === 'spent') row.show('Too worn to be repaired again', false, '', true);
       else {
         const failed = maximum! - 2 * loss;
-        const { success } = craftChances(this.blacksmithing, kind);
+        const { success } = craftChances(this.skillsNow[recipeOf(kind).skill], kind, own);
         const risk = failed > 0 ? `. Failure: at most ${failed}` : '. Failure destroys it';
-        show(row, kind, [['ingot', ingots]],
-          `Success ${percent(success)}: ${maximum! - loss} of ${maximum! - loss}${success < 1 ? risk : ''}`);
+        show(row, { kind, material: own }, [{ kind: material, amount, material: own }],
+          `Success ${percent(success)}: ${maximum! - loss} of ${maximum! - loss}${success < 1 ? risk : ''}`, id);
       }
       row.button.dataset.item = String(id);
       this.repairs.append(row.element);
-      if (focused && chosen === String(id)) row.button.focus({ preventScroll: true });
+      if (focused === this.repairs && chosen === String(id)) row.button.focus({ preventScroll: true });
     }
     this.noRepairs.hidden = this.repairs.childElementCount > 0;
+    for (const { item } of this.items.values()) {
+      const { id, kind, place, durability, maximum } = item;
+      const back = recycled(item);
+      if (!back || !isCraftable(kind) || !isMadeAt(kind, this.station) || place.in !== 'pack' || this.isOffered(id)) continue;
+      const row = new CraftRow(item, `${itemLabel(item)}, ${durability} of ${maximum}`, 'Recycle', () => this.askRecycling(item));
+      const unequipped = missing(kind, id);
+      row.show(`Gives ${countLabel(back)}`, true, unequipped ?? '', !unequipped);
+      row.button.dataset.item = String(id);
+      this.recyclables.append(row.element);
+      if (focused === this.recyclables && chosen === String(id)) row.button.focus({ preventScroll: true });
+    }
+    this.noRecyclables.hidden = this.recyclables.childElementCount > 0;
     // Not to a recipe, or pressing Enter once too often would spend materials.
-    if (focused && !this.repairs.contains(document.activeElement)) {
+    if (focused && !focused.contains(document.activeElement)) {
       this.craft.close.focus();
     }
   }
 
-  /** How much of a material is directly in the backpack. */
-  private held(material: ItemKind): number {
-    return [...this.items.values()].reduce(
-      (sum, { item }) => sum + (item.kind === material && item.place.in === 'pack' && !this.isOffered(item.id) ? item.amount : 0), 0,
-    );
+  private askRecycling(item: ItemView): void {
+    $('#recycle-question').textContent = `Recycle the ${itemLabel(item)}?`;
+    $('#recycle p').textContent = `You get ${countLabel(recycled(item)!)}. The ${nameOf(item)} is gone for good.`;
+    this.recycling = item;
+    this.ground.setTyping(true);
+    this.recycleDialog.showModal();
   }
 
-  private openCraft(): void {
+  /** How much there is directly in the backpack of what work needs. */
+  private held(need: Omit<Need, 'amount'>): number {
+    const free = [...this.items.values()].map(({ item }) => item).filter(({ id, place }) => place.in === 'pack' && !this.isOffered(id));
+    return meeting({ ...need, amount: 0 }, free).reduce((sum, { amount }) => sum + amount, 0);
+  }
+
+  private chosenFor(kind: Craftable): Material | undefined {
+    const chosen = this.chosen.get(materialsOf(kind)[0]![0]);
+    return chosen && choicesFor(kind).includes(chosen) ? chosen : undefined;
+  }
+
+  /** A row of buttons for each raw thing that comes in several materials. */
+  private offerMaterials(kinds: Craftable[]): void {
+    const raws = new Set(kinds.map((kind) => materialsOf(kind)[0]![0]).filter((raw) => materialsFor(raw).length > 0));
+    this.choices.replaceChildren(...[...raws].map((raw) => {
+      const group = document.createElement('div');
+      group.role = 'group';
+      group.ariaLabel = `Which ${ITEM_KINDS[raw].many} to use`;
+      group.append(...[undefined, ...materialsFor(raw)].map((material) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.raw = raw;
+        if (material) button.dataset.material = material;
+        button.append(drawItem({ kind: raw, material }), document.createElement('span'));
+        button.addEventListener('click', () => {
+          this.chosen.set(raw, material);
+          this.showCraft();
+        });
+        return button;
+      }));
+      return group;
+    }));
+  }
+
+  /** The tile on which something is made, if the character can work there. */
+  private spotFor(kind: Craftable): Point | null {
+    const { station } = recipeOf(kind);
+    return station ? this.ground.workplaceAtHand(station) : this.ground.ownTile();
+  }
+
+  private openCraft(station: Workplace | 'anywhere' | null): void {
+    if (!station) return;
+    const kinds = (Object.keys(RECIPES) as Craftable[]).filter((kind) => isMadeAt(kind, station));
+    this.station = station;
+    this.craft.rename([...new Set(kinds.map((kind) => SKILLS[recipeOf(kind).skill].name))].join(' and '));
+    this.offerMaterials(kinds);
+    this.recipes.clear();
+    for (const kind of kinds) {
+      this.recipes.set(kind, new CraftRow({ kind }, itemLabel({ kind, amount: makesOf(kind) }), 'Make', () => {
+        const tile = this.spotFor(kind);
+        if (tile) this.send({ type: 'craft', kind, material: this.chosenFor(kind), x: tile.x, y: tile.y });
+      }));
+    }
+    const rows = [...this.recipes.values()];
+    this.recipeList.replaceChildren();
+    let group = '';
+    for (const [kind, { element }] of this.recipes) {
+      if (groupOf(kind) !== group) {
+        const heading = document.createElement('li');
+        const name = document.createElement('h3');
+        name.textContent = group = groupOf(kind);
+        heading.append(name);
+        this.recipeList.append(heading);
+      }
+      this.recipeList.append(element);
+    }
     this.craft.element.hidden = false;
     this.craft.raise();
     this.showCraft();
-    this.recipes.get('pickaxe')!.button.focus();
+    rows[0]!.button.focus();
+  }
+
+  private stationUnder(screen: Point): Workplace | null {
+    return STATIONS.find((station) => this.ground.workplaceUnder(station, screen)) ?? null;
   }
 
   private closeCraft(): void {
+    this.station = null;
     this.craft.element.hidden = true;
   }
 
@@ -582,7 +737,7 @@ export class Inventory {
     selling.textContent = 'Sell from your backpack';
     this.noSales.textContent = 'You have nothing the shopkeeper wants.';
     for (const kind of Object.keys(SELLS) as Ware[]) {
-      const row = new ShopRow(kind, 'Buy', this.ground, (amount) => this.send({ type: 'buy', kind, amount }));
+      const row = new ShopRow({ kind }, 'Buy', this.ground, (amount) => this.send({ type: 'buy', kind, amount }));
       this.wares.set(kind, row);
       list.append(row.element);
     }
@@ -591,7 +746,7 @@ export class Inventory {
 
   private showShop(): void {
     if (this.shop.element.hidden) return;
-    const gold = this.held('gold');
+    const gold = this.held({ kind: 'gold' });
     this.gold.textContent = `You have ${itemLabel({ kind: 'gold', amount: gold })}`;
     for (const [kind, row] of this.wares) {
       row.show(ITEM_KINDS[kind].one, (amount) => priceOf(kind, amount), MAX_STACK, gold, LOTS[kind]);
@@ -605,7 +760,7 @@ export class Inventory {
       wanted.add(id);
       let row = this.sales.get(id);
       if (!row) {
-        row = new ShopRow(kind, 'Sell', this.ground, (some) => this.send({ type: 'sell', id, amount: some }));
+        row = new ShopRow(item, 'Sell', this.ground, (some) => this.send({ type: 'sell', id, amount: some }));
         this.sales.set(id, row);
         this.saleList.append(row.element);
       }
@@ -635,12 +790,18 @@ export class Inventory {
     this.shop.element.hidden = true;
   }
 
-  /** Marks the left hand while a bow keeps it busy. */
-  private showHands(): void {
-    const held = [...this.items.values()].find(({ item }) => item.place.in === 'worn' && kindOf(item).bothHands);
+  /** Adds up the armour, and marks the left hand while something in the right one keeps it busy. */
+  private showWorn(): void {
+    const worn = [...this.items.values()].filter(({ item }) => item.place.in === 'worn');
+    const all = worn.map(({ item }) => item);
+    const cost = Number(dexterityCost(all).toFixed(1));
+    this.protection.textContent = `Protection: ${percentOf(all.reduce((sum, item) => sum + protectionOf(item), 0))}`
+      + (cost ? `, Dexterity -${cost}` : '');
+    const held = worn.find(({ item }) => kindOf(item).bothHands);
     this.slots.left.classList.toggle('busy', held !== undefined);
-    this.slots.left.nextElementSibling!.textContent = held
-      ? `${SLOTS.left} (holds the ${itemLabel(held.item)})` : SLOTS.left;
+    const shield = all.find(({ kind }) => SHIELDS[kind]);
+    this.slots.left.nextElementSibling!.textContent = SLOTS.left + (held ? ` (holds the ${ITEM_KINDS[held.item.kind].one})`
+      : shield ? ` (blocks ${Math.round(100 * blockChance(shield, this.skillsNow.parrying))}%)` : '');
   }
 
   private toggle(panel: ItemWindow): void {
@@ -654,7 +815,7 @@ export class Inventory {
     button.type = 'button';
     button.className = 'item';
     const amount = document.createElement('span');
-    button.append(drawItem(item.kind), amount);
+    button.append(drawItem(item), amount);
     const current = () => this.items.get(item.id)!.item;
     button.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
@@ -675,7 +836,7 @@ export class Inventory {
   }
 
   private showTip(item: ItemView, { x, y }: Point): void {
-    this.showText(itemDetails(item), { x, y });
+    this.showText(tipOf(item), { x, y });
     this.described = item.id;
   }
 
@@ -689,7 +850,7 @@ export class Inventory {
 
   private begin(item: ItemView, event: PointerEvent, grip: Point): void {
     this.endDrag();
-    const picture = drawItem(item.kind);
+    const picture = drawItem(item);
     picture.id = 'dragged';
     this.drag = { item, grip, start: at(event), moved: false, split: event.shiftKey, picture };
     this.ground.setDragging(true);
@@ -737,7 +898,7 @@ export class Inventory {
     for (const { item: other, button } of this.items.values()) {
       if (!button.contains(target) || other.id === item.id) continue;
       if (kindOf(other).bag) return { in: 'bag', id: other.id, at: null };
-      if (other.kind === item.kind && kindOf(item).stacks) return { in: 'stack', id: other.id };
+      if (stacksWith(other, item)) return { in: 'stack', id: other.id };
     }
     if (this.worn.element.contains(target)) return { in: 'worn' };
     if (this.pack.content.contains(target)) return { in: 'pack', at: spotIn(this.pack.content, screen, grip) };
@@ -811,7 +972,7 @@ export class Inventory {
   private markOffered(item: ItemView, button: HTMLButtonElement): void {
     const offered = this.isOffered(item.id);
     button.classList.toggle('offered', offered);
-    button.ariaLabel = itemDetails(item) + (offered ? ', offered in the trade' : '');
+    button.ariaLabel = tipOf(item) + (offered ? ', offered in the trade' : '');
   }
 
   private markAll(): void {
@@ -878,6 +1039,9 @@ export class Inventory {
     } else if (place) {
       this.aiming = { tool: item, at: place };
       this.ground.notice(`Click a ${place} next to you. Escape cancels.`);
+    } else if (item.kind === 'sewingkit') {
+      if (item.place.in === 'ground') this.ground.notice('Pick it up first.');
+      else this.openCraft('anywhere');
     } else if (kindOf(item).bag) this.send({ type: 'open', id: item.id });
     else if (item.place.in === 'worn') this.move(item, 1, { in: 'pack', at: null });
     else if (kindOf(item).slot) this.move(item, 1, { in: 'worn' });
@@ -929,14 +1093,15 @@ export class Inventory {
       case 'f': {
         // What is left to open first, then what may still be closed to this player, and what was empty last.
         const rank = ({ id, corpse }: ItemView) => (this.emptied.has(id) ? 2 : corpse && corpse.owner !== this.ground.ownId() ? 1 : 0);
+        const station = STATIONS.find((one) => this.ground.workplaceAtHand(one));
         const item = chosen ?? this.ground.itemsAtHand().filter((near) => kindOf(near).bag && !this.bags.has(near.id))
           .sort((a, b) => rank(a) - rank(b))[0];
         if (this.ground.isGhost() && this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
         else if (item) this.use(item, true);
-        else if (this.ground.workplaceAtHand('anvil')) this.openCraft();
+        else if (station) this.openCraft(station);
         else if (this.ground.residentAtHand('shopkeeper')) this.openShop();
         else if (this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
-        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, an anvil, the shopkeeper or the healer.');
+        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper or the healer.');
         break;
       }
       case 'r': {
@@ -959,23 +1124,84 @@ export class Inventory {
   }
 }
 
+const MARKS: Record<Lock, string> = { rise: '▲', fall: '▼', stay: '■' };
+const MEANINGS: Record<Lock, string> = { rise: 'may rise', fall: 'falls for others', stay: 'stays' };
+
+/** One number of the character. A button changes what may happen to it, if anything can. */
+class SheetRow {
+  readonly element = document.createElement('div');
+  private readonly value = document.createElement('dd');
+  private readonly number = document.createElement('span');
+  private readonly button = document.createElement('button');
+  private readonly name: string;
+  private lock: Lock = 'rise';
+
+  constructor(name: string, onChange: (lock: Lock) => void) {
+    this.name = name;
+    const term = document.createElement('dt');
+    term.textContent = name;
+    this.button.type = 'button';
+    this.button.addEventListener('click', () => onChange(LOCKS[(LOCKS.indexOf(this.lock) + 1) % LOCKS.length]!));
+    this.value.append(this.number);
+    this.element.append(term, this.value);
+  }
+
+  show(value: string, lock?: Lock): void {
+    this.number.textContent = value;
+    if (!lock) return;
+    this.lock = lock;
+    this.button.textContent = MARKS[lock];
+    this.button.ariaLabel = this.button.title = `${this.name}: ${MEANINGS[lock]}`;
+    if (!this.button.isConnected) this.value.append(this.button);
+  }
+}
+
+/** Under which heading a recipe stands. */
+function groupOf(kind: ItemKind): string {
+  const { suit, slot } = kindOf({ kind });
+  return suit ? SUITS[suit].name : WEAPONS[kind] ? 'Weapons' : slot ? 'Shields' : kind === 'arrow' ? 'Arrows' : ['cloth', 'bandage', 'bag'].includes(kind) ? 'Cloth' : 'Tools';
+}
+
+/** All about an item, with lines of their own for what it does when worn. */
+function tipOf(item: ItemView): string {
+  return [itemDetails(item), gearDetails(item)].filter(Boolean).join('\n');
+}
+
 /** One thing to make or repair, with what it takes. */
 class CraftRow {
   readonly element = document.createElement('li');
   readonly button = document.createElement('button');
   private readonly materials = document.createElement('p');
   private readonly odds = document.createElement('p');
+  private readonly title = document.createElement('p');
+  private readonly effect = document.createElement('p');
+  private readonly verb: string;
 
-  constructor(kind: ItemKind, name: string, verb: string, onClick: () => void) {
+  constructor(thing: Pick<ItemView, 'kind' | 'material'>, name: string, verb: string, onClick: () => void) {
+    this.verb = verb;
     const text = document.createElement('div');
-    const title = document.createElement('p');
-    title.textContent = name;
+    this.title.textContent = name;
+    this.effect.hidden = true;
     this.button.type = 'button';
     this.button.textContent = verb;
     this.button.ariaLabel = `${verb} ${name}`;
     this.button.addEventListener('click', onClick);
-    text.append(title, this.materials, this.odds);
-    this.element.append(drawItem(kind), text, this.button);
+    text.append(this.title, this.effect, this.materials, this.odds);
+    this.element.title = gearDetails(thing) ?? '';
+    this.element.append(drawItem(thing), text, this.button);
+  }
+
+  /** Names and draws it as it would be of another material, and says what that does for it. */
+  look(thing: Pick<ItemView, 'kind' | 'material'>): void {
+    const name = itemLabel({ ...thing, amount: isCraftable(thing.kind) ? makesOf(thing.kind) : 1 });
+    if (name === this.title.textContent) return;
+    this.title.textContent = name;
+    this.button.ariaLabel = `${this.verb} ${name}`;
+    this.effect.hidden = !thing.material;
+    const effect = effectOf(thing) ?? 'no better than a plain one';
+    this.element.title = gearDetails(thing) ?? '';
+    this.effect.textContent = effect[0]!.toUpperCase() + effect.slice(1);
+    this.element.firstElementChild!.replaceWith(drawItem(thing));
   }
 
   show(materials: string, enough: boolean, odds: string, skilled: boolean): void {
@@ -1000,12 +1226,13 @@ class ShopRow {
   private lot = 1;
   private gold = Infinity;
 
-  constructor(kind: ItemKind, verb: 'Buy' | 'Sell', ground: Ground, onDeal: (amount: number) => void) {
+  constructor(thing: Pick<ItemView, 'kind' | 'material'>, verb: 'Buy' | 'Sell', ground: Ground, onDeal: (amount: number) => void) {
     this.verb = verb;
-    this.stacks = kindOf({ kind }).stacks === true;
+    this.stacks = kindOf(thing).stacks === true;
     const { amount, button } = this;
     const text = document.createElement('div');
     text.append(this.title, this.cost);
+    this.element.title = gearDetails(thing) ?? '';
     button.type = 'button';
     button.textContent = verb;
     button.addEventListener('click', () => {
@@ -1020,7 +1247,7 @@ class ShopRow {
     amount.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.repeat) button.click();
     });
-    this.element.append(drawItem(kind), text);
+    this.element.append(drawItem(thing), text);
     if (this.stacks) this.element.append(amount);
     else button.style.gridColumn = '3 / 5';
     this.element.append(button);

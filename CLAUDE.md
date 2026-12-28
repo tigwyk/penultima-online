@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+Issues and specs are GitHub issues in `tigwyk/penultima-online`, used through the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

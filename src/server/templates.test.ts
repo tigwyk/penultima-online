@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
-import { carryLimit } from '../shared/items.ts';
+import { RECIPES, choicesFor, materialsOf, recipeOf, taskOf, type Craftable } from '../shared/crafting.ts';
+import { carryLimit, type ItemKind } from '../shared/items.ts';
 import { testMap } from '../shared/test-map.ts';
 import { TEMPLATES, firstStepsFor, gearOf, type Template } from '../shared/templates.ts';
+import { noSkills } from '../shared/skills.ts';
 import { Simulation, type Outgoing } from './simulation.ts';
 import { character } from './test-people.ts';
 
@@ -23,10 +25,34 @@ test.each(Object.keys(TEMPLATES) as Template[])('a new %s gets the right skills,
   expect(messages.find(({ type }) => type === 'load')).toMatchObject({ limit: carryLimit(attributes.strength) });
 });
 
+test.each([['blacksmithing', 'dagger'], ['tinkering', 'tinkertools'], ['carpentry', 'woodenshield'], ['tailoring', 'leathercap'], ['tailoring', 'bandage']] as const)('a start in %s has what it takes to make a first %s', (skill, kind) => {
+  const { tool, materials } = recipeOf(kind);
+  const gear = new Map(gearOf({ [skill]: 50 }));
+  expect(gear.get(tool)).toBe(1);
+  for (const [material, amount] of Object.entries(materials)) expect(gear.get(material as ItemKind)).toBeGreaterThanOrEqual(amount);
+});
+
+test('whoever starts with a craft, however little of it, can make something at once and always learn from something', () => {
+  for (const skill of ['blacksmithing', 'tinkering', 'carpentry', 'tailoring'] as const) {
+    const recipes = (Object.keys(RECIPES) as Craftable[]).filter((kind) => recipeOf(kind).skill === skill);
+    const gear = new Map(gearOf({ [skill]: 1 }));
+    expect(recipes.some((kind) => recipeOf(kind).task.from === 0 && materialsOf(kind).every(([material, amount]) => (gear.get(material) ?? 0) >= amount)), skill).toBe(true);
+    for (let points = 0; points < 100; points++) {
+      expect(recipes.some((kind) => [undefined, ...choicesFor(kind)].some((material) => {
+        const { from, sure } = taskOf(kind, material);
+        return from <= points && points < sure;
+      })), `${skill} ${points}`).toBe(true);
+    }
+  }
+});
+
 test('a newcomer is told to gather materials before making something of them', () => {
-  const none = { swordsmanship: 0, archery: 0, tactics: 0, healing: 0, mining: 0, lumberjacking: 0, blacksmithing: 0 };
+  const none = noSkills();
   expect(firstStepsFor({ ...none, mining: 500, lumberjacking: 200, blacksmithing: 500 }))
-    .toEqual(['greet', 'mine', 'chop', 'smelt', 'make', 'bandage', 'shop']);
+    .toEqual(['greet', 'mine', 'chop', 'smelt', 'smith', 'bandage', 'shop']);
+  expect(firstStepsFor({ ...none, tinkering: 500 })).toEqual(['greet', 'tinker', 'bandage', 'shop']);
+  expect(firstStepsFor({ ...none, carpentry: 500 })).toEqual(['greet', 'carve', 'bandage', 'shop']);
+  expect(firstStepsFor({ ...none, tailoring: 500 })).toEqual(['greet', 'sew', 'weave', 'bandage', 'shop']);
   expect(firstStepsFor(none)).toEqual(['greet', 'bandage', 'shop']);
 });
 
@@ -38,6 +64,15 @@ test('a start put together by the player counts, with gear for its skills', () =
   const { characters, items } = sim.takeChanges();
   expect(characters).toMatchObject([{ id: ann, template: 'custom', skills: { healing: 10, archery: 500, mining: 0 }, attributes }]);
   expect(items.map(({ kind, amount }) => [kind, amount])).toEqual([['gold', 100], ['bandage', 50], ['bow', 1], ['arrow', 50]]);
+});
+
+test('several ways to fight give all weapons but only one shield', () => {
+  expect(gearOf({ swordsmanship: 40, fencing: 40, macefighting: 40 }))
+    .toEqual([['gold', 100], ['sword', 1], ['shield', 1], ['dagger', 1], ['mace', 1]]);
+  expect(gearOf({ parrying: 50 })).toEqual([['gold', 100], ['shield', 1]]);
+  expect(gearOf({ swordsmanship: 50, parrying: 50 })).toEqual([['gold', 100], ['sword', 1], ['shield', 1]]);
+  expect(gearOf({ blacksmithing: 50, tinkering: 50 }).filter(([kind]) => kind === 'ingot')).toHaveLength(2);
+  expect(firstStepsFor({ ...noSkills(), fencing: 500 })).toEqual(['greet', 'holdDagger', 'fight', 'loot', 'bandage', 'shop']);
 });
 
 test('choosing again changes nothing and gives no second set of gear', () => {
@@ -77,11 +112,33 @@ test('using a skill tells only its owner what rose, and more strength carries mo
   expect(sim.useSkill(ann, 'mining', { from: 0, sure: 100 })).toBe(true);
   const messages = sim.tick(100);
   expect(own(messages, ann)).toMatchObject([
-    { type: 'risen', what: 'mining', value: 501 }, { type: 'risen', what: 'strength', value: 51 },
+    { type: 'learned', what: 'mining', value: 501 }, { type: 'learned', what: 'strength', value: 51 },
     { type: 'load', limit: carryLimit(51) }, { type: 'health', health: 75, maximum: 75 },
   ]);
   expect(own(messages, bob)).toEqual([]);
   expect(sim.takeChanges().characters).toMatchObject([{ id: ann, skills: { mining: 501 }, attributes: { strength: 51 } }]);
   expect(sim.useSkill(ann, 'swordsmanship', { from: 10, sure: 50 })).toBe(false);
   expect(sim.tick(200)).toEqual([]);
+});
+
+test('at the cap Strength can give way, which lowers health and load at once', () => {
+  const ann = character(1, 'Ann');
+  Object.assign(ann.attributes, { strength: 100, dexterity: 80, intelligence: 45 });
+  ann.health = 100;
+  const sim = new Simulation({ random: () => 0, map: testMap(), characters: [ann] });
+  sim.join('Ann');
+  sim.tick(0);
+  sim.takeChanges();
+  const archery = () => { sim.useSkill(1, 'archery', { from: 0, sure: 100 }); return own(sim.tick(100), 1).filter(({ type }) => type !== 'enter'); };
+  expect(archery()).toEqual([{ type: 'learned', what: 'archery', value: 1 }]); // nothing gives way yet
+  sim.setLock(1, 'strength', 'fall');
+  expect(sim.takeChanges().characters).toMatchObject([{ locks: { strength: 'fall', dexterity: 'rise' } }]);
+  expect(archery()).toEqual([
+    { type: 'lock', what: 'strength', lock: 'fall' },
+    { type: 'learned', what: 'archery', value: 2 }, { type: 'learned', what: 'dexterity', value: 81 },
+    { type: 'learned', what: 'strength', value: 99 },
+    expect.objectContaining({ type: 'load', limit: carryLimit(99) }), { type: 'health', id: 1, health: 99, maximum: 99 },
+  ]);
+  expect(sim.takeChanges().characters).toMatchObject([{ health: 99, attributes: { strength: 99, dexterity: 81 } }]);
+  sim.setLock(77, 'strength', 'rise'); // nobody
 });

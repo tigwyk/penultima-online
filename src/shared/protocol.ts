@@ -1,10 +1,11 @@
-import { RECIPES, type Craftable } from './crafting.ts';
+import { RECIPES, choicesFor, type Craftable } from './crafting.ts';
+import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import {
   ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Destination, type ItemKind, type ItemView, type Offer,
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
-import type { Attribute, Sheet, Skill } from './skills.ts';
+import { ATTRIBUTES, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
 import { TEMPLATES, isAllowedStart, type Choice, type Template } from './templates.ts';
 import type { Direction, Point, Position } from './tiles.ts';
 
@@ -37,10 +38,12 @@ export type ClientMessage =
   | { type: 'close'; id: number }
   /** Works on a tile with a tool, again and again, until something ends it. Any step does. */
   | { type: 'use'; id: number; x: number; y: number }
-  /** Makes one thing at the anvil on a tile. Like other work, any step ends it. */
-  | { type: 'craft'; kind: Craftable; x: number; y: number }
+  /** Makes one thing at its station, which is on a tile; what needs none is made on one's own. Without a material, of the plain one. Like other work, any step ends it. */
+  | { type: 'craft'; kind: Craftable; material?: Material; x: number; y: number }
   /** Repairs an item the character carries or wears, likewise. */
   | { type: 'repair'; id: number; x: number; y: number }
+  /** Turns an item in the backpack back into some of its material, likewise. */
+  | { type: 'recycle'; id: number; x: number; y: number }
   /** From the shopkeeper, for gold in the backpack. Things that do not stack go one at a time. */
   | { type: 'buy'; kind: Ware; amount: number }
   /** To the shopkeeper: some or all of an item directly in the backpack. */
@@ -63,11 +66,13 @@ export type ClientMessage =
   | { type: 'answer'; yes: boolean }
   /** Asks the healer for life. */
   | { type: 'healer' }
+  /** Sets whether a skill or attribute may rise, gives way at the cap, or stays as it is. */
+  | { type: 'lock'; what: Skill | Attribute; lock: Lock }
   /** Ends work and a fight. */
   | { type: 'stop' };
 
 /** Why something the player asked for did not happen. */
-export type Refusal = 'gone' | 'far' | 'full' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'poor' | 'unwanted'
+export type Refusal = 'gone' | 'far' | 'full' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted'
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting';
 
@@ -75,8 +80,8 @@ export type Refusal = 'gone' | 'far' | 'full' | 'busy' | 'inside' | 'deep' | 'wo
 export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crowded';
 
 /** Why work did not begin or did not go on. */
-export type Hindrance = 'tool' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'
-  | 'unrepairable' | 'spent' | 'whole' | 'locked';
+export type Hindrance = 'tool' | 'needed' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'
+  | 'unrepairable' | 'spent' | 'whole' | 'unrecyclable' | 'takeoff' | 'locked';
 
 /** One side of a trade. */
 export interface TradeSide {
@@ -106,13 +111,16 @@ export type ServerMessage =
   /** Someone in view, or the receiver, began to work, facing this way. */
   | { type: 'work'; id: number; direction: Direction }
   /** And stopped, or could not begin. Only the worker is told why, unless it chose to. */
-  | { type: 'rest'; id: number; reason?: Hindrance }
+  /** `tool` is what is missing when something is `needed`. */
+  | { type: 'rest'; id: number; reason?: Hindrance; tool?: ItemKind }
+  /** Where the receiver works there is something better, which it is not skilled enough to get out. */
+  | { type: 'better'; material: Material; skill: Skill }
   /** The health of the receiver, or of what it is fighting. */
   | { type: 'health'; id: number; health: number; maximum: number }
   /** What the receiver fights now, if anything. */
   | { type: 'target'; id: number | null }
-  /** Someone struck or shot at someone, facing this way. Without damage, it missed. */
-  | { type: 'swing'; id: number; direction: Direction; target: number; damage: number; shot: boolean }
+  /** Someone struck or shot at someone, facing this way. Without damage, it missed or a shield `blocked` it. */
+  | { type: 'swing'; id: number; direction: Direction; target: number; damage: number; shot: boolean; blocked: boolean }
   /** The receiver holds a bow but has no arrows in its backpack. */
   | { type: 'noArrows' }
   /** Someone in view, or the receiver, died here or returned to life. */
@@ -130,13 +138,15 @@ export type ServerMessage =
   /** Someone wants to bring the receiver back to life, or null when that is over. */
   | { type: 'offerLife'; name: string | null }
   /** How the receiver's attempt to make this ended. A failure costs half the materials. */
-  | { type: 'made'; kind: ItemKind; result: 'failed' | 'ordinary' | 'exceptional' }
+  | { type: 'made'; kind: ItemKind; material?: Material; result: 'failed' | 'ordinary' | 'exceptional' }
   /** How the receiver's repair ended. Either way the maximum is lower than before. */
   | { type: 'repaired'; kind: ItemKind; success: boolean }
+  /** The receiver recycled this, which always works. */
+  | { type: 'recycled'; kind: ItemKind; material?: Material }
   /** An item of the receiver is nearly worn out, or was destroyed. */
   | { type: 'wear'; kind: ItemKind; broken: boolean }
   /** The receiver bought or sold this for so much gold in all. */
-  | { type: 'bought' | 'sold'; kind: ItemKind; amount: number; gold: number }
+  | { type: 'bought' | 'sold'; kind: ItemKind; material?: Material; amount: number; gold: number }
   /** The receiver's trade as it is now: sent when it is asked for, when it opens and after every change. */
   | {
     type: 'trade'; id: number; name: string; state: 'asking' | 'asked' | 'open';
@@ -173,7 +183,9 @@ export type ServerMessage =
   /** What the receiver is good at, on arrival. */
   | ({ type: 'sheet'; template: Choice['template'] } & Sheet)
   /** A skill or attribute of the receiver rose to this value. */
-  | { type: 'risen'; what: Skill | Attribute; value: number }
+  | { type: 'learned'; what: Skill | Attribute; value: number }
+  /** What the receiver set, now in force. */
+  | { type: 'lock'; what: Skill | Attribute; lock: Lock }
   /** What the receiver carries and could carry, in hundredths of a stone. */
   | { type: 'load'; weight: number; limit: number }
   /** Every `move`, `buy` and `sell` is answered by this or, when it worked, by `load`. */
@@ -274,15 +286,15 @@ export function parseClientMessage(text: string): ClientMessage | null {
   if (message.type === 'open' || message.type === 'close' || message.type === 'takeAll' || message.type === 'bandage') {
     return isWhole(message.id, 1, MAX_ID) ? { type: message.type, id: message.id } : null;
   }
-  if (message.type === 'use' || message.type === 'repair') {
+  if (message.type === 'use' || message.type === 'repair' || message.type === 'recycle') {
     const { id, x, y } = message;
     return isWhole(id, 1, MAX_ID) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)
       ? { type: message.type, id, x, y } : null;
   }
   if (message.type === 'craft') {
-    const { kind, x, y } = message;
-    return typeof kind === 'string' && Object.hasOwn(RECIPES, kind) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)
-      ? { type: 'craft', kind: kind as Craftable, x, y } : null;
+    const { kind, material, x, y } = message;
+    return typeof kind === 'string' && Object.hasOwn(RECIPES, kind) && (material === undefined || (isMaterial(material) && choicesFor(kind as Craftable).includes(material))) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)
+      ? { type: 'craft', kind: kind as Craftable, x, y, ...(material && { material }) } : null;
   }
   if (message.type === 'buy') {
     const { kind, amount } = message;
@@ -305,6 +317,11 @@ export function parseClientMessage(text: string): ClientMessage | null {
   if (message.type === 'attack') return isWhole(message.id, -MAX_ID, MAX_ID) ? { type: 'attack', id: message.id } : null;
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
   if (message.type === 'healer') return { type: 'healer' };
+  if (message.type === 'lock') {
+    const { what, lock } = message;
+    return typeof what === 'string' && (Object.hasOwn(SKILLS, what) || Object.hasOwn(ATTRIBUTES, what)) && LOCKS.includes(lock as Lock)
+      ? { type: 'lock', what: what as Skill | Attribute, lock: lock as Lock } : null;
+  }
   if (message.type === 'stop') return { type: 'stop' };
   return null;
 }

@@ -12,7 +12,7 @@ type Trade = Extract<ServerMessage, { type: 'trade' }>;
 
 const item = (id: number, kind: ItemKind, owner: number | null, change: Partial<ItemRecord> = {}): ItemRecord => ({
   id, kind, amount: 1, owner, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null,
-  maker: null, durability: null, maximum: null, ...change,
+  maker: null, durability: null, maximum: null, material: null, ...change,
 });
 
 /** Ann has 100 gold (1), 8 ore (2), a sword (3) and a bag (4) with a pickaxe (5); Bob has 50 gold (11) and a bow (12). */
@@ -158,7 +158,7 @@ test('an acceptance never counts for a later trade', () => {
 });
 
 test('what is offered can neither be moved, worn, used, sold, spent nor offered twice', () => {
-  const w = world([...GOODS, item(6, 'pickaxe', ANN), item(7, 'ingot', ANN, { amount: 9 }), item(8, 'axe', ANN, { durability: 5, maximum: 150 })]);
+  const w = world([...GOODS, item(6, 'pickaxe', ANN), item(7, 'ingot', ANN, { amount: 9 }), item(8, 'sword', ANN, { durability: 5, maximum: 150 }), item(9, 'hammer', ANN)]);
   w.open();
   w.offers([ANN, 1, 10], [ANN, 2, 3], [ANN, 3], [ANN, 6], [ANN, 7], [ANN, 8]);
   const before = structuredClone([...w.known.values()]);
@@ -174,7 +174,9 @@ test('what is offered can neither be moved, worn, used, sold, spent nor offered 
   expect(hindered(() => sim.use(ANN, 6, { x: 127, y: 129 }))).toMatchObject([{ reason: 'locked' }]);
   expect(hindered(() => sim.use(ANN, 2, { x: 127, y: 127 }))).toMatchObject([{ reason: 'locked' }]);
   expect(hindered(() => sim.repair(ANN, 8, { x: 129, y: 129 }))).toMatchObject([{ reason: 'locked' }]);
-  expect(hindered(() => sim.craft(ANN, 'pickaxe', { x: 129, y: 129 }))).toMatchObject([{ reason: 'materials' }]);
+  expect(hindered(() => sim.repair(ANN, 3, { x: 129, y: 129 }))).toMatchObject([{ reason: 'locked' }]);
+  expect(hindered(() => sim.recycle(ANN, 8, { x: 129, y: 129 }))).toMatchObject([{ reason: 'locked' }]);
+  expect(hindered(() => sim.craft(ANN, 'sword', { x: 129, y: 129 }))).toMatchObject([{ reason: 'skill' }]);
   expect([...w.known.values()]).toEqual(before);
   // Offering it again only changes how many.
   w.offers([ANN, 2, 5]);

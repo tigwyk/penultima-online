@@ -103,10 +103,16 @@ export class Walker extends Mover {
   }
 }
 
-/** Another player's character: replays the steps the server reports. */
+/** Another player's character, or a monster: replays the steps the server reports. */
 export class Follower extends Mover {
   private readonly queue: (Step & { to: Point })[] = [];
   private delay = 0;
+  private readonly durationOf: (run: boolean) => number;
+
+  constructor(tile: Point, direction: Direction, durationOf = stepDuration) {
+    super(tile, direction);
+    this.durationOf = durationOf;
+  }
 
   follow(to: Point, step: Step): void {
     if (!this.moving && this.queue.length === 0) this.delay = FOLLOW_DELAY_MS;
@@ -120,7 +126,7 @@ export class Follower extends Mover {
       const next = this.queue.shift();
       if (!next) return false;
       // Hurry when several steps are waiting, to catch up with where the server has them.
-      this.begin(next.to, next, stepDuration(next.run) / Math.max(1, this.queue.length));
+      this.begin(next.to, next, this.durationOf(next.run) / Math.max(1, this.queue.length));
       return true;
     });
   }

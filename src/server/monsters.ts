@@ -1,5 +1,6 @@
 import type { ItemKind } from '../shared/items.ts';
-import { MONSTERS, type MonsterKind } from '../shared/monsters.ts';
+import type { Material } from '../shared/materials.ts';
+import { MONSTERS, kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
 import type { Direction, Point, Position } from '../shared/tiles.ts';
 import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, type Terrain } from '../shared/world.ts';
@@ -10,6 +11,10 @@ import { SpatialGrid } from './spatial-grid.ts';
 export const REFILL_MS = 3 * 60_000;
 /** How far away a monster notices a character it can see. */
 export const NOTICE_RANGE = 5;
+/** How far away others of a pack are when they join in. */
+export const PACK_RANGE = 5;
+/** How long a frightened animal runs after the last blow. */
+export const FRIGHT_MS = 6_000;
 /** How far from its area a monster goes. */
 export const LEASH = 20;
 /** Without getting near its target for so long, a monster gives up. */
@@ -32,14 +37,17 @@ export interface Monster {
   busyUntil: number;
   health: number;
   swingAt: number;
+  swungAt: number;
   /** The characters who have been told about it. */
   known: Set<Character>;
   target: Character | null;
+  /** Whom it runs away from. */
+  fears: Character | null;
   /** How much each has done to it since it was last at home, whoever struck first coming first. */
   damage: Map<Character, number>;
   /** Until it is there, nothing hurts it. */
   goingHome: boolean;
-  /** When it set out, or was last close enough to its target to strike. */
+  /** When it set out, was last close enough to its target to strike, or was last struck by whom it fears. */
   since: number;
   /** When it next looks around or takes a step for no reason. */
   lookAt: number;
@@ -67,7 +75,7 @@ export interface Surroundings {
   /** Tells everyone near about a monster that was not there. */
   appear(monster: Monster): void;
   vanish(monster: Monster, died: boolean): void;
-  step(monster: Monster, direction: Direction): void;
+  step(monster: Monster, direction: Direction, hurried: boolean): void;
   /** Tells those fighting it how it is. */
   tellHealth(monster: Monster): void;
 }
@@ -109,14 +117,18 @@ export class Monsters {
     }
     for (const monster of this.present.values()) {
       if (monster.known.size > 0) this.think(monster);
-      else if (monster.target || monster.goingHome || monster.damage.size > 0) this.putHome(monster);
+      else if (monster.target || monster.fears || monster.goingHome || monster.damage.size > 0) this.putHome(monster);
     }
   }
 
   /** It was struck. */
   wounded(monster: Monster, by: Character, damage: number): void {
     monster.damage.set(by, (monster.damage.get(by) ?? 0) + damage);
-    if (!monster.target) this.hunt(monster, by);
+    if (kindOfMonster(monster.kind).nature === 'flees') {
+      monster.fears = by;
+      monster.since = this.world.now;
+      monster.trail = [];
+    } else if (!monster.target) this.hunt(monster, by);
   }
 
   /** Takes a dead one out of the world. Another comes later. */
@@ -135,8 +147,8 @@ export class Monsters {
     const { random } = this.world;
     const monster: Monster = {
       id: -++this.lastId, kind: place.area.monster, place, home, tile: { ...home, z: 0 },
-      direction: Math.floor(random() * 8) as Direction, busyUntil: 0, swingAt: 0, health: 0, known: new Set(),
-      target: null, damage: new Map(), goingHome: false, since: 0, lookAt: 0, wanderAt: 0, trail: [],
+      direction: Math.floor(random() * 8) as Direction, busyUntil: 0, swingAt: 0, swungAt: -Infinity, health: 0, known: new Set(),
+      target: null, fears: null, damage: new Map(), goingHome: false, since: 0, lookAt: 0, wanderAt: 0, trail: [],
     };
     this.refresh(monster);
     this.present.set(monster.id, monster);
@@ -159,7 +171,7 @@ export class Monsters {
   private refresh(monster: Monster): void {
     monster.health = MONSTERS[monster.kind].health;
     monster.damage.clear();
-    monster.target = null;
+    monster.target = monster.fears = null;
     monster.goingHome = false;
     monster.trail = [];
   }
@@ -191,6 +203,10 @@ export class Monsters {
       else this.walk(monster, monster.home);
       return;
     }
+    if (kindOfMonster(monster.kind).nature === 'flees') {
+      this.graze(monster);
+      return;
+    }
     this.choose(monster);
     const { target } = monster;
     if (!target) {
@@ -199,6 +215,24 @@ export class Monsters {
     } else if (canReach(map, monster.tile, target.tile, 1)) monster.since = now;
     else if (now - monster.since > PATIENCE_MS || beyond(monster.place.area, monster.tile) >= LEASH) this.goHome(monster);
     else this.walk(monster, target.tile);
+  }
+
+  /** Minds its own business unless it was struck. It keeps its wounds and can be struck again, or nobody could ever bring one down. */
+  private graze(monster: Monster): void {
+    const { now } = this.world;
+    const { fears } = monster;
+    if (fears && now - monster.since <= FRIGHT_MS && fears.health > 0 && monster.known.has(fears)) {
+      this.walk(monster, fears.tile, -1);
+      return;
+    }
+    if (fears) {
+      monster.fears = null;
+      monster.since = now;
+      monster.trail = [];
+    }
+    if (contains(monster.place.area, monster.tile)) this.wander(monster);
+    else if (now - monster.since > HOMEWARD_MS) this.putHome(monster);
+    else this.walk(monster, monster.home);
   }
 
   /** Keeps its target while it can, unless another has done it more harm. */
@@ -210,19 +244,24 @@ export class Monsters {
     for (const enemy of monster.damage.keys()) {
       if (canHunt(enemy) && (!monster.target || harm(enemy) > harm(monster.target))) this.hunt(monster, enemy);
     }
-    if (monster.target || !this.world.isDue(monster.lookAt)) return;
+    if (monster.target || kindOfMonster(monster.kind).nature !== 'hunts' || !this.world.isDue(monster.lookAt)) return;
     monster.lookAt = now + LOOK_MS;
     const seen = [...monster.known]
       .filter((who) => canHunt(who) && distance(monster.tile, who.tile) <= NOTICE_RANGE)
       .sort((a, b) => away(monster.tile, a.tile) - away(monster.tile, b.tile))
       .find((who) => hasLine(this.sight, monster.tile, who.tile));
-    if (seen) this.hunt(monster, seen);
+    if (!seen) return;
+    this.hunt(monster, seen);
   }
 
   private hunt(monster: Monster, target: Character): void {
-    monster.target = target;
-    monster.since = this.world.now;
-    monster.trail = [];
+    const joining = kindOfMonster(monster.kind).pack ? [...this.grid.near(monster.tile)].filter((other) => other.kind === monster.kind
+      && !other.target && !other.goingHome && other.known.has(target) && distance(other.tile, monster.tile) <= PACK_RANGE) : [];
+    for (const one of [monster, ...joining]) {
+      one.target = target;
+      one.since = this.world.now;
+      one.trail = [];
+    }
   }
 
   private goHome(monster: Monster): void {
@@ -239,19 +278,19 @@ export class Monsters {
     if (monster.wanderAt > 0) {
       const direction = Math.floor(random() * 8) as Direction;
       if (contains(monster.place.area, neighbour(monster.tile, direction)) && this.canGo(monster, direction)) {
-        this.step(monster, direction);
+        this.step(monster, direction, false);
       }
     }
     monster.wanderAt = now + least + random() * (most - least);
   }
 
-  /** One step closer, or around what is in the way. */
-  private walk(monster: Monster, to: Point): void {
+  /** One step closer, or around what is in the way. With a `sign` of -1, one step further away. */
+  private walk(monster: Monster, to: Point, sign = 1): void {
     if (!this.world.isDue(monster.busyUntil)) return;
     let best: { direction: Direction; left: number } | null = null;
     for (let direction = 0 as Direction; direction < 8; direction++) {
       const next = neighbour(monster.tile, direction);
-      const left = away(next, to);
+      const left = sign * away(next, to);
       if ((best && left >= best.left) || monster.trail.some((tile) => tile.x === next.x && tile.y === next.y)
         || !this.canGo(monster, direction)) continue;
       best = { direction, left };
@@ -262,7 +301,7 @@ export class Monsters {
     }
     monster.trail.push(monster.tile);
     if (monster.trail.length > TRAIL) monster.trail.shift();
-    this.step(monster, best.direction);
+    this.step(monster, best.direction, Boolean(monster.target ?? monster.fears));
   }
 
   private canGo(monster: Monster, direction: Direction): boolean {
@@ -271,9 +310,9 @@ export class Monsters {
       && !this.taken.has(keyOf(next)) && beyond(monster.place.area, next) <= LEASH;
   }
 
-  private step(monster: Monster, direction: Direction): void {
+  private step(monster: Monster, direction: Direction, hurried: boolean): void {
     this.taken.delete(keyOf(monster.tile));
-    this.world.step(monster, direction);
+    this.world.step(monster, direction, hurried);
     this.taken.add(keyOf(monster.tile));
   }
 }
@@ -281,13 +320,26 @@ export class Monsters {
 export interface Loot {
   kind: ItemKind;
   amount: number;
+  material?: Material;
   /** What is left of its durability, for something its bearer has used. */
   left?: number;
 }
 
+/** What an animal is good for, and how much of it there is. */
+const SPOILS: Partial<Record<MonsterKind, { kind: ItemKind; least: number; most: number; material?: Material }>> = {
+  chicken: { kind: 'feather', least: 4, most: 8 },
+  sheep: { kind: 'wool', least: 3, most: 5 },
+  deer: { kind: 'hide', least: 4, most: 6 },
+  boar: { kind: 'hide', least: 3, most: 5 },
+  wolf: { kind: 'hide', least: 2, most: 3 },
+  bear: { kind: 'hide', least: 6, most: 8, material: 'thick' },
+};
+
 /** What a monster carried. */
 export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
   const between = (least: number, most: number) => least + Math.floor(random() * (most - least + 1));
+  const spoils = SPOILS[kind];
+  if (spoils) return [{ kind: spoils.kind, amount: between(spoils.least, spoils.most), material: spoils.material }];
   const loot: Loot[] = [];
   if (kind === 'skeleton') {
     loot.push({ kind: 'gold', amount: between(5, 15) });

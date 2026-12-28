@@ -1,8 +1,12 @@
+import type { SuitKind } from './armour.ts';
+import { propertiesOf, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import type { Direction, Point, Position } from './tiles.ts';
 
 /** Where things are worn or held. */
-export const SLOTS = { right: 'Right hand', left: 'Left hand', body: 'Body' } as const;
+export const SLOTS = {
+  right: 'Right hand', left: 'Left hand', head: 'Head', neck: 'Neck', chest: 'Chest', arms: 'Arms', hands: 'Hands', legs: 'Legs',
+} as const;
 export type Slot = keyof typeof SLOTS;
 
 interface KindOfItem {
@@ -14,6 +18,8 @@ interface KindOfItem {
   slot?: Slot;
   /** Held in the right hand, and keeps the left one busy too. */
   bothHands?: boolean;
+  /** A piece of armour of this kind. */
+  suit?: SuitKind;
   /** Can hold other items. */
   bag?: boolean;
   /** Stays where it is, and nobody can put anything into it. */
@@ -30,13 +36,56 @@ export const ITEM_KINDS = {
   pickaxe: { one: 'pickaxe', many: 'pickaxes', weight: 1000, durability: 150 },
   bag: { one: 'bag', many: 'bags', weight: 300, bag: true },
   axe: { one: 'axe', many: 'axes', weight: 800, durability: 150 },
+  hammer: { one: 'smith\'s hammer', many: 'smith\'s hammers', weight: 800, durability: 150 },
+  tinkertools: { one: 'set of tinker\'s tools', many: 'sets of tinker\'s tools', weight: 200, durability: 150 },
+  saw: { one: 'saw', many: 'saws', weight: 200, durability: 150 },
+  sewingkit: { one: 'sewing kit', many: 'sewing kits', weight: 200, durability: 150 },
   ingot: { one: 'iron ingot', many: 'iron ingots', weight: 100, stacks: true },
   arrow: { one: 'arrow', many: 'arrows', weight: 10, stacks: true },
+  hide: { one: 'hide', many: 'hides', weight: 100, stacks: true },
+  wool: { one: 'pile of wool', many: 'piles of wool', weight: 100, stacks: true },
+  cloth: { one: 'piece of cloth', many: 'pieces of cloth', weight: 50, stacks: true },
+  feather: { one: 'feather', many: 'feathers', weight: 2, stacks: true },
   bandage: { one: 'bandage', many: 'bandages', weight: 10, stacks: true },
   sword: { one: 'sword', many: 'swords', weight: 600, durability: 150, slot: 'right' },
+  dagger: { one: 'dagger', many: 'daggers', weight: 100, durability: 150, slot: 'right' },
+  rapier: { one: 'rapier', many: 'rapiers', weight: 300, durability: 150, slot: 'right' },
+  spear: { one: 'spear', many: 'spears', weight: 700, durability: 150, slot: 'right', bothHands: true },
+  katana: { one: 'katana', many: 'katanas', weight: 500, durability: 150, slot: 'right' },
+  waraxe: { one: 'war axe', many: 'war axes', weight: 800, durability: 150, slot: 'right', bothHands: true },
+  mace: { one: 'mace', many: 'maces', weight: 900, durability: 150, slot: 'right' },
+  warhammer: { one: 'war hammer', many: 'war hammers', weight: 1000, durability: 150, slot: 'right', bothHands: true },
+  buckler: { one: 'buckler', many: 'bucklers', weight: 500, durability: 150, slot: 'left' },
   shield: { one: 'shield', many: 'shields', weight: 800, durability: 150, slot: 'left' },
+  heater: { one: 'heater shield', many: 'heater shields', weight: 1000, durability: 150, slot: 'left' },
   bow: { one: 'bow', many: 'bows', weight: 600, durability: 150, slot: 'right', bothHands: true },
-  armour: { one: 'suit of armour', many: 'suits of armour', weight: 2500, durability: 200, slot: 'body' },
+  crossbow: { one: 'crossbow', many: 'crossbows', weight: 700, durability: 150, slot: 'right', bothHands: true },
+  staff: { one: 'staff', many: 'staves', weight: 400, durability: 150, slot: 'right', bothHands: true },
+  woodenshield: { one: 'wooden shield', many: 'wooden shields', weight: 500, durability: 150, slot: 'left' },
+  leathercap: { one: 'leather cap', many: 'leather caps', weight: 140, durability: 200, slot: 'head', suit: 'leather' },
+  leathergloves: { one: 'pair of leather gloves', many: 'pairs of leather gloves', weight: 80, durability: 200, slot: 'hands', suit: 'leather' },
+  leathergorget: { one: 'leather gorget', many: 'leather gorgets', weight: 70, durability: 200, slot: 'neck', suit: 'leather' },
+  leathersleeves: { one: 'pair of leather sleeves', many: 'pairs of leather sleeves', weight: 140, durability: 200, slot: 'arms', suit: 'leather' },
+  leatherleggings: { one: 'pair of leather leggings', many: 'pairs of leather leggings', weight: 220, durability: 200, slot: 'legs', suit: 'leather' },
+  leathertunic: { one: 'leather tunic', many: 'leather tunics', weight: 350, durability: 200, slot: 'chest', suit: 'leather' },
+  studdedgloves: { one: 'pair of studded leather gloves', many: 'pairs of studded leather gloves', weight: 130, durability: 200, slot: 'hands', suit: 'studded' },
+  studdedgorget: { one: 'studded leather gorget', many: 'studded leather gorgets', weight: 114, durability: 200, slot: 'neck', suit: 'studded' },
+  studdedsleeves: { one: 'pair of studded leather sleeves', many: 'pairs of studded leather sleeves', weight: 228, durability: 200, slot: 'arms', suit: 'studded' },
+  studdedleggings: { one: 'pair of studded leather leggings', many: 'pairs of studded leather leggings', weight: 358, durability: 200, slot: 'legs', suit: 'studded' },
+  studdedtunic: { one: 'studded leather tunic', many: 'studded leather tunics', weight: 570, durability: 200, slot: 'chest', suit: 'studded' },
+  ringgloves: { one: 'pair of ringmail gloves', many: 'pairs of ringmail gloves', weight: 250, durability: 200, slot: 'hands', suit: 'ringmail' },
+  ringsleeves: { one: 'pair of ringmail sleeves', many: 'pairs of ringmail sleeves', weight: 440, durability: 200, slot: 'arms', suit: 'ringmail' },
+  ringleggings: { one: 'pair of ringmail leggings', many: 'pairs of ringmail leggings', weight: 700, durability: 200, slot: 'legs', suit: 'ringmail' },
+  ringtunic: { one: 'ringmail tunic', many: 'ringmail tunics', weight: 1110, durability: 200, slot: 'chest', suit: 'ringmail' },
+  chaincoif: { one: 'chainmail coif', many: 'chainmail coifs', weight: 590, durability: 200, slot: 'head', suit: 'chainmail' },
+  chainleggings: { one: 'pair of chainmail leggings', many: 'pairs of chainmail leggings', weight: 930, durability: 200, slot: 'legs', suit: 'chainmail' },
+  chaintunic: { one: 'chainmail tunic', many: 'chainmail tunics', weight: 1480, durability: 200, slot: 'chest', suit: 'chainmail' },
+  plategorget: { one: 'plate gorget', many: 'plate gorgets', weight: 280, durability: 200, slot: 'neck', suit: 'plate' },
+  plategloves: { one: 'pair of plate gloves', many: 'pairs of plate gloves', weight: 320, durability: 200, slot: 'hands', suit: 'plate' },
+  platehelm: { one: 'plate helm', many: 'plate helms', weight: 560, durability: 200, slot: 'head', suit: 'plate' },
+  platesleeves: { one: 'pair of plate sleeves', many: 'pairs of plate sleeves', weight: 560, durability: 200, slot: 'arms', suit: 'plate' },
+  plateleggings: { one: 'pair of plate leggings', many: 'pairs of plate leggings', weight: 880, durability: 200, slot: 'legs', suit: 'plate' },
+  platetunic: { one: 'plate tunic', many: 'plate tunics', weight: 1400, durability: 200, slot: 'chest', suit: 'plate' },
   corpse: { one: 'corpse', many: 'corpses', weight: 0, bag: true, fixed: true },
 } as const satisfies Record<string, KindOfItem>;
 export type ItemKind = keyof typeof ITEM_KINDS;
@@ -46,11 +95,11 @@ export function kindOf({ kind }: { kind: ItemKind }): KindOfItem {
 }
 
 /** How much longer an exceptional item lasts. */
-const EXCEPTIONAL_DURABILITY = 1.5;
+export const EXCEPTIONAL_DURABILITY = 1.5;
 
-export function newDurability(kind: ItemKind, exceptional: boolean): number | undefined {
+export function newDurability(kind: ItemKind, exceptional: boolean, material?: Material): number | undefined {
   const { durability } = kindOf({ kind });
-  return durability && Math.round(durability * (exceptional ? EXCEPTIONAL_DURABILITY : 1));
+  return durability && Math.round(durability * ((exceptional ? EXCEPTIONAL_DURABILITY : 1) + (propertiesOf(material).durability ?? 0)));
 }
 
 export const MAX_STACK = 60_000;
@@ -92,6 +141,8 @@ export interface ItemView {
   kind: ItemKind;
   amount: number;
   place: Place;
+  /** Missing on what is of iron, plain wood and the like, and on what is of no material in particular. */
+  material?: Material;
   /** The name on an exceptional item. Any other has none. */
   maker?: string;
   /** What is left, and what a repair would restore. Only for what can wear out. */
@@ -111,21 +162,59 @@ export type Destination =
   /** In the slot that belongs to this kind of item. */
   | { in: 'worn' };
 
-export function itemLabel({ kind, amount, maker }: Pick<ItemView, 'kind' | 'amount' | 'maker'>): string {
-  const { one, many } = ITEM_KINDS[kind];
+/** Whether two items can become one stack, as far as their size allows. */
+export function stacksWith(one: Pick<ItemView, 'kind' | 'material'>, other: Pick<ItemView, 'kind' | 'material'>): boolean {
+  return kindOf(one).stacks === true && one.kind === other.kind && one.material === other.material;
+}
+
+/** Puts the material where it belongs in a name: "lump of copper ore", "pair of copper plate gloves", "copper sword". */
+function madeOf(name: string, material?: Material): string {
+  if (!material) return name;
+  const word = propertiesOf(material).name!;
+  return name.includes('iron ') ? name.replace('iron ', `${word} `) : name.replace(/^(\w+ of )?/, `$1${word} `);
+}
+
+/** The name of one, without saying how good it is. */
+export function nameOf({ kind, material }: Pick<ItemView, 'kind' | 'material'>): string {
+  return madeOf(ITEM_KINDS[kind].one, material);
+}
+
+/** What the material does for a thing, or null when that is nothing. */
+export function effectOf({ kind, material }: Pick<ItemView, 'kind' | 'material'>): string | null {
+  const { durability, damage, speed, undead, protection } = propertiesOf(material);
+  const { slot, durability: wears } = kindOf({ kind });
+  const percent = (share: number) => `${Math.round(share * 100)}%`;
+  return [
+    wears && durability && `lasts ${percent(durability)} longer`,
+    slot === 'right' && damage && `does ${percent(damage)} more damage`,
+    slot === 'right' && speed && `is ${percent(speed)} faster`,
+    slot === 'right' && undead && `does ${percent(undead)} more damage to the undead`,
+    slot && slot !== 'right' && protection && `${slot === 'left' ? 'blocks' : 'protects'} ${percent(protection)} more`,
+  ].filter(Boolean).join(', ') || null;
+}
+
+export function itemLabel({ kind, amount, maker, material }: Pick<ItemView, 'kind' | 'amount' | 'maker' | 'material'>): string {
+  const one = nameOf({ kind, material });
+  const many = madeOf(ITEM_KINDS[kind].many, material);
   if (maker) return `exceptional ${one}, made by ${maker}`;
   return amount === 1 ? one : `${amount.toLocaleString('en')} ${many}`;
+}
+
+/** The label with the number also where it is one: "1 hide". */
+export function countLabel(item: Pick<ItemView, 'kind' | 'amount' | 'material'>): string {
+  return (item.amount === 1 ? '1 ' : '') + itemLabel(item);
 }
 
 /** An item, or part of a stack, that is offered in a trade. */
 export interface Offer extends Omit<ItemView, 'place'> {
   /** All that a bag holds, added up. Only for bags. */
-  inside?: { kind: ItemKind; amount: number }[];
+  inside?: Pick<ItemView, 'kind' | 'amount' | 'material'>[];
 }
 
-/** The label and how worn it is. */
+/** The label, how worn it is and what its material does. */
 export function itemDetails(item: Omit<ItemView, 'place'>): string {
   const { durability, maximum, corpse } = item;
   if (corpse) return `corpse of ${corpse.name}${corpse.of === 'person' ? '' : `, killed by ${corpse.heir}`}`;
-  return itemLabel(item) + (durability === undefined ? '' : `, durability ${durability} of ${maximum}`);
+  const effect = effectOf(item);
+  return itemLabel(item) + (durability === undefined ? '' : `, durability ${durability} of ${maximum}`) + (effect ? `, ${effect}` : '');
 }

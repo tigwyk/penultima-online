@@ -1,7 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
-import { noSkills } from '../shared/skills.ts';
+import { noLocks, noSkills } from '../shared/skills.ts';
 import type { ItemRecord } from './items.ts';
 import type { ResourceRecord } from './resources.ts';
 import type { Changes, CharacterRecord, World } from './simulation.ts';
@@ -63,12 +63,12 @@ export class ShardDatabase {
   async load(): Promise<World> {
     const world = await this.client.query<{ time: number }>('SELECT time FROM world');
     const characters = await this.client.query<CharacterRecord>(
-      'SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, health FROM characters ORDER BY id',
+      'SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, locks, health FROM characters ORDER BY id',
     );
     const items = await this.client.query<ItemRecord>(
-      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, corpse FROM items',
+      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse FROM items',
     );
-    const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full" FROM resources');
+    const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full", holds FROM resources');
     // Everyone begins with gold, so the log knows even those who were deleted.
     const last = await this.client.query<{ id: number | null }>(
       'SELECT greatest((SELECT max(id) FROM characters), (SELECT max(who) FROM gold_log)) AS id',
@@ -76,8 +76,8 @@ export class ShardDatabase {
     return {
       lastCharacter: last.rows[0]!.id ?? 0,
       time: world.rows[0]!.time,
-      // Skills added to the game since the last save start at 0.
-      characters: characters.rows.map((row) => ({ ...row, skills: { ...noSkills(), ...row.skills } })),
+      // Skills added to the game since the last save start at 0, and rise.
+      characters: characters.rows.map((row) => ({ ...row, skills: { ...noSkills(), ...row.skills }, locks: { ...noLocks(), ...row.locks } })),
       items: items.rows,
       resources: resources.rows,
     };
@@ -104,29 +104,29 @@ export class ShardDatabase {
           OR EXISTS (SELECT 1 FROM jsonb_populate_recordset(NULL::characters, $2) r WHERE r.id = c.id AND r.name <> c.name)
         `, [removedCharacters, JSON.stringify(characters)]);
         await this.client.query(`
-          INSERT INTO characters (id, name, account, tint, x, y, z, direction, template, skills, attributes, health)
-          SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, health
+          INSERT INTO characters (id, name, account, tint, x, y, z, direction, template, skills, attributes, locks, health)
+          SELECT id, name, account, tint, x, y, z, direction, template, skills, attributes, locks, health
           FROM jsonb_populate_recordset(NULL::characters, $1)
           ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name, account = EXCLUDED.account, tint = EXCLUDED.tint, direction = EXCLUDED.direction,
             x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, template = EXCLUDED.template,
-            skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, health = EXCLUDED.health
+            skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, locks = EXCLUDED.locks, health = EXCLUDED.health
         `, [JSON.stringify(characters)]);
         await this.client.query(`
-          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, corpse)
-          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, corpse
+          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse)
+          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse
           FROM jsonb_populate_recordset(NULL::items, $1)
           ON CONFLICT (id) DO UPDATE SET
             kind = EXCLUDED.kind, amount = EXCLUDED.amount, owner = EXCLUDED.owner,
             bag = EXCLUDED.bag, slot = EXCLUDED.slot,
             x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, expires = EXCLUDED.expires,
-            maker = EXCLUDED.maker, durability = EXCLUDED.durability, maximum = EXCLUDED.maximum, corpse = EXCLUDED.corpse
+            maker = EXCLUDED.maker, durability = EXCLUDED.durability, maximum = EXCLUDED.maximum, material = EXCLUDED.material, corpse = EXCLUDED.corpse
         `, [JSON.stringify(items)]);
         await this.client.query('DELETE FROM items WHERE id = ANY($1)', [removedItems]);
         await this.client.query('DELETE FROM characters WHERE id = ANY($1)', [removedCharacters]);
         await this.client.query(`
           INSERT INTO resources SELECT * FROM jsonb_populate_recordset(NULL::resources, $1)
-          ON CONFLICT (x, y, source) DO UPDATE SET "full" = EXCLUDED."full"
+          ON CONFLICT (x, y, source) DO UPDATE SET "full" = EXCLUDED."full", holds = EXCLUDED.holds
         `, [JSON.stringify(resources)]);
         await this.client.query(`
           INSERT INTO gold_log (time, who, reason, amount)

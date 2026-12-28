@@ -1,5 +1,5 @@
-import type { ItemKind } from './items.ts';
-import { ATTRIBUTES, SKILLS, type Sheet, type Skill } from './skills.ts';
+import { kindOf, type ItemKind } from './items.ts';
+import { ATTRIBUTES, LEAST_ATTRIBUTE, SKILLS, type Sheet, type Skill } from './skills.ts';
 
 /** What a new character is good at, in points. All other skills start at 0. */
 export interface Start {
@@ -29,12 +29,14 @@ export type Template = keyof typeof TEMPLATES;
 
 /** What a player may put together. The attributes must use up their points; skills need not. */
 export const START_SKILLS = { count: 3, least: 1, most: 50, total: 120 } as const;
-export const START_ATTRIBUTES = { least: 10, most: 60, total: 80 } as const;
+export const START_ATTRIBUTES = { least: LEAST_ATTRIBUTE, most: 60, total: 80 } as const;
 
 /** Suggestions for a newcomer, in the order in which they make sense. Only name what already works. */
 export const FIRST_STEPS = {
   greet: { what: 'Greet someone', how: 'Press Enter, type and press Enter again.' },
   holdSword: { what: 'Hold your sword and shield', how: 'Double-click each in your backpack.' },
+  holdDagger: { what: 'Hold your dagger and shield', how: 'Double-click each in your backpack.' },
+  holdMace: { what: 'Hold your mace and shield', how: 'Double-click each in your backpack.' },
   holdBow: { what: 'Hold your bow', how: 'Double-click it in your backpack. It needs both hands.' },
   fight: { what: 'Fight a skeleton', how: 'They are 50 steps down and left of the square. Double-click one. Leave the knights alone for now.' },
   shoot: { what: 'Shoot a skeleton', how: 'They are 50 steps down and left of the square. Double-click one, then stand still. Leave the knights alone for now.' },
@@ -42,7 +44,11 @@ export const FIRST_STEPS = {
   mine: { what: 'Mine some ore', how: 'The rocks are straight up from the square. Double-click your pickaxe, then a rock.' },
   chop: { what: 'Chop some wood', how: 'Double-click your axe, then a tree.' },
   smelt: { what: 'Smelt the ore', how: 'The smithy is up and left of the square. Double-click the ore, then the forge.' },
-  make: { what: 'Make or repair a pickaxe', how: 'Double-click the anvil in the smithy.' },
+  smith: { what: 'Make or repair a dagger', how: 'Double-click the anvil in the smithy.' },
+  tinker: { what: 'Make or repair a tool', how: 'The workshop is across the road from the smithy. Double-click the workbench.' },
+  carve: { what: 'Make or repair something of wood', how: 'The workshop is across the road from the smithy. Double-click the workbench.' },
+  sew: { what: 'Sew or repair something, such as a leather cap', how: 'Double-click your sewing kit. Hides come from deer, boars and wolves.' },
+  weave: { what: 'Weave cloth for bandages', how: 'Sheep graze 20 steps down and left of the square and leave wool. Double-click the loom in the workshop, across the road from the smithy.' },
   bandage: { what: 'Bandage your wounds', how: 'Press H when you are hurt. The shopkeeper sells more bandages.' },
   shop: { what: 'Visit the shop', how: 'It is to the right of the square. Click the shopkeeper.' },
 } as const satisfies Record<string, { what: string; how: string }>;
@@ -54,25 +60,49 @@ const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; 
     gear: [['sword', 1], ['shield', 1]],
     steps: ['holdSword', 'fight', 'loot'],
   },
+  fencing: {
+    gear: [['dagger', 1], ['shield', 1]],
+    steps: ['holdDagger', 'fight', 'loot'],
+  },
+  macefighting: {
+    gear: [['mace', 1], ['shield', 1]],
+    steps: ['holdMace', 'fight', 'loot'],
+  },
   archery: {
     gear: [['bow', 1], ['arrow', 50]],
     steps: ['holdBow', 'shoot', 'loot'],
   },
+  parrying: { gear: [['shield', 1]], steps: [] },
   tactics: { gear: [], steps: [] },
   healing: { gear: [['bandage', 50]], steps: [] },
   mining: { gear: [['pickaxe', 1]], steps: ['mine'] },
   lumberjacking: { gear: [['axe', 1]], steps: ['chop'] },
   blacksmithing: {
-    gear: [['ingot', 8]],
-    steps: ['smelt', 'make'],
+    gear: [['hammer', 1], ['ingot', 8]],
+    steps: ['smelt', 'smith'],
+  },
+  tinkering: {
+    gear: [['tinkertools', 1], ['ingot', 8]],
+    steps: ['tinker'],
+  },
+  carpentry: {
+    // The feathers are for arrows, for those who begin with too little skill for anything else.
+    gear: [['saw', 1], ['log', 12], ['feather', 6]],
+    steps: ['carve'],
+  },
+  tailoring: {
+    // The cloth is for those who begin with too little skill to work hides.
+    gear: [['sewingkit', 1], ['hide', 12], ['cloth', 3]],
+    steps: ['sew', 'weave'],
   },
 };
 
 const STEPS_FOR_ALL: readonly FirstStep[] = ['greet', 'bandage', 'shop'];
 
-/** What a new character with these skills has. */
+/** What a new character with these skills has. Two of them do not give it two shields. */
 export function gearOf(skills: Start['skills']): (readonly [ItemKind, number])[] {
-  return [['gold', 100], ...(Object.keys(skills) as Skill[]).flatMap((skill) => BY_SKILL[skill].gear)];
+  const gear = (Object.keys(skills) as Skill[]).flatMap((skill) => BY_SKILL[skill].gear);
+  return [['gold', 100], ...gear.filter(([kind], i) => kindOf({ kind }).stacks || gear.findIndex(([other]) => other === kind) === i)];
 }
 
 /** What to suggest to a character: something for each of its best skills, and what suits everyone. */

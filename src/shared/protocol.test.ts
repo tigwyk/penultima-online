@@ -39,6 +39,7 @@ test('work needs an item and a tile', () => {
   const use = { type: 'use', id: 3, x: 0, y: 255 };
   expect(parseClientMessage(JSON.stringify({ ...use, extra: 1 }))).toEqual(use);
   expect(parseClientMessage(JSON.stringify({ ...use, type: 'repair' }))).toEqual({ ...use, type: 'repair' });
+  expect(parseClientMessage(JSON.stringify({ ...use, type: 'recycle' }))).toEqual({ ...use, type: 'recycle' });
   const parse = (message: object) => parseClientMessage(JSON.stringify(message));
   expect(parse({ type: 'buy', kind: 'arrow', amount: 20 })).toEqual({ type: 'buy', kind: 'arrow', amount: 20 });
   for (const bad of [{ kind: 'gold' }, { kind: 'toString' }, { amount: 0 }, { amount: 1.5 }, { amount: -1 }, { amount: 60_001 }, { kind: 'pickaxe' }]) {
@@ -73,8 +74,24 @@ test('fighting and healing need little, but that must be right', () => {
 test('only known recipes can be asked for', () => {
   const craft = { type: 'craft', kind: 'sword', x: 0, y: 255 };
   expect(parseClientMessage(JSON.stringify({ ...craft, extra: 1 }))).toEqual(craft);
+  expect(parseClientMessage(JSON.stringify({ ...craft, material: 'silver' }))).toEqual({ ...craft, material: 'silver' });
+  for (const material of ['gold', 'toString', '', null, 3, ['silver']]) expect(parseClientMessage(JSON.stringify({ ...craft, material }))).toBeNull();
+  expect(parseClientMessage(JSON.stringify({ ...craft, kind: 'bow', material: 'yew' }))).toEqual({ ...craft, kind: 'bow', material: 'yew' });
+  // What it cannot be made of: arrows are always plain.
+  for (const bad of [{ kind: 'bow', material: 'copper' }, { material: 'yew' }, { kind: 'arrow', material: 'oak' }]) {
+    expect(parseClientMessage(JSON.stringify({ ...craft, ...bad }))).toBeNull();
+  }
   for (const bad of [{ kind: 'gold' }, { kind: 'toString' }, { kind: 3 }, { x: -1 }, { y: null }]) {
     expect(parseClientMessage(JSON.stringify({ ...craft, ...bad }))).toBeNull();
+  }
+});
+
+test('only what exists can be set, and only to what is known', () => {
+  const lock = { type: 'lock', what: 'mining', lock: 'fall' };
+  expect(parseClientMessage(JSON.stringify({ ...lock, extra: 1 }))).toEqual(lock);
+  expect(parseClientMessage(JSON.stringify({ ...lock, what: 'strength' }))).toEqual({ ...lock, what: 'strength' });
+  for (const bad of [{ what: 'magery' }, { what: 'toString' }, { what: '__proto__' }, { what: ['mining'] }, { what: null }, { lock: 'up' }, { lock: 1 }, { lock: ['fall'] }, { lock: null }]) {
+    expect(parseClientMessage(JSON.stringify({ ...lock, ...bad })), JSON.stringify(bad)).toBeNull();
   }
 });
 

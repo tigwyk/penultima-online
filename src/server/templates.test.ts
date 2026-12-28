@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { carryLimit } from '../shared/items.ts';
 import { testMap } from '../shared/test-map.ts';
-import { TEMPLATES, gearOf, type Template } from '../shared/templates.ts';
+import { TEMPLATES, firstStepsFor, gearOf, type Template } from '../shared/templates.ts';
 import { Simulation, type Outgoing } from './simulation.ts';
 import { character } from './test-people.ts';
 
@@ -21,6 +21,13 @@ test.each(Object.keys(TEMPLATES) as Template[])('a new %s gets the right skills,
   expect(messages.flatMap((m) => (m.type === 'items' ? m.items : [])).map(({ kind, amount }) => [kind, amount]))
     .toEqual(gearOf(skills));
   expect(messages.find(({ type }) => type === 'load')).toMatchObject({ limit: carryLimit(attributes.strength) });
+});
+
+test('a newcomer is told to gather materials before making something of them', () => {
+  const none = { swordsmanship: 0, archery: 0, tactics: 0, healing: 0, mining: 0, lumberjacking: 0, blacksmithing: 0 };
+  expect(firstStepsFor({ ...none, mining: 500, lumberjacking: 200, blacksmithing: 500 }))
+    .toEqual(['greet', 'mine', 'chop', 'smelt', 'make', 'bandage', 'shop']);
+  expect(firstStepsFor(none)).toEqual(['greet', 'bandage', 'shop']);
 });
 
 test('a start put together by the player counts, with gear for its skills', () => {

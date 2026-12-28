@@ -7,11 +7,6 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #10140f; }
       #game { height: 100%; }
-      #help {
-        position: fixed; left: 12px; top: 12px; margin: 0; padding: 8px 12px;
-        background: #000b; color: #fff; font: 14px/1.5 system-ui, sans-serif;
-        pointer-events: none;
-      }
       #welcome {
         position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
         gap: 12px; color: #fff; font: 16px/1.5 system-ui, sans-serif; pointer-events: none;
@@ -38,8 +33,9 @@
       #leaving { display: flex; flex-wrap: wrap; gap: 8px; }
       #welcome #leaving button { font-size: 14px; padding: 4px 10px; }
       body:has(#bar:not([hidden])) #pages { display: none; }
-      #bar { position: fixed; right: 12px; bottom: 60px; display: flex; gap: 8px; }
-      #bar button, #muted button, #report button, #remove button {
+      #bar { position: fixed; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 24px; }
+      #panels, #session { display: flex; gap: 8px; }
+      #bar button, #muted button, #report button, #remove button, .help button {
         min-height: 32px; padding: 4px 12px; background: #5a3a1e; border: 1px solid #8a5a2e; color: #fff; font: 15px/1.4 system-ui, sans-serif;
       }
       #restart {
@@ -138,6 +134,22 @@
         position: absolute; padding: 8px; background: #2a1c10; border: 2px solid #8a5a2e;
         color: #fff; font: 15px/1.4 system-ui, sans-serif; user-select: none;
       }
+      .window, #log { scrollbar-color: #8a5a2e #1a110a; }
+      kbd { padding: 0 5px; background: #1a110a; border: 1px solid #8a5a2e; font: 600 13px/1.4 system-ui, sans-serif; white-space: nowrap; }
+      #bar kbd { margin-left: 4px; }
+      .help { width: min(460px, calc(100vw - 40px)); max-height: calc(100vh - 220px); overflow-y: auto; padding-right: 8px; }
+      .help h3 { margin: 14px 0 4px; font: inherit; font-weight: 600; color: #ffd98a; }
+      .help h3:first-child { margin-top: 2px; }
+      .help dl { display: grid; grid-template-columns: 170px 1fr; gap: 4px 12px; margin: 0; }
+      .help dd, .help p { margin: 0; }
+      .help button { margin-top: 14px; }
+      .steps { width: 290px; }
+      .steps ul { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
+      .steps p { margin: 0; }
+      .steps strong { display: block; font-weight: 600; color: #ffd98a; }
+      .steps .done { margin-bottom: 10px; color: #9dea8c; }
+      .steps .done:empty { display: none; }
+      .steps .progress { margin-top: 10px; font-variant-numeric: tabular-nums; }
       .window header {
         display: flex; justify-content: space-between; align-items: center;
         cursor: var(--grab, move); touch-action: none;
@@ -166,7 +178,11 @@
       }
       .health { bottom: 12px; width: 200px; pointer-events: none; }
       .ghost { bottom: 64px; width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
-      @media (max-width: 1080px) { .health, .ghost { left: auto; right: 12px; translate: none; } }
+      @media (max-width: 1400px) {
+        .health, .ghost { left: auto; right: 12px; translate: none; }
+        #bar { bottom: 60px; }
+        .ghost { bottom: 104px; }
+      }
       .ghost p, .life p { margin: 0; }
       .foe { width: 200px; }
       .foe h2::first-letter { text-transform: uppercase; }
@@ -190,11 +206,9 @@
       .busy { background: #5a3a1e; }
       .worn p { margin: 0; }
       .skills { width: 258px; }
-      .skills dl, .skills ul, .skills h3 { margin: 0; }
+      .skills dl { margin: 0; }
       .skills dl > div { display: flex; justify-content: space-between; }
       .skills dd { margin: 0; font-variant-numeric: tabular-nums; }
-      .skills h3 { margin-top: 8px; font: inherit; font-weight: 600; }
-      .skills ul { padding-left: 18px; font-size: 14px; }
       .craft { width: 376px; max-height: calc(100vh - 190px); overflow-y: auto; padding-right: 8px; }
       .craft h3 { margin: 10px 0 6px; font: inherit; font-weight: 600; }
       .craft ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -307,12 +321,37 @@
       <div id="retrying" hidden><button id="stop" type="button">Stop trying</button></div>
       <p id="pages"><a href="/rules.html" target="_blank">Rules</a> · <a href="/privacy.html" target="_blank">Privacy</a></p>
     </div>
-    <p id="help" hidden>Walk: hold a mouse button, or WASD. Run: also hold Shift. Talk: press Enter; /help lists commands.<br />
-      Trade with, write to, mute or report a player: right-click. Trade with the nearest: T.<br />
-      Items: drag them to and from your backpack; hold Shift to choose how many.<br />
-      Take the nearest: E. Drop the selected: Q. Open a bag, put on or take off, or use a tool or an anvil: double-click or F.<br />
-      Show or hide the backpack: I, what you wear: C, and your skills: K. Shop: click the shopkeeper.<br />
-      Fight: double-click a monster, or R for the nearest; Escape stops. Bandage yourself: H. Open a corpse: double-click or F.</p>
+    <template id="help">
+      <h3>Move</h3>
+      <dl>
+        <dt>Walk</dt><dd>Hold a mouse button, or <kbd>WASD</kbd></dd>
+        <dt>Run</dt><dd>Also hold <kbd>Shift</kbd></dd>
+      </dl>
+      <h3>People</h3>
+      <dl>
+        <dt>Talk</dt><dd><kbd>Enter</kbd>; /help lists commands</dd>
+        <dt>Trade, write, mute, report</dt><dd>Right-click the player</dd>
+        <dt>Trade with the nearest</dt><dd><kbd>T</kbd></dd>
+        <dt>Buy and sell</dt><dd>Click the shopkeeper</dd>
+      </dl>
+      <h3>Items</h3>
+      <dl>
+        <dt>Open, wear or use</dt><dd>Double-click, or <kbd>F</kbd>. Also for corpses and the anvil</dd>
+        <dt>Move</dt><dd>Drag. Hold <kbd>Shift</kbd> to choose how many</dd>
+        <dt>Take the nearest</dt><dd><kbd>E</kbd></dd>
+        <dt>Drop the selected</dt><dd><kbd>Q</kbd></dd>
+      </dl>
+      <h3>Fight</h3>
+      <dl>
+        <dt>Attack</dt><dd>Double-click a monster, or <kbd>R</kbd> for the nearest</dd>
+        <dt>Stop</dt><dd><kbd>Esc</kbd></dd>
+        <dt>Bandage yourself</dt><dd><kbd>H</kbd></dd>
+      </dl>
+      <h3>Good to know</h3>
+      <p>If you die, click the healer, right of the square. Then fetch your belongings from your corpse.</p>
+      <p>Leave from inside the inn: only there do you vanish at once.</p>
+      <button type="button">Show things to try</button>
+    </template>
     <!-- Hidden from screen readers, because the log says the same. -->
     <div id="overhead" aria-hidden="true"></div>
     <section id="chat" aria-label="Chat" hidden>
@@ -324,8 +363,16 @@
     </section>
     <div id="windows" hidden></div>
     <div id="bar" hidden>
-      <button id="show-muted" type="button"></button>
-      <button id="leave" type="button">Leave</button>
+      <div id="panels" hidden>
+        <button id="show-pack" type="button">Backpack <kbd>I</kbd></button>
+        <button id="show-worn" type="button">Worn <kbd>C</kbd></button>
+        <button id="show-skills" type="button">Skills <kbd>K</kbd></button>
+        <button id="show-help" type="button">Help <kbd>?</kbd></button>
+      </div>
+      <div id="session">
+        <button id="show-muted" type="button"></button>
+        <button id="leave" type="button">Leave</button>
+      </div>
     </div>
     <p id="restart" hidden></p>
     <dialog id="muted" aria-labelledby="muted-title">

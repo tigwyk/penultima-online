@@ -17,7 +17,6 @@ const mapLoading = loadMap();
 mapLoading.catch(() => {}); // reported when someone tries to play
 
 const status = document.querySelector<HTMLElement>('#status')!;
-const help = document.querySelector<HTMLElement>('#help')!;
 const bar = document.querySelector<HTMLElement>('#bar')!;
 const retrying = document.querySelector<HTMLElement>('#retrying')!;
 const stopButton = document.querySelector<HTMLButtonElement>('#stop')!;
@@ -97,8 +96,8 @@ function play(name: string, map: WorldMap, failures: number | null = null, choic
     hideTitle?.();
     hideTitle = null;
     retrying.hidden = true;
-    status.textContent = '';
-    help.hidden = bar.hidden = false;
+    status.textContent = 'Entering the world…';
+    bar.hidden = false;
     chat = new Chat(connection.send, (typing) => scene?.setTyping(typing));
     scene = new WorldScene(connection, map, chat, message);
     for (const waiting of early.splice(0)) deliver(waiting, chat, scene);
@@ -115,7 +114,7 @@ function play(name: string, map: WorldMap, failures: number | null = null, choic
     chat?.destroy();
     game?.destroy(true);
     showRestart(null, () => {});
-    help.hidden = bar.hidden = true;
+    bar.hidden = true;
     if (code === CLOSE.outdated && sessionStorage.getItem(RELOADED) !== reason) {
       sessionStorage.setItem(RELOADED, reason);
       location.reload();

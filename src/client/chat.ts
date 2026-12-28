@@ -5,7 +5,7 @@ const MAX_OVERHEAD_LINES = 3;
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
-const COMMANDS = 'Commands: /w Name text (to one player), /r text (answers the last one), /mute Name, /unmute Name, /muted, /report Name.';
+const COMMANDS = 'Commands: /w Name text (to one player), /r text (answers the last one), /mute Name, /unmute Name, /muted, /report Name. For everything else, press ?.';
 const OUTCOMES = {
   reported: 'Thank you. An admin will read your report.',
   tooManyReports: 'You have sent many reports. Wait an hour before the next one.',
@@ -48,7 +48,7 @@ export class Chat {
       if (event.isComposing) return;
       if (event.key === 'Escape' && !this.form.hidden) this.close();
       if (event.key !== 'Enter') return;
-      if (event.target instanceof Element && event.target.closest('dialog, .craft, .menu, .window button:not(.item)')) return;
+      if (event.target instanceof Element && event.target.closest('dialog, #bar, .craft, .menu, .window button:not(.item)')) return;
       if (event.repeat || event.target !== this.input) event.preventDefault();
       if (!event.repeat && event.target !== this.input) this.open();
     }, { signal });

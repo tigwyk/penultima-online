@@ -31,55 +31,56 @@ export type Template = keyof typeof TEMPLATES;
 export const START_SKILLS = { count: 3, least: 1, most: 50, total: 120 } as const;
 export const START_ATTRIBUTES = { least: 10, most: 60, total: 80 } as const;
 
-const LOOT = 'Loot the corpse: double-click it.';
+/** Suggestions for a newcomer, in the order in which they make sense. Only name what already works. */
+export const FIRST_STEPS = {
+  greet: { what: 'Greet someone', how: 'Press Enter, type and press Enter again.' },
+  holdSword: { what: 'Hold your sword and shield', how: 'Double-click each in your backpack.' },
+  holdBow: { what: 'Hold your bow', how: 'Double-click it in your backpack. It needs both hands.' },
+  fight: { what: 'Fight a skeleton', how: 'They are 50 steps down and left of the square. Double-click one. Leave the knights alone for now.' },
+  shoot: { what: 'Shoot a skeleton', how: 'They are 50 steps down and left of the square. Double-click one, then stand still. Leave the knights alone for now.' },
+  loot: { what: 'Loot its corpse', how: 'Double-click the corpse.' },
+  mine: { what: 'Mine some ore', how: 'The rocks are straight up from the square. Double-click your pickaxe, then a rock.' },
+  chop: { what: 'Chop some wood', how: 'Double-click your axe, then a tree.' },
+  smelt: { what: 'Smelt the ore', how: 'The smithy is up and left of the square. Double-click the ore, then the forge.' },
+  make: { what: 'Make or repair a pickaxe', how: 'Double-click the anvil in the smithy.' },
+  bandage: { what: 'Bandage your wounds', how: 'Press H when you are hurt. The shopkeeper sells more bandages.' },
+  shop: { what: 'Visit the shop', how: 'It is to the right of the square. Click the shopkeeper.' },
+} as const satisfies Record<string, { what: string; how: string }>;
+export type FirstStep = keyof typeof FIRST_STEPS;
 
-/** What a new character with a skill gets for it, and suggestions for a newcomer. Only name what already works. */
-const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; tasks: readonly string[] }> = {
+/** What a new character with a skill gets for it, and what it should try first. */
+const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; steps: readonly FirstStep[] }> = {
   swordsmanship: {
     gear: [['sword', 1], ['shield', 1]],
-    tasks: [
-      'Hold your sword and shield: double-click each.',
-      'Fight a skeleton, 50 steps down and left of the square: double-click it. Leave the knights alone for now.',
-      LOOT,
-    ],
+    steps: ['holdSword', 'fight', 'loot'],
   },
   archery: {
     gear: [['bow', 1], ['arrow', 50]],
-    tasks: [
-      'Hold your bow: double-click it. It needs both hands.',
-      'Shoot a skeleton, 50 steps down and left of the square: double-click it, then stand still. Leave the knights alone for now.',
-      LOOT,
-    ],
+    steps: ['holdBow', 'shoot', 'loot'],
   },
-  tactics: { gear: [], tasks: [] },
-  healing: { gear: [['bandage', 50]], tasks: [] },
-  mining: { gear: [['pickaxe', 1]], tasks: ['Mine, straight up from the square: double-click the pickaxe, then a rock.'] },
-  lumberjacking: { gear: [['axe', 1]], tasks: ['Chop a tree with your axe.'] },
+  tactics: { gear: [], steps: [] },
+  healing: { gear: [['bandage', 50]], steps: [] },
+  mining: { gear: [['pickaxe', 1]], steps: ['mine'] },
+  lumberjacking: { gear: [['axe', 1]], steps: ['chop'] },
   blacksmithing: {
     gear: [['ingot', 8]],
-    tasks: ['Smelt in the smithy, up and left: double-click the ore, then the forge.', 'Make or repair a pickaxe: double-click the anvil.'],
+    steps: ['smelt', 'make'],
   },
 };
 
-/** Suggested to everyone, after the tasks for their skills. */
-const COMMON_TASKS = [
-  'Bandage your wounds: press H. The shopkeeper sells more bandages.',
-  'If you die, click the healer, right of the square. Then fetch your belongings from your corpse.',
-  'Greet someone: press Enter and type.',
-  'Shop to the right of the square: click the shopkeeper.',
-  'Log off inside the inn: only there do you vanish at once.',
-];
+const STEPS_FOR_ALL: readonly FirstStep[] = ['greet', 'bandage', 'shop'];
 
 /** What a new character with these skills has. */
 export function gearOf(skills: Start['skills']): (readonly [ItemKind, number])[] {
   return [['gold', 100], ...(Object.keys(skills) as Skill[]).flatMap((skill) => BY_SKILL[skill].gear)];
 }
 
-/** What to suggest to a character: something for each of its best skills, then what suits everyone. */
-export function tasksFor(skills: Sheet['skills']): string[] {
+/** What to suggest to a character: something for each of its best skills, and what suits everyone. */
+export function firstStepsFor(skills: Sheet['skills']): FirstStep[] {
   const best = (Object.keys(SKILLS) as Skill[]).filter((skill) => skills[skill] > 0)
     .sort((a, b) => skills[b] - skills[a]).slice(0, START_SKILLS.count);
-  return [...new Set([...best.flatMap((skill) => BY_SKILL[skill].tasks), ...COMMON_TASKS])];
+  const chosen = [...STEPS_FOR_ALL, ...best.flatMap((skill) => BY_SKILL[skill].steps)];
+  return (Object.keys(FIRST_STEPS) as FirstStep[]).filter((step) => chosen.includes(step));
 }
 
 /** What a player decides about a new character, besides its name. */

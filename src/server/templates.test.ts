@@ -6,16 +6,17 @@ import { TEMPLATES, firstStepsFor, gearOf, type Template } from '../shared/templ
 import { noSkills } from '../shared/skills.ts';
 import { Simulation, type Outgoing } from './simulation.ts';
 import { character } from './test-people.ts';
+import { looksFrom } from '../shared/looks.ts';
 
 const own = (messages: Outgoing[], id: number) => messages.filter(({ to }) => to === id).map((m) => m.message);
 
 test.each(Object.keys(TEMPLATES) as Template[])('a new %s gets the right skills, attributes and gear', (name) => {
   const sim = new Simulation({ random: () => 0.5, map: testMap() });
-  expect(sim.undecided('Ann')).toEqual({ tint: null });
-  const ann = sim.join('Ann', { tint: 77, template: name });
+  expect(sim.undecided('Ann')).toEqual({ looks: null, start: true });
+  const ann = sim.join('Ann', { looks: looksFrom(77), template: name });
   const messages = own(sim.tick(0), ann);
   const { skills, attributes } = TEMPLATES[name];
-  expect(messages.find(({ type }) => type === 'welcome')).toMatchObject({ tint: 77 });
+  expect(messages.find(({ type }) => type === 'welcome')).toMatchObject({ looks: looksFrom(77) });
   const sheet = messages.find((message) => message.type === 'sheet')!;
   expect(sheet).toMatchObject({ template: name, attributes });
   expect(Object.entries(sheet.skills).filter(([, value]) => value > 0).sort())
@@ -59,7 +60,7 @@ test('a newcomer is told to gather materials before making something of them', (
 test('a start put together by the player counts, with gear for its skills', () => {
   const sim = new Simulation({ random: () => 0.5, map: testMap() });
   const attributes = { strength: 10, dexterity: 10, intelligence: 60 };
-  const ann = sim.join('Ann', { tint: 1, template: 'custom', skills: { healing: 1, archery: 50 }, attributes });
+  const ann = sim.join('Ann', { looks: looksFrom(1), template: 'custom', skills: { healing: 1, archery: 50 }, attributes });
   sim.tick(0);
   const { characters, items } = sim.takeChanges();
   expect(characters).toMatchObject([{ id: ann, template: 'custom', skills: { healing: 10, archery: 500, mining: 0 }, attributes }]);
@@ -77,36 +78,48 @@ test('several ways to fight give all weapons but only one shield', () => {
 
 test('choosing again changes nothing and gives no second set of gear', () => {
   const sim = new Simulation({ random: () => 0.5, map: testMap() });
-  const ann = sim.join('Ann', { tint: 77, template: 'warrior' });
+  const ann = sim.join('Ann', { looks: looksFrom(77), template: 'warrior' });
   const { characters: before, items } = sim.takeChanges();
   expect(items).toHaveLength(4);
   expect(sim.undecided('ANN')).toBeNull();
-  expect(sim.join('ann', { tint: 5, template: 'smith' })).toBe(ann);
+  expect(sim.join('ann', { looks: looksFrom(5), template: 'smith' })).toBe(ann);
   sim.disconnect(ann);
   sim.tick(1_000_000); // gone from the world
   sim.tick(2_000_000);
   expect(sim.idOf('Ann')).toBeNull();
-  expect(sim.join('Ann', { tint: 5, template: 'archer' })).toBe(ann);
+  expect(sim.join('Ann', { looks: looksFrom(5), template: 'archer' })).toBe(ann);
   expect(sim.takeChanges()).toMatchObject({ characters: [], items: [], removedItems: [] });
-  expect(before[0]).toMatchObject({ tint: 77, template: 'warrior' });
+  expect(before[0]).toMatchObject({ looks: looksFrom(77), template: 'warrior' });
+});
+
+test('a character older than looks chooses only those, once, and keeps all else', () => {
+  const old = { ...character(1, 'Ann'), tint: 240, looks: null };
+  const sim = new Simulation({ random: () => 0.5, map: testMap(), characters: [old] });
+  expect(sim.undecided('Ann')).toEqual({ looks: looksFrom(240), start: false });
+  expect(() => sim.join('Ann')).toThrow('still needs a choice');
+  sim.join('Ann', { looks: looksFrom(120), template: 'archer' }); // the start of which does not count
+  expect(sim.undecided('Ann')).toBeNull();
+  expect(sim.takeChanges()).toMatchObject({ characters: [{ ...old, looks: looksFrom(120) }], items: [] });
+  sim.join('Ann', { looks: looksFrom(0) });
+  expect(sim.takeChanges().characters).toEqual([]);
 });
 
 test('a character older than templates chooses once and stays where it is', () => {
-  const old = { ...character(1, 'Ann'), x: 40, y: 41, template: null };
+  const old = { ...character(1, 'Ann'), x: 40, y: 41, tint: 120, looks: null, template: null };
   const sim = new Simulation({ random: () => 0.5, map: testMap(), characters: [old] });
-  expect(sim.undecided('Ann')).toEqual({ tint: 5 });
-  expect(() => sim.join('Ann')).toThrow('no starting template');
-  expect(sim.join('Ann', { tint: 9, template: 'archer' })).toBe(1);
+  expect(sim.undecided('Ann')).toEqual({ looks: looksFrom(120), start: true });
+  expect(() => sim.join('Ann')).toThrow('still needs a choice');
+  expect(sim.join('Ann', { looks: looksFrom(240), template: 'archer' })).toBe(1);
   expect(sim.undecided('Ann')).toBeNull();
   const { characters, items } = sim.takeChanges();
-  expect(characters).toMatchObject([{ x: 40, y: 41, tint: 9, template: 'archer', skills: { archery: 500 } }]);
+  expect(characters).toMatchObject([{ x: 40, y: 41, looks: looksFrom(240), template: 'archer', skills: { archery: 500 } }]);
   expect(items).toHaveLength(4);
 });
 
 test('using a skill tells only its owner what rose, and more strength carries more', () => {
   const sim = new Simulation({ random: () => 0, map: testMap() });
-  const ann = sim.join('Ann', { tint: 0, template: 'smith' });
-  const bob = sim.join('Bob', { tint: 0, template: 'smith' });
+  const ann = sim.join('Ann', { looks: looksFrom(0), template: 'smith' });
+  const bob = sim.join('Bob', { looks: looksFrom(0), template: 'smith' });
   sim.tick(0);
   sim.takeChanges();
   expect(sim.useSkill(ann, 'mining', { from: 0, sure: 100 })).toBe(true);

@@ -1,15 +1,16 @@
 /**
  * Copies the purchased art that the game uses into public/placeholder, which Git ignores.
  *
- * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>" ["<folder of the animals pack>"]]]
+ * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>" ["<folder of the animals pack>" ["<.unitypackage of the character creator>"]]]]
  * Without the second, arrows are drawn in code; without the third, the mouse has the browser's own pointers; without the fourth,
- * animals are plain shapes.
+ * animals are plain shapes; without the fifth, so are people.
  */
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { copyFigures } from './copy-figures.ts';
 import type { TiledTileset } from '../src/shared/world-map.ts';
 
-const [pack, projectiles, cursors, animals] = process.argv.slice(2);
+const [pack, projectiles, cursors, animals, creator] = process.argv.slice(2);
 if (!pack) throw new Error('Give the folder that contains "Environment" and "Characters"');
 const target = path.join(import.meta.dirname, '../public/placeholder');
 await mkdir(path.join(target, 'tiles'), { recursive: true });
@@ -23,7 +24,6 @@ for (const image of tiles) {
   await copyFile(path.join(pack, 'Environment', name), path.join(target, 'tiles', name));
 }
 const SHEETS = {
-  player: ['Player', 'Idle', 'Walk', 'Run', 'Attack1', 'Attack3', 'Die'],
   skeleton: ['Enemy 1', 'Idle', 'Walk', 'Attack1', 'Die'],
   knight: ['Enemy 3', 'Idle', 'Walk', 'Attack1', 'Die'],
   shopkeeper: ['NPC1', 'Idle'],
@@ -72,4 +72,5 @@ if (animals) {
     }
   }
 }
+if (creator) await copyFigures(creator, path.join(target, 'player'));
 console.log(`Copied ${tiles.length} tiles and the sheets of ${Object.keys(SHEETS).join(', ')}`);

@@ -67,11 +67,6 @@
       body { cursor: var(--arrow, default); }
       button, label { cursor: var(--point, pointer); }
       #welcome:has(#create:not([hidden])) #logo { display: none; }
-      #tint {
-        width: 100%; height: 24px; margin: 0; appearance: none; background: linear-gradient(to right,
-          hsl(0 100% 75%), hsl(60 100% 75%), hsl(120 100% 75%), hsl(180 100% 75%),
-          hsl(240 100% 75%), hsl(300 100% 75%), hsl(359 100% 75%));
-      }
       #create {
         --slate: repeating-linear-gradient(0deg, #0002 0 1px, #fff1 1px 2px), #7d817c;
         box-sizing: border-box; position: relative; width: min(760px, 96vw); max-height: 96vh; overflow-y: auto; padding: 18px 32px 16px;
@@ -88,9 +83,21 @@
       #create :is(#left, #gear) { margin-top: 12px; }
       #create { scrollbar-color: #8d6d33 #1a1417; }
       #looks, #abilities { display: grid; gap: 16px; }
-      #looks { justify-items: center; }
-      #looks label { width: min(360px, 100%); display: grid; gap: 8px; font-size: 20px; }
-      #preview { width: 200px; height: 240px; image-rendering: pixelated; background: #7f8a78; border: 3px double var(--gold); }
+      #looks { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px 32px; }
+      #looks h2 { grid-column: 1 / -1; }
+      #figure { display: grid; justify-items: center; align-content: start; gap: 10px; }
+      #parts { display: grid; gap: 10px; }
+      #parts fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
+      #parts legend { padding: 0 0 4px; font-size: 18px; }
+      #parts label { position: relative; }
+      #parts input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+      #parts span { display: block; padding: 3px 12px; font-size: 16px; background: #1a1417cc; border: 1px solid #8d6d33; }
+      #parts .swatch { width: 26px; height: 26px; padding: 0; }
+      #parts input:hover + span { border-color: var(--gold); }
+      #parts input:checked + span { outline: 2px solid var(--gold); outline-offset: 1px; }
+      #parts input:checked + span:not(.swatch) { color: #1c1a16; background: var(--gold); outline: 0; font-weight: 700; }
+      #parts input:focus-visible + span { outline: 3px solid #fff; outline-offset: 1px; }
+      #preview { width: 288px; height: 360px; image-rendering: pixelated; background: #7f8a78; border: 3px double var(--gold); }
       #presets { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
       #create #presets button { min-height: 36px; padding: 4px 16px; font-size: 16px; color: var(--gold); background: #1a1417cc; border: 1px solid #8d6d33; }
       #create #presets button:hover { border-color: var(--gold); }
@@ -350,8 +357,12 @@
       <form id="create" hidden>
         <div id="looks">
           <h2></h2>
-          <canvas id="preview" width="40" height="48" aria-hidden="true"></canvas>
-          <label>Colour <input id="tint" type="range" min="0" max="359" /></label>
+          <div id="figure">
+            <canvas id="preview" width="48" height="60" aria-hidden="true"></canvas>
+            <div><button id="turn-left" type="button">Turn left</button> <button id="turn-right" type="button">Turn right</button></div>
+            <button id="surprise" type="button">Surprise me</button>
+          </div>
+          <div id="parts"></div>
         </div>
         <div id="abilities" hidden>
           <h2>Choose Your Attributes and Skills</h2>

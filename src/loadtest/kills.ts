@@ -80,7 +80,7 @@ for (let i = BOTS; i < ALL; i++) {
   const { x, y } = homes[i]!;
   const place = isGhost(i) ? { bag: add('corpse', 1, {
     x, y, expires: CORPSE_MS.person,
-    corpse: { of: 'person', name: botName(i), tint: 0, direction: 0, owner: i + 1, heir: botName(i), until: null },
+    corpse: { of: 'person', name: botName(i), direction: 0, owner: i + 1, heir: botName(i), until: null },
   }) } : { owner: i + 1 };
   add('bow', 1, { ...place, maker: botName(i) });
   add('gold', 100, place);

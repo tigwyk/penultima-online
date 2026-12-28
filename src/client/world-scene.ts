@@ -3,6 +3,7 @@ import { WEAPONS } from '../shared/combat.ts';
 import { isCraftable, makesOf, recipeOf, recycled } from '../shared/crafting.ts';
 import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place } from '../shared/items.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
+import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
 import { rankOf } from '../shared/materials.ts';
 import { strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
@@ -16,6 +17,7 @@ import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { canReach, canStep, distance, hasLine, stepDuration } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
+import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cutPieces, type Places } from './figures.ts';
 import { GhostPanel } from './ghost-panel.ts';
 import { HealthBars } from './health.ts';
 import { Inventory, type Person, type Resident } from './inventory.ts';
@@ -25,7 +27,6 @@ import { MapView } from './map-view.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
 import { Follower, Walker, type Step } from './walker.ts';
 
-const FRAMES_PER_ROW = 15;
 /** Measured in the pictures, whose frames are `frame` wide and high. */
 interface Figure {
   frame: number;
@@ -46,7 +47,7 @@ const ANIMALS: Partial<Record<Look, Figure>> = {
   bear: { frame: 96, feet: { x: 48, y: 65 }, up: 32, side: 26 },
 };
 const figureOf = (look: Look): Figure => ANIMALS[look] ?? PERSON;
-/** The files of each figure. What one lacks, it shows as walking or striking. One without a death tips over and stays lying. */
+/** The files of each figure; for players, the sheets of every piece. What one lacks, it shows as walking or striking. One without a death tips over and stays lying. */
 const SHEETS = {
   player: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', shoot: 'Attack3', die: 'Die' },
   skeleton: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
@@ -184,7 +185,8 @@ interface Other {
   mover: Follower;
   sprite: Phaser.GameObjects.Sprite;
   look: Look;
-  tint: number;
+  /** Missing for monsters. */
+  looks?: Looks;
   monster?: MonsterKind;
   ghost: boolean;
 }
@@ -216,7 +218,7 @@ export class WorldScene extends Phaser.Scene {
   private readonly working = new Map<number, Direction>();
   /** What lies on the ground in view. */
   private readonly items = new Map<number, GroundItem>();
-  private readonly tint: number;
+  private readonly looks: Looks;
   private early: ServerMessage[] | null = [];
   private epoch = 0;
   private typing = false;
@@ -236,13 +238,13 @@ export class WorldScene extends Phaser.Scene {
 
   constructor(connection: Connection, map: WorldMap, chat: Chat, welcome: Welcome) {
     super('world');
-    const { id, name, tint, x, y, direction } = welcome;
+    const { id, name, looks, x, y, direction } = welcome;
     this.connection = connection;
     this.map = map;
     this.chat = chat;
     this.id = id;
     this.name = name;
-    this.tint = tint;
+    this.looks = looks;
     this.walker = new Walker({ x, y }, direction, (step) => {
       connection.send({ type: 'step', direction: step.direction, run: step.run, epoch: this.epoch });
     }, (tile, towards) => canStep(map, tile, towards));
@@ -256,11 +258,11 @@ export class WorldScene extends Phaser.Scene {
     }
     switch (message.type) {
       case 'enter': {
-        const { id, name, tint, monster, ghost = false, title = null } = message;
+        const { id, name, looks, monster, ghost = false, title = null } = message;
         const look = monster ?? 'player';
         const other: Other = {
-          name, title, look, monster, ghost, tint: monster ? 0xffffff : tintOf(tint),
-          mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look),
+          name, title, look, looks, monster, ghost,
+          mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look, looks),
         };
         this.others.set(id, other);
         this.colour(id);
@@ -487,7 +489,10 @@ export class WorldScene extends Phaser.Scene {
   preload() {
     loadTiles(this, this.map);
     this.load.image('arrow-art', 'placeholder/arrow.png');
+    this.load.image(PEOPLE, PIECES.picture);
+    this.load.json(PEOPLE, PIECES.places);
     for (const [look, sheets] of Object.entries(SHEETS)) {
+      if (look === 'player') continue;
       for (const [sheet, file] of Object.entries(sheets)) {
         this.load.spritesheet(`${look}-${sheet}`, `placeholder/${look}/${file}.png`, {
           frameWidth: figureOf(look as Look).frame, frameHeight: figureOf(look as Look).frame,
@@ -501,7 +506,7 @@ export class WorldScene extends Phaser.Scene {
     buildAtlas(this, this.map);
     this.mapView = new MapView(this, this.map);
     this.createAnimations();
-    this.avatar = this.addFigure('player');
+    this.avatar = this.addFigure('player', this.looks);
     this.addResident('shopkeeper');
     this.addResident('healer');
     this.addResident('banker');
@@ -684,8 +689,13 @@ export class WorldScene extends Phaser.Scene {
   private colour(id: number): void {
     const other = this.others.get(id);
     const ghost = other?.ghost ?? this.ghost;
-    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : ghost ? 0xffffff : other?.tint ?? tintOf(this.tint))
+    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : ghost ? 0xffffff : this.plainColour(other ? other.looks : this.looks))
       .setAlpha(ghost ? GHOST_ALPHA : 1);
+  }
+
+  /** People without art are plain shapes in the colour of their top. All others come in their own colours. */
+  private plainColour(looks?: Looks): number {
+    return looks && !this.drawn.has('player') ? LOOKS.dye[looks.topDye] : 0xffffff;
   }
 
   /** Ghosts see the world in grey. */
@@ -722,7 +732,7 @@ export class WorldScene extends Phaser.Scene {
     const other = this.others.get(id);
     const [from, mover, look] = [this.figure(id), other?.mover ?? this.walker, other?.look ?? 'player'];
     if (!from || !this.drawn.has(look)) return;
-    const sprite = this.addFigure(look).setPosition(from.x, from.y).setDepth(from.depth).setTint(from.tintTopLeft);
+    const sprite = this.addFigure(look, other ? other.looks : this.looks).setPosition(from.x, from.y).setDepth(from.depth).setTint(from.tintTopLeft);
     const fallen = { sprite, look, lies: () => {} };
     this.falling.add(fallen);
     // Not before the arrow that does it has arrived.
@@ -817,8 +827,8 @@ export class WorldScene extends Phaser.Scene {
     const image = corpse && look && this.drawn.has(look)
       ? (this.textures.exists(`${look}-lie`)
         ? this.layDown(this.add.image(at.x, at.y, `${look}-lie`, corpse.direction * FRAMES_PER_ROW), look)
-        : this.add.image(at.x, at.y, `${look}-die`, (corpse.direction + 1) * FRAMES_PER_ROW - 1)
-          .setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)).setTint(look === 'player' ? tintOf(corpse.tint) : 0xffffff).setDepth(at.y - 0.6)
+        : this.addFigure(look, corpse.looks).setPosition(at.x, at.y).setTexture(...this.frameOf(look, 'die', (corpse.direction + 1) * FRAMES_PER_ROW - 1))
+          .setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)).setDepth(at.y - 0.6)
       : this.add.image(
         at.x + ((item.id * 7) % 5 - 2) * 4, at.y + ((item.id * 3) % 5 - 2) * 2, this.textureOf(item),
       ).setDepth(at.y - 0.5);
@@ -894,9 +904,14 @@ export class WorldScene extends Phaser.Scene {
     sprite.play(`${look}-${action}-${mover.direction}`, true);
   }
 
-  private addFigure(look: Look): Phaser.GameObjects.Sprite {
+  /** The texture and frame that show a figure. */
+  private frameOf(look: Look, sheet: Sheet, frame: number): [texture: string, frame: string | number] {
+    return look === 'player' ? [PEOPLE, `${BODY}/${SHEETS.player[sheet as keyof typeof SHEETS.player]}/${frame}`] : [`${look}-${sheet}`, frame];
+  }
+
+  private addFigure(look: Look, looks = looksFrom(0)): Phaser.GameObjects.Sprite {
     return this.drawn.has(look)
-      ? this.add.sprite(0, 0, `${look}-idle`).setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)
+      ? (look === 'player' ? new PersonSprite(this, looks) : this.add.sprite(0, 0, `${look}-idle`)).setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)
       : this.add.sprite(0, 0, 'stand-in').setOrigin(0.5, 1).setScale(figureOf(look).up / PERSON.up);
   }
 
@@ -934,9 +949,10 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private createAnimations() {
+    if (this.textures.exists(PEOPLE) && this.cache.json.exists(PEOPLE)) cutPieces(this, this.cache.json.get(PEOPLE) as Places);
     for (const look of Object.keys(SHEETS) as Look[]) {
       const sheets = Object.keys(SHEETS[look]) as Sheet[];
-      if (!sheets.every((sheet) => this.textures.exists(`${look}-${sheet}`))) continue;
+      if (!sheets.every((sheet) => { const [texture, frame] = this.frameOf(look, sheet, 0); return this.textures.exists(texture) && this.textures.get(texture).has(String(frame)); })) continue;
       this.drawn.add(look);
       for (const action of look === 'player' ? [...sheets, 'work' as const] : sheets) {
         let [first, last] = FRAMES[action] ?? [0, FRAMES_PER_ROW - 1];
@@ -949,8 +965,9 @@ export class WorldScene extends Phaser.Scene {
         for (let row = 0; row < 8; row++) {
           this.anims.create({
             key: `${look}-${action}-${row}`,
-            frames: this.anims.generateFrameNumbers(`${look}-${action === 'work' ? 'strike' : action}`, {
-              frames: frames.map((frame) => row * FRAMES_PER_ROW + frame),
+            frames: frames.map((each) => {
+              const [key, frame] = this.frameOf(look, action === 'work' ? 'strike' : action, row * FRAMES_PER_ROW + each);
+              return { key, frame };
             }),
             frameRate: action === 'strike' && ANIMALS[look] ? LUNGE.rate : FRAME_RATES[action],
             repeatDelay: action === 'work' ? WORK_PAUSE_MS : 0,
@@ -972,11 +989,6 @@ export class WorldScene extends Phaser.Scene {
     if (this.textures.exists('arrow-art')) this.textures.get('arrow-art').add('flight', 0, x, y, width, height);
     g.destroy();
   }
-}
-
-/** `tint` is a hue in degrees. */
-function tintOf(tint: number): number {
-  return Phaser.Display.Color.HSLToColor(tint / 360, 1, 0.85).color;
 }
 
 function capital(text: string): string {

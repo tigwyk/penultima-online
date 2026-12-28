@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { looksFrom } from '../shared/looks.ts';
 import { MAX_NESTING } from '../shared/items.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { CORPSE_MS, type ItemRecord } from './items.ts';
@@ -101,7 +102,7 @@ test('death moves everything into a corpse at once and loses nothing, also with 
   expect(told(messages, ANN, 'tradeEnded')).toEqual([{ type: 'tradeEnded', reason: 'died' }]);
   expect(told(messages, BOB, 'ghost')).toEqual([{ type: 'ghost', id: ANN, ghost: true }]);
   const [corpse] = w.corpses();
-  expect(corpse).toMatchObject({ x: 128, y: 128, corpse: { of: 'person', name: 'Ann', owner: ANN, until: null } });
+  expect(corpse).toMatchObject({ x: 128, y: 128, corpse: { of: 'person', name: 'Ann', owner: ANN, until: null, looks: looksFrom(5) } });
   expect(told(messages, ANN, 'remains').at(-1)).toMatchObject({ at: { x: 128, y: 128 }, left: CORPSE_MS.person });
   expect([...w.known.values()].filter(({ owner }) => owner === ANN)).toEqual([]);
   expect(inside(w, corpse!.id)).toHaveLength(8 + 1 + 1 + 123);

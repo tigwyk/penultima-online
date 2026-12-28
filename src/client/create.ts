@@ -1,13 +1,15 @@
 import { itemLabel } from '../shared/items.ts';
+import { LOOKS, parseLooks, randomLooks, type Looks } from '../shared/looks.ts';
 import { ATTRIBUTES, SKILLS, type Attribute, type Skill } from '../shared/skills.ts';
 import {
   START_ATTRIBUTES, START_SKILLS, TEMPLATES, gearOf, rebalance, sum, type Choice, type Start, type Template,
 } from '../shared/templates.ts';
+import type { Direction } from '../shared/tiles.ts';
+import { PIECES, cssOf, drawPerson, type Places } from './figures.ts';
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
 const form = $<HTMLFormElement>('#create');
-const tint = $<HTMLInputElement>('#tint');
 const preview = $<HTMLCanvasElement>('#preview');
 const looks = $('#looks');
 const abilities = $('#abilities');
@@ -35,6 +37,39 @@ const SKILL_USES: Record<Skill, string> = {
   carpentry: 'Make bows, arrows, staves and shields of wood.',
   tailoring: 'Make cloth, bandages, bags and leather armour.',
 };
+
+/** What the choices are called on the screen. A colour is shown, and called by its own name. */
+const PART_NAMES = {
+  skin: ['Skin', LOOKS.skin],
+  hair: ['Hair', { bald: 'Bald', short: 'Short', swept: 'Swept back', shoulder: 'Shoulder length', long: 'Long', wild: 'Wild' }],
+  hairColour: ['Hair colour', LOOKS.hairColour],
+  beard: ['Beard', { none: 'None', full: 'Full' }],
+  top: ['Top', { tunic: 'Tunic', shirt: 'Shirt', coat: 'Coat', robe: 'Robe' }],
+  topDye: ['Colour of the top', LOOKS.dye],
+  legs: ['Legs', { trousers: 'Trousers', wide: 'Wide trousers' }],
+  legsDye: ['Colour of the trousers', LOOKS.dye],
+} satisfies { [Part in keyof Looks]: [string, Record<Looks[Part], string | number>] };
+
+for (const [part, [title, options]] of Object.entries(PART_NAMES)) {
+  const set = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = title;
+  set.append(legend, ...Object.entries<string | number>(options).map(([value, shown]) => {
+    const label = document.createElement('label');
+    const input = Object.assign(document.createElement('input'), { type: 'radio', name: part, value });
+    const face = document.createElement('span');
+    if (typeof shown === 'number') {
+      input.ariaLabel = label.title = value;
+      face.className = 'swatch';
+      face.style.background = cssOf(shown);
+    } else {
+      face.textContent = shown;
+    }
+    label.append(input, face);
+    return label;
+  }));
+  $('#parts').append(set);
+}
 
 /** A line that says what a control is for, also to those who cannot see it. */
 function describe(control: HTMLElement, id: string): HTMLElement {
@@ -164,36 +199,70 @@ function fill(start: Start): void {
 function showStep(step: 'looks' | 'abilities'): void {
   looks.hidden = step !== 'looks';
   abilities.hidden = step !== 'abilities';
-  next.textContent = step === 'looks' ? 'Next' : 'Enter';
+  next.textContent = step === 'looks' && asksStart ? 'Next' : 'Enter';
   showSkills();
   form.scrollTop = 0;
-  (step === 'looks' ? tint : attributes[0]!.input).focus();
+  (step === 'looks' ? $<HTMLInputElement>('#parts input:checked') : attributes[0]!.input).focus();
 }
 
-/** The first frame of the character standing still; missing when the art is not installed. */
-const figure = new Image();
-figure.addEventListener('load', drawPreview);
-tint.addEventListener('input', drawPreview);
+/** Whether the character still needs attributes and skills too. */
+let asksStart = true;
+/** Towards the viewer at first. */
+let facing: Direction = 1;
+/** The pieces to draw from; missing when the art is not installed. */
+let pieces: { picture: HTMLImageElement; places: Places } | null = null;
 
-/** Asks what a new character starts as. `present` is the tint of one that is older than this choice. */
+async function loadPieces(): Promise<void> {
+  if (pieces) return;
+  try {
+    const picture = new Image();
+    picture.src = PIECES.picture;
+    const [response] = await Promise.all([fetch(PIECES.places), picture.decode()]);
+    pieces = { picture, places: await response.json() };
+    drawPreview();
+  } catch {
+    // Then the preview is a plain colour, as the world is plain shapes.
+  }
+}
+
+function chosenLooks(): Looks {
+  return parseLooks(Object.fromEntries(new FormData(form)))!;
+}
+
+function showLooks(looks: Looks): void {
+  for (const [part, value] of Object.entries(looks)) $<HTMLInputElement>(`#parts input[name=${part}][value=${value}]`).checked = true;
+  drawPreview();
+}
+
+function turn(by: number): void {
+  facing = ((facing + by + 8) % 8) as Direction;
+  drawPreview();
+}
+
+$('#parts').addEventListener('change', drawPreview);
+$('#turn-left').addEventListener('click', () => turn(1));
+$('#turn-right').addEventListener('click', () => turn(-1));
+$('#surprise').addEventListener('click', () => showLooks(randomLooks()));
+
+/** Asks for the looks of a character, beginning with those it has, and for its start if `start`. */
 export function askChoice(
-  name: string, present: number | null, onChoice: (choice: Choice) => void, onBack: () => void,
+  name: string, { looks: present, start }: { looks: Looks | null; start: boolean }, onChoice: (choice: Choice) => void, onBack: () => void,
 ): void {
-  $('#looks h2').textContent = present === null ? `Create ${name}` : `Welcome back, ${name}`;
-  tint.value = String(present ?? Math.floor(Math.random() * 360));
-  figure.src ||= 'placeholder/player/Idle.png';
+  $('#looks h2').textContent = present === null ? `Create ${name}` : `Welcome back, ${name}. Choose your looks`;
+  asksStart = start;
+  void loadPieces();
   form.hidden = false;
   fill(TEMPLATES.warrior);
+  showLooks(present ?? randomLooks());
   showStep('looks');
-  drawPreview();
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (abilities.hidden) {
+    if (asksStart && abilities.hidden) {
       showStep('abilities');
       return;
     }
     hideChoice();
-    onChoice({ tint: tint.valueAsNumber, template: 'custom', ...chosenStart() });
+    onChoice(asksStart ? { looks: chosenLooks(), template: 'custom', ...chosenStart() } : { looks: chosenLooks() });
   };
   $('#back').onclick = () => {
     if (looks.hidden) showStep('looks');
@@ -205,22 +274,12 @@ export function hideChoice(): void {
   form.hidden = true;
 }
 
-/** Colours the figure as the game does: by multiplying. */
 function drawPreview(): void {
-  const { width, height } = preview;
   const context = preview.getContext('2d')!;
-  const drawFigure = () => context.drawImage(figure, 44, 41, width, height, 0, 0, width, height);
-  const hasFigure = figure.naturalWidth > 0;
-  context.imageSmoothingEnabled = false;
-  context.globalCompositeOperation = 'source-over';
-  context.clearRect(0, 0, width, height);
-  if (hasFigure) {
-    drawFigure();
-    context.globalCompositeOperation = 'multiply';
+  if (pieces) {
+    drawPerson(context, pieces.picture, pieces.places, chosenLooks(), facing, { x: 40, y: 36 });
+    return;
   }
-  context.fillStyle = `hsl(${tint.value} 100% 85%)`;
-  context.fillRect(0, 0, width, height);
-  if (!hasFigure) return;
-  context.globalCompositeOperation = 'destination-in';
-  drawFigure();
+  context.fillStyle = cssOf(LOOKS.dye[chosenLooks().topDye]);
+  context.fillRect(0, 0, preview.width, preview.height);
 }

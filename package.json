@@ -8,6 +8,8 @@
     "server": "node --watch src/server/main.ts --vite",
     "build": "vite build",
     "start": "node src/server/main.ts",
+    "pack": "node scripts/pack.ts",
+    "backup": "node scripts/backup.ts",
     "claim": "node src/server/claim.ts",
     "admin": "node src/server/make-admin.ts",
     "gold": "node src/server/gold.ts",

@@ -4,7 +4,7 @@ import { WebSocket } from 'ws';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { testMap } from '../shared/test-map.ts';
 import type { Account } from './accounts.ts';
-import { startServer, type GameServer } from './server.ts';
+import { startServer, type GameServer, type ServerOptions } from './server.ts';
 import { Simulation } from './simulation.ts';
 import { testCookie, testSession } from './test-sessions.ts';
 import { openWeb, type Web } from './web.ts';
@@ -25,10 +25,10 @@ let web: Web;
 let server: GameServer;
 let simulation: Simulation;
 
-async function start(world: Simulation) {
+async function start(world: Simulation, limits: Pick<ServerOptions, 'maxPlayers' | 'maxPerAddress'> = {}) {
   simulation = world;
   web = await openWeb({ host: '127.0.0.1', port: 0, publicUrl: ORIGIN, folder: null });
-  server = startServer({ web, accounts, simulation, heartbeatMs: 50 });
+  server = startServer({ web, accounts, simulation, heartbeatMs: 50, ...limits });
   web.state = 'running';
 }
 async function stop() {
@@ -225,6 +225,38 @@ test('two characters of one account are never in the world together', async () =
   expect(simulation.everyone()).toHaveLength(1);
   const denied = clients.find((client) => client.count('denied'))!.find('denied');
   expect(denied).toMatchObject({ reason: 'playing', name: simulation.everyone()[0]!.name });
+});
+
+test('a full world lets nobody new in, but whoever is still in it and admins', async () => {
+  await stop();
+  await start(new Simulation({ random: Math.random, map: testMap() }), { maxPlayers: 1 });
+  const ann = await login('Ann');
+  ann.close();
+  await ann.closed;
+  const bob = await login('Bob');
+  await login('Ann'); // she still lingered
+  const cid = await connect('cid');
+  cid.send({ type: 'login', name: 'Cid' });
+  await cid.receive('denied').toMatchObject({ reason: 'crowded' });
+  expect((await cid.closed).code).toBe(1008);
+  changes = { admin: true };
+  await login('Dee');
+  expect(bob.count('welcome')).toBe(1);
+});
+
+test('one network has only so many connections, and gets its place back', async () => {
+  await stop();
+  await start(new Simulation({ random: Math.random, map: testMap() }), { maxPerAddress: 2 });
+  const ann = await login('Ann');
+  await login('Bob');
+  const third = await connect('cid');
+  expect(await third.closed).toEqual({ code: 1008, reason: 'Too many connections from your network' });
+  ann.close();
+  await ann.closed;
+  await expect.poll(async () => {
+    const cid = await connect('cid');
+    return Promise.race([cid.closed.then(() => 'refused'), new Promise((resolve) => { setTimeout(resolve, 100, 'open'); })]);
+  }).toBe('open');
 });
 
 test('an old page is told so before anything else', async () => {

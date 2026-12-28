@@ -17,12 +17,10 @@ export interface ApiOptions {
   game: GameServer;
   sendLink: SendLink;
   inviteOnly: boolean;
-  /** Whether a host such as Railway stands in front and says in X-Real-IP who is asking. */
-  behindProxy: boolean;
 }
 
 /** What the title screen asks for: signing in and out, characters, and leaving for good. */
-export function accountRoutes({ web, accounts, simulation, game, sendLink, inviteOnly, behindProxy }: ApiOptions): Route {
+export function accountRoutes({ web, accounts, simulation, game, sendLink, inviteOnly }: ApiOptions): Route {
   const byEmail = new Limit(LINKS_PER_EMAIL, HOUR_MS);
   const byAddress = new Limit(LINKS_PER_ADDRESS, HOUR_MS);
 
@@ -78,7 +76,7 @@ export function accountRoutes({ web, accounts, simulation, game, sendLink, invit
     else if (action === 'link') {
       const email = cleanEmail(body.email);
       if (!email) reply(response, 400, { error: 'invalid' });
-      else if (!byAddress.allows(addressOf(request)) || !byEmail.allows(email)) reply(response, 429, { error: 'tooOften' });
+      else if (!byAddress.allows(web.addressOf(request)) || !byEmail.allows(email)) reply(response, 429, { error: 'tooOften' });
       else {
         // Answered before anything is looked up, so that nobody can tell which addresses are known.
         reply(response, 200, {});
@@ -105,11 +103,4 @@ export function accountRoutes({ web, accounts, simulation, game, sendLink, invit
     }
     return true;
   };
-
-  /** Everyone in one home network counts as one, also with IPv6. */
-  function addressOf(request: IncomingMessage): string {
-    const real = behindProxy ? request.headers['x-real-ip'] : undefined;
-    const address = (typeof real === 'string' && real) || request.socket.remoteAddress || '';
-    return address.includes(':') ? address.split(':').slice(0, 4).join(':') : address;
-  }
 }

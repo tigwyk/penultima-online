@@ -62,6 +62,7 @@ new Saver(simulation, {
 const web = await openWeb({ host: '127.0.0.1', port: 0, publicUrl: 'http://loadtest', folder: null });
 const accounts = new Accounts(process.argv[2]!);
 startServer({
+  maxPlayers: Infinity, maxPerAddress: Infinity,
   web, accounts, chatLog: new ChatLog(accounts),
   onTick: ({ durationMs, lateMs, bytesSent }) => {
     const duringSnapshot = snapshotSinceTick;

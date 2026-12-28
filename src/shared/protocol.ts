@@ -72,7 +72,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'busy' | 'inside' | 'deep' | 'wo
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting';
 
 /** Why a character cannot be entered or made. */
-export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree';
+export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crowded';
 
 /** Why work did not begin or did not go on. */
 export type Hindrance = 'tool' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'

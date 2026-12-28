@@ -15,6 +15,9 @@ const MESSAGE_BURST = 40;
 const MAX_UNSENT_BYTES = 1024 * 1024;
 /** A connection that leaves this many heartbeats in a row unanswered is dead, for example a lost Wi-Fi. */
 const MAX_MISSED_HEARTBEATS = 3;
+/** Enough for a household with several windows, too few to use up the server from one place. */
+const MAX_PER_ADDRESS = 10;
+const MAX_PLAYERS = 100;
 const HOUR_MS = 60 * 60_000;
 const REPORTS_PER_HOUR = 5;
 /** No trade begins so shortly before a restart. */
@@ -28,6 +31,10 @@ export interface ServerOptions {
   chatLog?: ChatLog;
   simulation: Simulation;
   heartbeatMs?: number;
+  /** How many may play at once. Admins, and characters that are still in the world, always get in. */
+  maxPlayers?: number;
+  /** How many connections one network may have. */
+  maxPerAddress?: number;
   onTick?: (timing: TickTiming) => void;
 }
 
@@ -49,9 +56,10 @@ interface Player {
 
 /** Runs the world and connects players to it. */
 export function startServer({
-  web, accounts, chatLog, simulation, onTick, heartbeatMs = HEARTBEAT_MS,
+  web, accounts, chatLog, simulation, onTick, heartbeatMs = HEARTBEAT_MS, maxPlayers = MAX_PLAYERS, maxPerAddress = MAX_PER_ADDRESS,
 }: ServerOptions) {
   const players = new Map<number, Player>();
+  const connections = new Map<string, number>();
   const reports = new Limit(REPORTS_PER_HOUR, HOUR_MS);
   /** Counts whatever may have ended sessions. */
   let endings = 0;
@@ -100,6 +108,20 @@ export function startServer({
   }
 
   sockets.on('connection', (socket, request) => {
+    const address = web.addressOf(request);
+    const connected = connections.get(address) ?? 0;
+    if (connected >= maxPerAddress) {
+      socket.on('error', () => {});
+      socket.close(CLOSE.invalid, 'Too many connections from your network');
+      setTimeout(() => socket.terminate(), GOODBYE_MS);
+      return;
+    }
+    connections.set(address, connected + 1);
+    socket.on('close', () => {
+      const left = connections.get(address)! - 1;
+      if (left > 0) connections.set(address, left);
+      else connections.delete(address);
+    });
     let id: number | null = null;
     let entering = false;
     let allowance = MESSAGE_BURST;
@@ -145,7 +167,8 @@ export function startServer({
       if (socket.readyState !== WebSocket.OPEN || stopped) return;
       if (!account) return leave(CLOSE.signedOut, 'You are signed out');
       if (account.ban) return leave(CLOSE.banned, 'You are banned');
-      const denied = simulation.whyNotEnter(account.id, name) ?? (account.agreed ? null : { reason: 'agree' as const });
+      const denied = simulation.whyNotEnter(account.id, name) ?? (account.agreed ? null : { reason: 'agree' as const })
+        ?? (players.size < maxPlayers || account.admin || simulation.idOf(name) !== null ? null : { reason: 'crowded' as const });
       if (denied) {
         socket.send(JSON.stringify([{ type: 'denied', ...denied } satisfies ServerMessage]));
         return leave(CLOSE.invalid, 'Denied');
@@ -245,7 +268,7 @@ export function startServer({
     onTick?.({ durationMs: performance.now() - begunAt, lateMs, bytesSent });
     // Aim at the schedule rather than the last tick, so timer delays do not add up.
     ticks = Math.max(ticks + 1, Math.floor((performance.now() - startedAt) / TICK_MS));
-    timer = setTimeout(tick, startedAt + ticks * TICK_MS - performance.now());
+    timer = setTimeout(tick, Math.max(0, startedAt + ticks * TICK_MS - performance.now()));
   };
   tick();
 

@@ -4,7 +4,7 @@ import { LOCAL_DATABASE_URL } from './local-database.ts';
 import { mailer, printLink } from './mail.ts';
 import { startShard } from './start-shard.ts';
 
-const { HOST = '127.0.0.1', PORT = '7770', DATABASE_URL = LOCAL_DATABASE_URL, MAIL_KEY, MAIL_FROM } = process.env;
+const { HOST = '127.0.0.1', PORT = '7770', DATABASE_URL = LOCAL_DATABASE_URL, MAIL_KEY, MAIL_FROM, MAX_PLAYERS } = process.env;
 /** Set by `npm run server`, where the page comes from `npm run dev`. */
 const vite = process.argv.includes('--vite');
 const PUBLIC_URL = process.env.PUBLIC_URL ?? `http://localhost:${vite ? 5173 : PORT}`;
@@ -15,6 +15,8 @@ if (!local && !PUBLIC_URL.startsWith('https://')) throw new Error('PUBLIC_URL mu
 if (local && !['127.0.0.1', '::1'].includes(HOST)) throw new Error(`Others can reach ${HOST}, so set PUBLIC_URL to the address they use`);
 if (!local && !(MAIL_KEY && MAIL_FROM)) throw new Error('Set MAIL_KEY and MAIL_FROM, or nobody can get a link to sign in');
 
+if (MAX_PLAYERS && !/^[1-9]\d*$/.test(MAX_PLAYERS)) throw new Error('MAX_PLAYERS must be a whole number above 0');
+
 const shard = await startShard({
   host: HOST, port: Number(PORT), publicUrl: PUBLIC_URL,
   folder: vite ? null : fileURLToPath(new URL('../../dist', import.meta.url)),
@@ -24,6 +26,7 @@ const shard = await startShard({
   // On this machine nobody needs an invitation, unless one wants to try it.
   inviteOnly: (process.env.INVITE_ONLY ?? String(!local)) === 'true',
   behindProxy: process.env.BEHIND_PROXY === 'true',
+  ...(MAX_PLAYERS && { maxPlayers: Number(MAX_PLAYERS) }),
 });
 console.log(`Shard listening on port ${shard.port}. Play at ${PUBLIC_URL}`);
 

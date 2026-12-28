@@ -435,6 +435,15 @@ test('the page is served, and nothing outside its folder', async () => {
   }
 });
 
+test('whoever comes by another address is sent to the right one, but the host still learns how it goes', async () => {
+  await start({ publicUrl: 'https://game.test' });
+  const get = (path: string) => fetch(`http://127.0.0.1:${shard!.port}${path}`, { redirect: 'manual' });
+  const response = await get('/rules.html?a');
+  expect([response.status, response.headers.get('location')]).toEqual([302, 'https://game.test/rules.html?a']);
+  expect((await get('//evil.test')).headers.get('location')).toBe('https://game.test//evil.test');
+  expect((await get('/health')).status).toBe(200);
+});
+
 test('a second server says that it waits, and takes over when the first stops', async () => {
   const first = await start();
   const port = await new Promise<number>((resolve) => {

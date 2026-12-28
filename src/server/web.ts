@@ -18,13 +18,15 @@ export interface WebOptions {
   publicUrl: string;
   /** What `npm run build` made. Null while Vite serves the page. */
   folder: string | null;
+  /** Whether a host such as Railway stands in front and says in X-Real-IP who is asking. */
+  behindProxy?: boolean;
 }
 
 /** Answers a request, or returns false when there is nothing at that path. */
 export type Route = (request: IncomingMessage, response: ServerResponse, path: string) => Promise<boolean>;
 
 /** Listens at once, so that the host can ask how it is going, and serves the page. The rest follows with `route`. */
-export async function openWeb({ host, port, publicUrl, folder }: WebOptions) {
+export async function openWeb({ host, port, publicUrl, folder, behindProxy = false }: WebOptions) {
   const { origin, protocol } = new URL(publicUrl);
   const secure = protocol === 'https:';
   // Only what was there at the start can be asked for, so no path leads out of the folder.
@@ -48,6 +50,12 @@ export async function openWeb({ host, port, publicUrl, folder }: WebOptions) {
     }),
     port: 0,
     /** Pages that may talk to this server, as in the Origin header. The two names of this machine count as one. */
+    /** Where a request comes from. Everyone in one home network counts as one, also with IPv6. */
+    addressOf(request: IncomingMessage): string {
+      const real = behindProxy ? request.headers['x-real-ip'] : undefined;
+      const address = (typeof real === 'string' && real) || request.socket.remoteAddress || '';
+      return address.includes(':') ? address.split(':').slice(0, 4).join(':') : address;
+    },
     origins: [...new Set([origin, origin.replace('//localhost', '//127.0.0.1'), origin.replace('//127.0.0.1', '//localhost')])],
     publicUrl: origin,
     secure,
@@ -70,6 +78,11 @@ export async function openWeb({ host, port, publicUrl, folder }: WebOptions) {
     const path = (request.url ?? '/').split('?')[0]!;
     // Waiting is well: the host must stop the old server before this one can go on.
     if (path === '/health') return reply(response, web.state === 'waiting' || web.state === 'running' ? 200 : 503, { state: web.state });
+    // Signing in works at one address only, so whoever comes by another is sent there.
+    if (secure && request.method === 'GET' && request.headers.host !== new URL(origin).host && !path.startsWith('/api/')) {
+      response.writeHead(302, { Location: origin + request.url }).end();
+      return;
+    }
     const file = files.get(path === '/' ? '/index.html' : path);
     if (file && (request.method === 'GET' || request.method === 'HEAD')) return send(request, response, path, file);
     if (path.startsWith('/api/') && web.state !== 'running') return reply(response, 503, { error: 'restarting' });

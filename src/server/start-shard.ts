@@ -11,15 +11,15 @@ import { openWeb, type WebOptions } from './web.ts';
 
 const FORGET_EVERY_MS = 60 * 60_000;
 
-export interface ShardOptions extends WebOptions, Pick<ApiOptions, 'sendLink' | 'inviteOnly' | 'behindProxy'>,
-  Pick<ServerOptions, 'heartbeatMs' | 'onTick'> {
+export interface ShardOptions extends WebOptions, Pick<ApiOptions, 'sendLink' | 'inviteOnly'>,
+  Pick<ServerOptions, 'heartbeatMs' | 'onTick' | 'maxPlayers' | 'maxPerAddress'> {
   databaseUrl: string;
   map: Ground;
   snapshotMs?: number;
 }
 
 /** A server whose world outlives it. Waits until no other server is running the same shard. */
-export async function startShard({ databaseUrl, map, snapshotMs, heartbeatMs, onTick, ...options }: ShardOptions) {
+export async function startShard({ databaseUrl, map, snapshotMs, heartbeatMs, onTick, maxPlayers, maxPerAddress, ...options }: ShardOptions) {
   const web = await openWeb(options);
   let database: ShardDatabase | undefined;
   let accounts: Accounts | undefined;
@@ -32,7 +32,7 @@ export async function startShard({ databaseUrl, map, snapshotMs, heartbeatMs, on
     const forget = () => people.forgetOld().catch((error: unknown) => console.error('Old records could not be deleted:', error));
     void forget();
     const forgetting = setInterval(forget, FORGET_EVERY_MS);
-    const game = startServer({ web, accounts: people, chatLog, simulation, heartbeatMs, onTick });
+    const game = startServer({ web, accounts: people, chatLog, simulation, heartbeatMs, onTick, maxPlayers, maxPerAddress });
     const saver = new Saver(simulation, world, snapshotMs);
     const { promise: restart, resolve: onRestart } = Promise.withResolvers<void>();
     const forPlayers = accountRoutes({ ...options, web, accounts: people, simulation, game });

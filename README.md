@@ -15,7 +15,7 @@ npm run dev      # then open http://localhost:5173
 
 To sign in, type any email address. On this machine nothing is sent: the link appears where `npm run server` runs.
 
-- Your own admin page: sign in once, then `npm run admin -- <email>` and open `/admin`.
+- Your own admin page: `npm run admin -- <email>`, sign in with that address and open `/admin`.
 - Give a character from before there were accounts to one, with the server stopped: `npm run claim -- "<character>" <email>`
 
 ### As players would get it
@@ -30,8 +30,13 @@ To sign in, type any email address. On this machine nothing is sent: the link ap
 | `MAIL_KEY`, `MAIL_FROM` | Key and sender for [Resend](https://resend.com). Without them links are only printed, which is refused for a public address. |
 | `INVITE_ONLY` | `true` or `false`. Default: `true` for a public address. |
 | `BEHIND_PROXY` | `true` if a host such as Railway says in `X-Real-IP` who is asking. Never set it otherwise. |
+| `MAX_PLAYERS` | How many may play at once. Default: 100. |
 
 `/health` says how the server is doing. A second one waits until the first has stopped.
+
+On Railway (project `penultima-online`): `npm run pack` gathers what the host needs in `.deploy/`, and `npx @railway/cli up .deploy --path-as-root --no-gitignore --service game` uploads it. Announce a restart on the admin page first. `/health` waits until the old server has saved and stopped.
+
+`npm run backup` copies the live world into `backups/` and proves that the copy can be restored. The Windows task "Penultima Online backup" runs it every day at noon through `scripts/daily-backup.ps1`, or as soon as the computer is on again, and shows a message if it fails. Copies older than a month are deleted, as the privacy page promises; do the same with those you keep elsewhere. Keep copies somewhere besides this computer. They hold players' addresses and everything said: never share them.
 
 The purchased art is not in Git; see `maps/README.md` for copying it in. Without it the game shows plain shapes.
 

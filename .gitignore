@@ -1,4 +1,7 @@
 node_modules/
 dist/
+.deploy/
+# Copies of the live world, with addresses and everything said.
+backups/
 # Purchased art: its license forbids sharing the raw files, so never commit it.
 public/placeholder/

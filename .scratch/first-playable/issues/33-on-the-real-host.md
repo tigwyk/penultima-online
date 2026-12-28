@@ -25,14 +25,20 @@ Items marked **[default]** were chosen while splitting the stage. Change them fr
 
 ## Done when
 
-- [ ] Nothing was created or bought without a yes from the user.
+- [x] Nothing was created or bought without a yes from the user.
 - [ ] Over HTTPS at the real address: a link arrives by mail, sign in, play, sign out.
 - [ ] A deployment with someone in the world: announced, saved, back by itself, and no moment with two worlds running.
 - [ ] Killing the process at the host loses at most 30 seconds, and it comes back by itself.
-- [ ] A restored backup starts and holds the world of that day.
+- [x] A restored backup starts and holds the world of that day.
 - [ ] The database cannot be reached from outside, and no secret is in Git, in the page or in a log.
 - [ ] **Human check:** the sellers of the tileset, the animals and the projectiles have answered in writing that their pictures may be served by a public browser game, where anyone can save them. Until then only invited friends play, and the user decides whether that is acceptable.
 
 ## Comments
 
 From building 25 to 32: a planned restart ends with exit code 0, so the host must start the server again whatever the code. Settings are listed in the README.
+
+2026-12-27: live at https://game-production-947f2f3e.up.railway.app, project `penultima-online`, us-west2, Hobby plan. The user signed in by mail and made a character. The database has no public address. The user chose to serve the art before the sellers have answered.
+
+Own domain: penultima.tigwyk.sh, verified at Resend; mail comes from noreply@ there. `PUBLIC_URL` must name it, or signing in is refused. Limits: 10 connections for each network, 100 players (`MAX_PLAYERS`).
+
+Still open: a second place for the backups and a rehearsal of restoring on the host itself, alarm and spending limit, and the checks of a restart and a kill with someone in the world.

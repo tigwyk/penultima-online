@@ -24,6 +24,7 @@ export const DENIALS: Record<Denial, string> = {
   full: 'You already have two characters.',
   playing: 'Your other character is still in the world.',
   agree: 'Agree to the rules first.',
+  crowded: 'The world is full right now. Try again in a few minutes.',
 };
 
 const login = $<HTMLFormElement>('#login');

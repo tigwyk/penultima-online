@@ -17,7 +17,7 @@ const SE = 1 as Direction;
 const NW = 5 as Direction;
 
 const item = (id: number, change: Partial<ItemRecord>): ItemRecord => ({
-  id, kind: 'pickaxe', amount: 1, owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null, ...change,
+  id, kind: 'pickaxe', amount: 1, owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null, material: null, ...change,
 });
 
 /** Ann and Bob at (128, 128), each with a pickaxe and an axe: items 1 and 2, and 3 and 4. Every attempt succeeds. */
@@ -214,7 +214,7 @@ test('attempts fail at a low skill, and failures cost the area nothing', () => {
 test('an area holds 10 to 20, regrows evenly in 20 minutes and never gives more', () => {
   const sizes = new Set<number>();
   for (let x = 0; x < 40; x++) {
-    const resources = new Resources([]);
+    const resources = new Resources([], () => 0);
     const tile = { x: x * AREA_SIZE, y: 9 };
     const empty = (time: number) => {
       let taken = 0;
@@ -234,14 +234,14 @@ test('an area holds 10 to 20, regrows evenly in 20 minutes and never gives more'
 });
 
 test('an area carries on regrowing from what was saved', () => {
-  const before = new Resources([]);
+  const before = new Resources([], () => 0);
   const tile = { x: 5, y: 5 };
   let size = 0;
   while (before.take('tree', tile, 0)) size++;
   const saved = before.takeChanges();
   expect(saved).toHaveLength(1);
   expect(before.takeChanges()).toEqual([]);
-  const after = new Resources(saved);
+  const after = new Resources(saved, () => 0);
   expect(after.has('tree', tile, 0)).toBe(false);
   let regrown = 0;
   while (after.take('tree', tile, REGROW_MS / 2 + 1)) regrown++;

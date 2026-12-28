@@ -43,7 +43,7 @@ const wall = (name: string) =>
   EDGES.map((edge) => ({ image: art(`${name}_${edge}`), type: 'wall', walls: edge }));
 
 /** Props that characters can work at. */
-const STATIONS: Record<string, string> = { 'Misc C8': 'forge', 'Misc C2': 'anvil' };
+const STATIONS: Record<string, string> = { 'Misc C8': 'forge', 'Misc C2': 'anvil', 'Misc B28': 'workbench', 'Misc B60': 'loom' };
 
 /** Add new tiles at the end: a tile's number is its place in this list. */
 const TILES: TileDefinition[] = [
@@ -73,6 +73,7 @@ const TILES: TileDefinition[] = [
     'Chest A1',
   ].flatMap((name) => turned(name, { type: STATIONS[name] ?? 'prop', blocks: true })),
   ...['Misc B39', 'Misc B40'].flatMap((name) => turned(name, { type: 'rug' })),
+  ...turned('Misc B60', { type: STATIONS['Misc B60']!, blocks: true }),
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));
@@ -263,7 +264,7 @@ export function generate(seed: number) {
     });
   };
 
-  // Town: a square with a well, and four buildings around it
+  // Town: a square with a well, and five buildings around it
   fill(123, 123, 133, 133, (x, y) => {
     clear(x, y);
     put('ground', x, y, `Ground H1_${turn(8, x, y)}`);
@@ -279,7 +280,7 @@ export function generate(seed: number) {
   fill(119, 122, 122, 124, dirt);
   props.push(
     [116, 113, 'Misc B7_N'], [118, 113, 'Misc B7_N'], [120, 113, 'Misc B7_N'], [122, 113, 'Misc B7_N'],
-    [115, 116, 'Misc B27_W'], [115, 118, 'Misc A9_S'], [122, 117, 'Misc B28_S'], [122, 118, 'Misc A9_S'],
+    [115, 116, 'Misc B27_W'], [115, 118, 'Misc A9_S'], [122, 117, 'Misc B1_S'], [122, 118, 'Misc A9_S'],
   );
   put('detail', 119, 116, 'Misc B39_N');
 
@@ -290,9 +291,13 @@ export function generate(seed: number) {
     [116, 134, 'Misc B5_S'], [116, 129, 'Misc E1_S'],
   );
 
+  building('workshop', 111, 122, 6, 4, { side: 'S', at: 113 }, 'C');
+  fill(113, 126, 113, 126, dirt);
+  props.push([112, 122, 'Misc B28_S'], [114, 122, 'Misc B60_S'], [116, 122, 'Misc B2_S'], [111, 125, 'Misc A9_S']);
+
   building('healer', 137, 119, 6, 4, { side: 'S', at: 139 }, 'D');
   fill(139, 123, 139, 126, dirt);
-  props.push([138, 119, 'Misc B7_N'], [140, 119, 'Misc B7_N'], [142, 120, 'Chest A1_E'], [142, 122, 'Misc B28_S']);
+  props.push([138, 119, 'Misc B7_N'], [140, 119, 'Misc B7_N'], [142, 120, 'Chest A1_E'], [142, 122, 'Misc B1_S']);
 
   building('shop', 137, 132, 6, 4, { side: 'S', at: 139 }, 'C');
   fill(139, 136, 139, 137, dirt);
@@ -317,6 +322,16 @@ export function generate(seed: number) {
   for (const [x, y] of [[4, 8], [228, 8], [228, 228]] as const) {
     areas.push({ name: 'knight', type: 'monsters', x, y, width: 24, height: 24, limit: 5 });
   }
+  // Harmless animals around the town. Wolves live in the thickest forest and bears at the edge of the world, both out of sight of
+  // everything a newcomer is sent to.
+  for (const [name, limit, x, y, width, height] of [
+    ['chicken', 6, 146, 112, 14, 14], ['chicken', 6, 95, 126, 14, 14],
+    ['sheep', 8, 146, 130, 20, 16], ['sheep', 8, 112, 141, 20, 14],
+    ['boar', 5, 80, 118, 14, 20], ['boar', 5, 144, 150, 18, 18],
+    ['deer', 8, 144, 84, 28, 24], ['deer', 8, 166, 148, 24, 19],
+    ['wolf', 8, 161, 40, 28, 28], ['wolf', 6, 200, 40, 24, 24], ['wolf', 6, 88, 232, 32, 22],
+    ['bear', 4, 230, 48, 24, 24], ['bear', 4, 2, 152, 20, 18], ['bear', 4, 228, 176, 24, 24],
+  ] as const) areas.push({ name, type: 'monsters', x, y, width, height, limit });
 
   const tileLayers = [...layers].map(([name, data], i) => ({
     type: 'tilelayer' as const,

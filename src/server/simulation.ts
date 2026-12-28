@@ -1,26 +1,28 @@
 import { isDeepStrictEqual } from 'node:util';
+import { dexterityCost, pieceOf, placeStruck } from '../shared/armour.ts';
 import {
-  BANDAGE_MS, FISTS, HEAL_TASK, PROTECTION, REGAIN_MS, RESURRECT_TASK, RETURN_HEALTH, STEADY_MS, WEAPONS,
-  damageOf, healed, hitChance, swingMs, teaches, type Weapon,
+  BANDAGE_MS, FISTS, HEAL_TASK, REGAIN_MS, RESURRECT_TASK, RETURN_HEALTH, STEADY_MS, WEAPONS,
+  SHIELDS, blockChance, damageBonus, damageOf, healed, hitChance, protectionOf, swingMs, teaches, type Weapon,
 } from '../shared/combat.ts';
 import {
-  CRAFT_MS, RECIPES, craftChances, isCraftable, lossOf, materialsOf, repairCost, whyNotRepair, type Craftable,
+  CRAFT_MS, craftChances, isCraftable, lossOf, makesOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need,
 } from '../shared/crafting.ts';
-import { GATHER_MS, canWorkOn, useOf } from '../shared/gathering.ts';
+import { GATHER_MS, canWorkOn, useOf, type Source } from '../shared/gathering.ts';
 import {
-  ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf,
+  ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
   type Destination, type ItemKind, type ItemView, type Offer, type Place,
 } from '../shared/items.ts';
-import { MONSTERS } from '../shared/monsters.ts';
+import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
+import { MONSTERS, strideOf } from '../shared/monsters.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
-import { attempt, learn, maxHealth, noSkills, type Attribute, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { attempt, learn, maxHealth, noLocks, noSkills, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
 import { sightOf, type Ground } from '../shared/world-map.ts';
-import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
+import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
-import { Items, type Cause, type GoldRecord, type Item, type ItemRecord } from './items.ts';
+import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
 import { Monsters, lootOf, type Monster } from './monsters.ts';
 import { Resources, type ResourceRecord } from './resources.ts';
 import { SpatialGrid } from './spatial-grid.ts';
@@ -96,8 +98,8 @@ export interface Changes extends World {
 
 /** Something that takes time at a tile. */
 type Job = { target: Point } & (
-  | { type: 'use' | 'repair'; item: number }
-  | { type: 'craft'; kind: Craftable }
+  | { type: 'use' | 'repair' | 'recycle'; item: number }
+  | { type: 'craft'; kind: Craftable; material?: Material }
 );
 
 type TradeCommand = ClientMessage & { type: 'trade' | 'offer' | 'accept' | 'cancel' };
@@ -186,10 +188,14 @@ export interface Character extends Sheet {
   target: Monster | null;
   /** The earliest moment of its next swing or shot, whatever happens until then. */
   swingAt: number;
+  /** When it last swung or shot, from which a slower weapon taken up since counts its own time. */
+  swungAt: number;
   /** When it last struck or was struck. */
   foughtAt: number;
   /** Whether its player knows that there are no arrows. */
   toldNoArrows: boolean;
+  /** Where its player knows of something better than it can take, with what that is. */
+  toldBetter: Set<string>;
   healing: Healing | null;
   /** Who is putting a bandage on it. */
   healer: Character | null;
@@ -204,7 +210,7 @@ type Fighter = Character | Monster;
 
 /** How well something fights at this moment. */
 interface Stance {
-  weapon: Pick<Weapon, 'skill' | 'least' | 'most' | 'range'>;
+  weapon: Weapon;
   /** What it holds, if that is a thing that wears out. */
   item: Item | null;
   /** In tenths of a point. */
@@ -212,6 +218,8 @@ interface Stance {
   tactics: number;
   strength: number;
   dexterity: number;
+  /** What the weapon itself adds to the damage. */
+  bonus?: number;
   /** The share of the damage kept off. */
   armour: number;
 }
@@ -257,13 +265,13 @@ export class Simulation {
   } & Partial<World>) {
     this.timeOffset = time;
     this.items = new Items(items, (item, from, to) => this.announce(item, from, to));
-    this.resources = new Resources(resources);
+    this.resources = new Resources(resources, random);
     this.random = random;
     this.map = map;
     this.sight = sightOf(map);
-    for (const { x, y, z, skills, attributes, ...rest } of characters) {
+    for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.roster.set(rest.name.toLowerCase(), {
-        ...rest, skills: { ...skills }, attributes: { ...attributes }, tile: { x, y, z }, ...atRest(),
+        ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
       });
     }
     this.lastCharacter = characters.reduce((highest, { id }) => Math.max(highest, id), lastCharacter);
@@ -277,7 +285,7 @@ export class Simulation {
       vanish: (monster, died) => {
         for (const character of [...monster.known]) this.lose(character, monster, died);
       },
-      step: (monster, direction) => this.stepMonster(monster, direction),
+      step: (monster, direction, hurried) => this.stepMonster(monster, direction, hurried),
       tellHealth: (monster) => this.tellHealth(monster),
     });
   }
@@ -367,7 +375,7 @@ export class Simulation {
     if (!character) {
       character = {
         id: ++this.lastCharacter, name, account, tint: 0, template: null, skills: noSkills(),
-        attributes: { strength: 0, dexterity: 0, intelligence: 0 },
+        attributes: { strength: 0, dexterity: 0, intelligence: 0 }, locks: noLocks(),
         tile: this.spawnTile(), direction: 2, health: 0, ...atRest(),
       };
       this.roster.set(key, character);
@@ -407,7 +415,7 @@ export class Simulation {
     character.health = maxHealth(attributes);
     this.changed.add(character);
     for (const [kind, amount] of gearOf(skills)) {
-      this.items.create(kind, amount, this.spotIn({ in: 'pack', owner: character.id }), this.time, undefined, { who: character.id, reason: 'start' });
+      this.items.create(kind, amount, this.spotIn({ in: 'pack', owner: character.id }), this.time, {}, { who: character.id, reason: 'start' });
     }
   }
 
@@ -474,14 +482,19 @@ export class Simulation {
     this.queueAction(id, { type: 'work', job: { type: 'use', item, target } });
   }
 
-  /** Queues making something at an anvil. */
-  craft(id: number, kind: Craftable, target: Point): void {
-    this.queueAction(id, { type: 'work', job: { type: 'craft', kind, target } });
+  /** Queues making something at its station. */
+  craft(id: number, kind: Craftable, target: Point, material?: Material): void {
+    this.queueAction(id, { type: 'work', job: { type: 'craft', kind, material, target } });
   }
 
-  /** Queues repairing an item at an anvil. */
+  /** Queues repairing an item at its station. */
   repair(id: number, item: number, target: Point): void {
     this.queueAction(id, { type: 'work', job: { type: 'repair', item, target } });
+  }
+
+  /** Queues turning an item back into some of its material at its station. */
+  recycle(id: number, item: number, target: Point): void {
+    this.queueAction(id, { type: 'work', job: { type: 'recycle', item, target } });
   }
 
   /** Queues buying from the shopkeeper. */
@@ -526,6 +539,15 @@ export class Simulation {
     }
     speaker.speechUntil = until;
     return true;
+  }
+
+  /** Sets what may happen to a skill or attribute, at once. */
+  setLock(id: number, what: Skill | Attribute, lock: Lock): void {
+    const character = this.present.get(id);
+    if (!character) return;
+    character.locks[what] = lock;
+    this.changed.add(character);
+    this.send(character, { type: 'lock', what, lock });
   }
 
   /** Changes whom a character does not hear. */
@@ -600,17 +622,18 @@ export class Simulation {
   useSkill(id: number, skill: Skill, task: Task): boolean {
     const character = this.present.get(id);
     if (!character) return false;
-    const { success, risen } = attempt(character, skill, task, this.random);
-    this.tellRisen(character, risen);
+    const { success, learned } = attempt(character, skill, task, this.random);
+    this.tellLearned(character, learned);
     return success;
   }
 
-  private tellRisen(character: Character, risen: (Skill | Attribute)[]): void {
-    for (const what of risen) {
+  private tellLearned(character: Character, learned: (Skill | Attribute)[]): void {
+    for (const what of learned) {
       this.changed.add(character);
       const value = { ...character.skills, ...character.attributes }[what];
-      this.send(character, { type: 'risen', what, value });
+      this.send(character, { type: 'learned', what, value });
       if (what !== 'strength') continue;
+      character.health = Math.min(character.health, maxHealth(character.attributes)); // it may have fallen
       this.sendLoad(character);
       this.tellHealth(character);
     }
@@ -717,13 +740,14 @@ export class Simulation {
     }
   }
 
-  private stepMonster(monster: Monster, direction: Direction): void {
-    monster.busyUntil = this.now + stepDuration(false);
+  private stepMonster(monster: Monster, direction: Direction, hurried: boolean): void {
+    const run = hurried && strideOf(monster.kind, true) < WALK_MS;
+    monster.busyUntil = this.now + strideOf(monster.kind, run);
     this.monsters.grid.remove(monster);
     monster.tile = { ...neighbour(monster.tile, direction), z: monster.tile.z };
     monster.direction = direction;
     this.monsters.grid.add(monster);
-    const message: ServerMessage = { type: 'step', id: monster.id, direction, run: false, ...monster.tile };
+    const message: ServerMessage = { type: 'step', id: monster.id, direction, run, ...monster.tile };
     for (const other of this.updateWitnesses(monster)) this.send(other, message);
   }
 
@@ -750,8 +774,11 @@ export class Simulation {
   private fight(fighter: Fighter): void {
     const { target } = fighter;
     if (!target || !this.isDue(fighter.swingAt) || target.health === 0) return;
-    const stance = this.stanceOf(fighter);
+    const stance = this.stanceOf(fighter, target);
     const { weapon } = stance;
+    const pace = swingMs(weapon, stance.dexterity, stance.item?.material ?? undefined);
+    const due = Math.max(fighter.swingAt, fighter.swungAt + pace);
+    if (!this.isDue(due)) return;
     const shot = weapon.range > 1;
     if (!this.canStrike(fighter, target, weapon.range)) return;
     if (shot && !isMonster(fighter)) {
@@ -766,15 +793,19 @@ export class Simulation {
       this.sendLoad(fighter);
     }
     const other = this.stanceOf(target);
-    fighter.swingAt = this.now + swingMs(stance.dexterity);
+    // Counted from when it was due, or rounding to ticks would swallow small differences in speed.
+    fighter.swungAt = Math.abs(this.now - due) <= TICK_MS / 2 ? due : this.now;
+    fighter.swingAt = fighter.swungAt + pace;
     const { x, y } = fighter.tile;
     fighter.direction = directionToward(tileToScreen({ x: target.tile.x - x, y: target.tile.y - y })) ?? fighter.direction;
     for (const one of [fighter, target]) if (!isMonster(one)) one.foughtAt = this.now;
 
     const hit = this.random() < hitChance(stance.skill, other.skill);
-    const damage = hit ? Math.min(target.health, damageOf(weapon, stance, other.armour, this.random())) : 0;
+    const shield = isMonster(target) ? undefined : this.wornBy(target).find(({ kind }) => SHIELDS[kind]);
+    const blocked = hit && shield !== undefined && this.random() < blockChance(shield, (target as Character).skills.parrying);
+    const damage = hit && !blocked ? Math.min(target.health, damageOf(weapon, stance, other.armour, this.random())) : 0;
     const message: ServerMessage = {
-      type: 'swing', id: fighter.id, direction: fighter.direction, target: target.id, damage, shot,
+      type: 'swing', id: fighter.id, direction: fighter.direction, target: target.id, damage, shot, blocked,
     };
     const witnesses = new Set([...fighter.known, ...target.known]);
     for (const one of [fighter, target]) if (!isMonster(one)) witnesses.add(one);
@@ -784,15 +815,20 @@ export class Simulation {
       this.changed.add(fighter);
       if (shot && !hit && this.random() < 0.5) this.drop('arrow', 1, target.tile);
       if (weapon.skill && teaches(stance.skill, other.skill)) {
-        this.tellRisen(fighter, learn(fighter, weapon.skill, this.random));
-        this.tellRisen(fighter, learn(fighter, 'tactics', this.random));
+        this.tellLearned(fighter, learn(fighter, weapon.skill, this.random));
+        this.tellLearned(fighter, learn(fighter, 'tactics', this.random));
       }
       // The blow counts, also when the weapon breaks on it.
       if (stance.item && (hit || shot)) this.wearDown(fighter, stance.item, 1);
     }
-    if (!hit) return;
-    if (isMonster(target)) this.wound(target, fighter as Character, damage);
-    else this.hurt(target, damage);
+    if (isMonster(target)) {
+      if (hit) this.wound(target, fighter as Character, damage);
+      return;
+    }
+    if (shield && teaches(target.skills.parrying, stance.skill)) this.tellLearned(target, learn(target, 'parrying', this.random));
+    // The shield has stopped the blow, also when it breaks on it.
+    if (blocked) this.wearDown(target, shield!, 1);
+    else if (hit) this.hurt(target, damage);
   }
 
   private canStrike(fighter: Fighter, target: Fighter, range: number): boolean {
@@ -802,18 +838,20 @@ export class Simulation {
       && hasLine(this.sight, fighter.tile, target.tile);
   }
 
-  private stanceOf(fighter: Fighter): Stance {
+  /** How well it fights, against a certain target where the blow is what matters. */
+  private stanceOf(fighter: Fighter, target?: Fighter): Stance {
     if (isMonster(fighter)) {
       const kind = MONSTERS[fighter.kind];
-      return { ...kind, weapon: { skill: null, least: kind.least, most: kind.most, range: 1 }, item: null };
+      return { ...kind, weapon: { ...FISTS, least: kind.least, most: kind.most }, item: null };
     }
     const worn = this.wornBy(fighter);
     const item = worn.find(({ kind }) => WEAPONS[kind]) ?? null;
     const weapon = item ? WEAPONS[item.kind]! : FISTS;
     const { skills, attributes: { strength, dexterity } } = fighter;
     return {
-      weapon, item, strength, dexterity, tactics: skills.tactics, skill: weapon.skill ? skills[weapon.skill] : 0,
-      armour: worn.reduce((sum, { kind }) => sum + (PROTECTION[kind] ?? 0), 0),
+      weapon, item, strength, dexterity: Math.max(0, dexterity - dexterityCost(worn)), tactics: skills.tactics, skill: weapon.skill ? skills[weapon.skill] : 0,
+      bonus: item ? damageBonus(item, target !== undefined && isMonster(target) && MONSTERS[target.kind].undead, skills) : 0,
+      armour: worn.reduce((sum, one) => sum + protectionOf(one), 0),
     };
   }
 
@@ -832,16 +870,18 @@ export class Simulation {
       of: monster.kind, name: MONSTERS[monster.kind].name, tint: 0, direction: monster.direction,
       owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
     }, { in: 'ground', ...monster.tile }, this.time);
-    for (const { kind, amount, left } of lootOf(monster.kind, this.random)) {
+    for (const { kind, amount, left, material } of lootOf(monster.kind, this.random)) {
       const item = this.items.create(
-        kind, amount, this.spotIn({ in: 'bag', bag: corpse.id }), this.time, undefined, { who: heir.id, reason: 'loot' },
+        kind, amount, this.spotIn({ in: 'bag', bag: corpse.id }), this.time, { material }, { who: heir.id, reason: 'loot' },
       );
       if (left) this.items.setDurability(item, left, item.maximum!);
     }
   }
 
   private hurt(character: Character, damage: number): void {
-    for (const item of this.wornBy(character)) if (PROTECTION[item.kind]) this.wearDown(character, item, 1);
+    const place = placeStruck(this.random());
+    const struck = this.wornBy(character).find((item) => kindOf(item).slot === place);
+    if (struck) this.wearDown(character, struck, 1);
     this.endHealing(character, 'hurt');
     this.setHealth(character, character.health - damage);
     if (character.health === 0) this.die(character);
@@ -954,7 +994,7 @@ export class Simulation {
   /** The bandage is used up here, whatever comes of it. */
   private apply(character: Character, duration: number): void {
     const healing = character.healing!;
-    this.spend(character, 'bandage', 1);
+    this.spend(character, { kind: 'bandage', amount: 1 });
     this.sendLoad(character);
     healing.due = this.now + duration;
     const message: ServerMessage = { type: 'healing', id: character.id, patient: healing.patient.id };
@@ -998,7 +1038,7 @@ export class Simulation {
     this.rest(character);
     const hindrance = this.whyNotWork(character, job);
     if (hindrance) {
-      this.send(character, { type: 'rest', id: character.id, reason: hindrance });
+      this.send(character, { type: 'rest', id: character.id, ...this.explain(job, hindrance) });
       return;
     }
     this.setTarget(character, null);
@@ -1007,40 +1047,68 @@ export class Simulation {
     const duration = job.type === 'use' ? GATHER_MS : CRAFT_MS;
     character.work = { job, due: Math.max(this.now, character.busyUntil) + duration };
     const { x, y } = character.tile;
-    character.direction = directionToward(tileToScreen({ x: target.x - x, y: target.y - y }))!;
+    character.direction = directionToward(tileToScreen({ x: target.x - x, y: target.y - y })) ?? character.direction; // sewing is done where one stands
     this.changed.add(character);
     this.announceWork(character, { type: 'work', id: character.id, direction: character.direction });
   }
 
   private whyNotWork(character: Character, job: Job): Hindrance | null {
     const { target } = job;
-    if (job.type === 'craft') return this.whyNotCraft(character, job.kind, materialsOf(job.kind), target);
+    if (job.type === 'craft') return this.whyNotCraft(character, job.kind, job.material, needsOf(job.kind, job.material), target);
     const item = this.items.get(job.item);
     if (!item || !this.carries(character, item)) return 'tool';
     if (this.isLocked(character, item)) return 'locked';
     if (job.type === 'repair') {
       if (!isCraftable(item.kind)) return 'unrepairable';
-      return whyNotRepair(item)
-        ?? this.whyNotCraft(character, item.kind, [['ingot', repairCost(item.kind).ingots]], target);
+      const { material, amount } = repairCost(item.kind);
+      return whyNotRepair(item) ?? this.whyNotCraft(character, item.kind, item.material, [{ kind: material, amount, material: item.material }], target, item);
+    }
+    if (job.type === 'recycle') {
+      if (!recycled(item)) return 'unrecyclable';
+      if (item.place.in === 'worn') return 'takeoff';
+      const kind = item.kind as Craftable;
+      return this.whyNotAt(character, kind, target) ?? (this.toolFor(character, kind, item) ? null : 'needed');
     }
     const use = useOf(item);
     if (!use) return 'tool';
     if (this.map.workplaceAt(target) !== use.at) return 'target';
     if (!canWorkOn(this.map, character.tile, target)) return 'far';
-    if (use.at === 'forge') return item.amount < use.uses ? 'materials' : null;
+    if (use.at === 'forge') {
+      return character.skills[use.skill] < rankOf(item.material) * 10 ? 'skill' : item.amount < use.uses ? 'materials' : null;
+    }
     if (this.isOverloaded(character)) return 'heavy';
     return this.resources.has(use.at, target, this.time) ? null : 'empty';
   }
 
   private whyNotCraft(
-    character: Character, kind: Craftable, materials: [ItemKind, number][], target: Point,
+    character: Character, kind: Craftable, material: Material | undefined, needs: Need[], target: Point, repaired?: Item,
   ): Hindrance | null {
-    if (this.map.workplaceAt(target) !== 'anvil') return 'target';
-    if (!canWorkOn(this.map, character.tile, target)) return 'far';
-    if (character.skills.blacksmithing < RECIPES[kind].task.from * 10) return 'skill';
-    const enough = materials.every(([material, amount]) =>
-      this.stacksOf(character, material).reduce((sum, stack) => sum + stack.amount, 0) >= amount);
+    const misplaced = this.whyNotAt(character, kind, target);
+    if (misplaced) return misplaced;
+    if (character.skills[recipeOf(kind).skill] < taskOf(kind, material).from * 10) return 'skill';
+    if (!this.toolFor(character, kind, repaired)) return 'needed';
+    const enough = needs.every((need) =>
+      this.stacksFor(character, need).reduce((sum, stack) => sum + stack.amount, 0) >= need.amount);
     return enough ? null : 'materials';
+  }
+
+  private whyNotAt(character: Character, kind: Craftable, target: Point): Hindrance | null {
+    const { station } = recipeOf(kind);
+    if (!station) return null;
+    if (this.map.workplaceAt(target) !== station) return 'target';
+    return canWorkOn(this.map, character.tile, target) ? null : 'far';
+  }
+
+  /** The most worn of the tools that a recipe needs. A tool cannot repair or recycle itself. */
+  private toolFor(character: Character, kind: Craftable, worked?: Item): Item | undefined {
+    return this.stacksOf(character, recipeOf(kind).tool).filter((tool) => tool !== worked)
+      .sort((a, b) => a.durability! - b.durability!)[0];
+  }
+
+  private explain(job: Job, reason: Hindrance): { reason: Hindrance; tool?: ItemKind } {
+    if (reason !== 'needed' || job.type === 'use') return { reason };
+    const kind = job.type === 'craft' ? job.kind : this.items.get(job.item)!.kind as Craftable;
+    return { reason, tool: recipeOf(kind).tool };
   }
 
   /** Makes the next attempt of a working character once it is due. */
@@ -1050,22 +1118,25 @@ export class Simulation {
     const { job } = work;
     // Since the last attempt, things may have been moved or someone else may have taken the rest.
     const hindrance = this.whyNotWork(character, job);
-    if (hindrance) this.rest(character, hindrance);
+    if (hindrance) this.rest(character, this.explain(job, hindrance));
     else if (job.type === 'craft') {
-      this.forge(character, job.kind);
+      this.make(character, job.kind, job.material);
       this.rest(character);
     } else if (job.type === 'repair') {
       this.mend(character, this.items.get(job.item)!);
+      this.rest(character);
+    } else if (job.type === 'recycle') {
+      this.takeApart(character, this.items.get(job.item)!);
       this.rest(character);
     } else {
       work.due += GATHER_MS;
       const { at } = useOf(this.items.get(job.item)!)!;
       this.useOnce(character, this.items.get(job.item)!, job.target);
       // A tool that broke has been reported already.
-      if (!this.items.get(job.item)) this.rest(character, at === 'forge' ? 'materials' : undefined);
+      if (!this.items.get(job.item)) this.rest(character, at === 'forge' ? { reason: 'materials' } : {});
       else {
         const after = this.whyNotWork(character, job);
-        if (after) this.rest(character, after);
+        if (after) this.rest(character, { reason: after });
       }
     }
   }
@@ -1075,38 +1146,68 @@ export class Simulation {
     const use = useOf(item)!;
     const success = this.useSkill(character.id, use.skill, use.task);
     if (use.at === 'forge') {
+      const { material } = item;
       this.items.take(item, success ? use.uses : lossOf(use.uses), this.time);
-      this.send(character, { type: 'made', kind: use.gives, result: success ? 'ordinary' : 'failed' });
-      if (!success) this.sendLoad(character);
-    } else if (success) this.resources.take(use.at, target, this.time);
-    if (success) this.give(character, use.gives, 1);
-    if (use.at !== 'forge') this.wearDown(character, item, 1);
+      this.send(character, { type: 'made', kind: use.gives, material, result: success ? 'ordinary' : 'failed' });
+      if (success) this.give(character, use.gives, 1, { material });
+      else this.sendLoad(character);
+      return;
+    }
+    if (success) this.give(character, use.gives, 1, { material: this.dig(character, use.at, use.skill, target) });
+    this.wearDown(character, item, 1);
+  }
+
+  /** Takes a piece out of a resource area, which had one left, and returns what it turns out to be of. */
+  private dig(character: Character, source: Source, skill: Skill, target: Point): Material | undefined {
+    const { area, holds } = this.resources.take(source, target, this.time)!;
+    if (!holds) return undefined;
+    if (character.skills[skill] >= rankOf(holds) * 10) return this.random() < BETTER_SHARE ? holds : undefined;
+    const find = `${area} ${holds}`;
+    if (!character.toldBetter.has(find)) this.send(character, { type: 'better', material: holds, skill });
+    character.toldBetter.add(find);
+    return undefined;
   }
 
   /** One attempt at a recipe. The materials go and the result comes in the same moment, so no snapshot falls between. */
-  private forge(character: Character, kind: Craftable): void {
+  private make(character: Character, kind: Craftable, material?: Material): void {
+    const { skill } = recipeOf(kind);
+    const tool = this.toolFor(character, kind)!;
     // Before the attempt, which may raise the skill: these are the chances the player saw.
-    const { success, exceptional } = craftChances(character.skills.blacksmithing, kind);
-    const made = this.useSkill(character.id, 'blacksmithing', RECIPES[kind].task);
+    const { success, exceptional } = craftChances(character.skills[skill], kind, material);
+    const made = this.useSkill(character.id, skill, taskOf(kind, material));
     const marked = made && this.random() < exceptional / success;
-    for (const [material, amount] of materialsOf(kind)) {
-      this.spend(character, material, made ? amount : lossOf(amount));
+    for (const need of needsOf(kind, material)) {
+      this.spend(character, { ...need, amount: made ? need.amount : lossOf(need.amount) });
     }
-    this.send(character, { type: 'made', kind, result: !made ? 'failed' : marked ? 'exceptional' : 'ordinary' });
-    if (made) this.give(character, kind, 1, marked ? character.name : undefined);
+    this.send(character, { type: 'made', kind, material, result: !made ? 'failed' : marked ? 'exceptional' : 'ordinary' });
+    if (made) this.give(character, kind, makesOf(kind), { maker: marked ? character.name : undefined, material });
     else this.sendLoad(character);
+    this.wearDown(character, tool, 1);
   }
 
   /** One attempt at a repair, which costs the same either way but takes more off the maximum when it fails. */
   private mend(character: Character, item: Item): void {
     const kind = item.kind as Craftable; // or it would have been refused
-    const { ingots, loss } = repairCost(kind);
-    const success = this.useSkill(character.id, 'blacksmithing', RECIPES[kind].task);
-    this.spend(character, 'ingot', ingots);
+    const { material, amount, loss } = repairCost(kind);
+    const tool = this.toolFor(character, kind, item)!;
+    const success = this.useSkill(character.id, recipeOf(kind).skill, taskOf(kind, item.material));
+    this.spend(character, { kind: material, amount, material: item.material });
     this.sendLoad(character);
     this.send(character, { type: 'repaired', kind, success });
     const maximum = item.maximum! - (success ? loss : 2 * loss);
     this.setDurability(character, item, success ? maximum : item.durability!, maximum);
+    this.wearDown(character, tool, 1);
+  }
+
+  /** The item goes and the material comes in the same moment, as in crafting. Teaches nothing. */
+  private takeApart(character: Character, item: Item): void {
+    const { kind, material } = item;
+    const back = recycled(item)!; // or it would have been refused
+    const tool = this.toolFor(character, kind as Craftable, item)!;
+    this.items.take(item, 1, this.time);
+    this.send(character, { type: 'recycled', kind, material });
+    this.give(character, back.kind, back.amount, { material });
+    this.wearDown(character, tool, 1);
   }
 
   /** Uses an item up a little. Everything that wears items out comes through here. */
@@ -1125,12 +1226,17 @@ export class Simulation {
   }
 
   /** Takes material from the backpack, which must hold enough. */
-  private spend(character: Character, material: ItemKind, amount: number, cause?: Cause): void {
-    for (const stack of this.stacksOf(character, material)) {
-      const taken = Math.min(amount, stack.amount);
+  private spend(character: Character, need: Need, cause?: Cause): void {
+    let left = need.amount;
+    for (const stack of this.stacksFor(character, need)) {
+      const taken = Math.min(left, stack.amount);
       if (taken > 0) this.items.take(stack, taken, this.time, cause);
-      amount -= taken;
+      left -= taken;
     }
+  }
+
+  private stacksFor(character: Character, need: Need): Item[] {
+    return meeting(need, this.stacksOf(character, need.kind));
   }
 
   /** Directly in the backpack, where the player always sees them, and free to be used. */
@@ -1138,14 +1244,14 @@ export class Simulation {
     return this.contentsOf({ in: 'pack', owner: character.id }).filter((item) => item.kind === kind && !this.isLocked(character, item));
   }
 
-  private rest(character: Character, reason?: Hindrance): void {
+  private rest(character: Character, why: { reason?: Hindrance; tool?: ItemKind } = {}): void {
     if (!character.work) return;
     character.work = null;
-    this.announceWork(character, { type: 'rest', id: character.id }, { reason });
+    this.announceWork(character, { type: 'rest', id: character.id }, why);
   }
 
   private announceWork(
-    character: Character, message: ServerMessage & { type: 'work' | 'rest' }, forItself: { reason?: Hindrance } = {},
+    character: Character, message: ServerMessage & { type: 'work' | 'rest' }, forItself: { reason?: Hindrance; tool?: ItemKind } = {},
   ): void {
     this.send(character, { ...message, ...forItself });
     for (const other of character.known) this.send(other, message);
@@ -1157,21 +1263,21 @@ export class Simulation {
   }
 
   /** Puts something new into the backpack, or on the ground at the character's feet when it is full. */
-  private give(character: Character, kind: ItemKind, amount: number, maker?: string, cause?: Cause): void {
+  private give(character: Character, kind: ItemKind, amount: number, make: Make = {}, cause?: Cause): void {
     const pack: Container = { in: 'pack', owner: character.id };
     const contents = this.contentsOf(pack);
-    const stack = contents.find((item) => hasRoomFor(item, kind, amount));
+    const stack = contents.find((item) => hasRoomFor(item, { kind, ...make }, amount));
     if (stack) this.items.grow(stack, amount, this.time, cause);
-    else if (contents.length < MAX_ITEMS) this.items.create(kind, amount, this.spotIn(pack), this.time, maker, cause);
-    else this.drop(kind, amount, character.tile, maker, cause);
+    else if (contents.length < MAX_ITEMS) this.items.create(kind, amount, this.spotIn(pack), this.time, make, cause);
+    else this.drop(kind, amount, character.tile, make, cause);
     this.sendLoad(character);
   }
 
   /** Puts something new on the ground, onto a pile where there is one. */
-  private drop(kind: ItemKind, amount: number, tile: Position, maker?: string, cause?: Cause): void {
-    const pile = [...this.items.at(tile)].find((item) => hasRoomFor(item, kind, amount));
+  private drop(kind: ItemKind, amount: number, tile: Position, make: Make = {}, cause?: Cause): void {
+    const pile = [...this.items.at(tile)].find((item) => hasRoomFor(item, { kind, ...make }, amount));
     if (pile) this.items.grow(pile, amount, this.time, cause);
-    else this.items.create(kind, amount, { in: 'ground', ...tile }, this.time, maker, cause);
+    else this.items.create(kind, amount, { in: 'ground', ...tile }, this.time, make, cause);
   }
 
   /** Gold and goods change hands together, or this returns why neither does. */
@@ -1184,7 +1290,7 @@ export class Simulation {
     let left = price;
     const emptied = purse.filter((stack) => (left -= stack.amount) >= 0).length;
     if (!this.hasRoom(character, kind, amount, emptied)) return 'full';
-    this.spend(character, 'gold', price, { who: character.id, reason: 'purchase' });
+    this.spend(character, { kind: 'gold', amount: price }, { who: character.id, reason: 'purchase' });
     this.give(character, kind, amount);
     this.send(character, { type: 'bought', kind, amount, gold: price });
     return null;
@@ -1201,8 +1307,8 @@ export class Simulation {
     const gold = offer * amount;
     if (!this.hasRoom(character, 'gold', gold, isPart(item, amount) ? 0 : 1)) return 'full';
     this.items.take(item, amount, this.time);
-    this.give(character, 'gold', gold, undefined, { who: character.id, reason: 'sale' });
-    this.send(character, { type: 'sold', kind: item.kind, amount, gold });
+    this.give(character, 'gold', gold, {}, { who: character.id, reason: 'sale' });
+    this.send(character, { type: 'sold', kind: item.kind, material: item.material, amount, gold });
     return null;
   }
 
@@ -1214,7 +1320,7 @@ export class Simulation {
   /** Whether `give` would find room in the backpack, once so many items have left it. */
   private hasRoom(character: Character, kind: ItemKind, amount: number, leaving: number): boolean {
     const contents = this.contentsOf({ in: 'pack', owner: character.id });
-    return amount <= MAX_STACK && (contents.length - leaving < MAX_ITEMS || contents.some((item) => hasRoomFor(item, kind, amount)));
+    return amount <= MAX_STACK && (contents.length - leaving < MAX_ITEMS || contents.some((item) => hasRoomFor(item, { kind }, amount)));
   }
 
   /** Asks another character to trade, or says yes to one who asked. */
@@ -1324,8 +1430,7 @@ export class Simulation {
     const arrivals = [];
     for (const [id, amount] of from.offers) {
       const item = this.items.get(id)!;
-      const stack = kindOf(item).stacks
-        ? [...left.keys()].find((other) => other.kind === item.kind && left.get(other)! + amount <= MAX_STACK) : undefined;
+      const stack = [...left.keys()].find((other) => stacksWith(other, item) && left.get(other)! + amount <= MAX_STACK);
       if (stack) left.set(stack, left.get(stack)! + amount);
       else if (room-- <= 0) return null;
       arrivals.push({ item, amount, stack });
@@ -1367,15 +1472,17 @@ export class Simulation {
   }
 
   private countInside(bag: Item): Offer['inside'] {
-    const counts = new Map<ItemKind, number>();
+    const counts = new Map<string, NonNullable<Offer['inside']>[number]>();
     const count = (from: Item) => {
       for (const item of this.items.inBag(from.id)) {
-        counts.set(item.kind, (counts.get(item.kind) ?? 0) + item.amount);
+        const { kind, material, amount } = item;
+        const key = `${kind} ${material}`;
+        counts.set(key, { kind, material, amount: (counts.get(key)?.amount ?? 0) + amount });
         count(item);
       }
     };
     count(bag);
-    return [...counts].map(([kind, amount]) => ({ kind, amount }));
+    return [...counts.values()];
   }
 
   /** Whether an item is offered in a trade, is in a bag that is, or is a bag around something that is. */
@@ -1419,9 +1526,9 @@ export class Simulation {
   private tryMove(character: Character, item: Item, amount: number, to: Destination): Refusal | null {
     if (kindOf(item).fixed) return 'fixed';
     if (this.isLocked(character, item)) return 'locked';
-    const { place, kind } = item;
-    const fits = (other: Item) => other !== item && other.kind === kind && !this.isLocked(character, other)
-      && kindOf(item).stacks && other.amount + amount <= MAX_STACK;
+    const { place } = item;
+    const fits = (other: Item) => other !== item && stacksWith(other, item) && !this.isLocked(character, other)
+      && other.amount + amount <= MAX_STACK;
 
     if (to.in === 'ground') {
       if (!this.map.isOpen(to) || !canReach(this.map, character.tile, to)) return 'far';
@@ -1471,12 +1578,17 @@ export class Simulation {
   private wear(character: Character, item: Item): Refusal | null {
     const { slot, bothHands } = kindOf(item);
     if (!slot) return 'unwearable';
+    if ((pieceOf(item.kind)?.strength ?? 0) > character.attributes.strength) return 'weak';
+    let shield: Item | undefined;
     for (const other of this.items.ownedBy(character.id)) {
       if (other.place.in !== 'worn' || other === item) continue;
       const taken = other.place.slot;
-      if (taken === slot || (bothHands && taken === 'left')
-        || (slot === 'left' && kindOf(other).bothHands)) return 'worn';
+      if (bothHands && taken === 'left') shield = other;
+      else if (taken === slot || (slot === 'left' && kindOf(other).bothHands)) return 'worn';
     }
+    // What needs both hands sends the shield back into the backpack, if there is room.
+    const reason = shield && this.tryMove(character, shield, 1, { in: 'pack', at: null });
+    if (reason) return reason;
     this.items.move(item, item.amount, { in: 'worn', owner: character.id, slot }, this.time);
     return null;
   }
@@ -1618,8 +1730,8 @@ export class Simulation {
     for (let dy = -VIEW_RANGE; dy <= VIEW_RANGE; dy++) {
       for (let dx = -VIEW_RANGE; dx <= VIEW_RANGE; dx++) items.push(...this.items.at({ x: x + dx, y: y + dy }));
     }
-    const { template, skills, attributes } = character;
-    this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes } });
+    const { template, skills, attributes, locks } = character;
+    this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } });
     this.sendLoad(character);
     this.tellHealth(character);
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
@@ -1744,8 +1856,8 @@ function inView(from: Point, to: Point): boolean {
   return Math.max(Math.abs(from.x - to.x), Math.abs(from.y - to.y)) <= VIEW_RANGE;
 }
 
-function hasRoomFor(stack: Item, kind: ItemKind, amount: number): boolean {
-  return stack.kind === kind && kindOf(stack).stacks === true && stack.amount + amount <= MAX_STACK;
+function hasRoomFor(stack: Item, thing: Pick<ItemView, 'kind' | 'material'>, amount: number): boolean {
+  return stacksWith(stack, thing) && stack.amount + amount <= MAX_STACK;
 }
 
 function viewItem({ expires: _, corpse, ...view }: Item): ItemView {
@@ -1776,7 +1888,7 @@ function atRest() {
   return {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
     open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0,
-    monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, foughtAt: -Infinity, toldNoArrows: false,
+    monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
     healing: null, healer: null, muted: new Set<number>(),
   };
 }
@@ -1786,6 +1898,6 @@ function describe({ id, name, tint, direction, tile }: Character): CharacterView
 }
 
 function record(character: Character): CharacterRecord {
-  const { template, skills, attributes, health, account } = character;
-  return { ...describe(character), account, template, health, skills: { ...skills }, attributes: { ...attributes } };
+  const { template, skills, attributes, locks, health, account } = character;
+  return { ...describe(character), account, template, health, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
 }

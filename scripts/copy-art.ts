@@ -1,14 +1,15 @@
 /**
  * Copies the purchased art that the game uses into public/placeholder, which Git ignores.
  *
- * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>"]]
- * Without the second, arrows are drawn in code; without the third, the mouse has the browser's own pointers.
+ * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>" ["<folder of the animals pack>"]]]
+ * Without the second, arrows are drawn in code; without the third, the mouse has the browser's own pointers; without the fourth,
+ * animals are plain shapes.
  */
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { TiledTileset } from '../src/shared/world-map.ts';
 
-const [pack, projectiles, cursors] = process.argv.slice(2);
+const [pack, projectiles, cursors, animals] = process.argv.slice(2);
 if (!pack) throw new Error('Give the folder that contains "Environment" and "Characters"');
 const target = path.join(import.meta.dirname, '../public/placeholder');
 await mkdir(path.join(target, 'tiles'), { recursive: true });
@@ -47,6 +48,27 @@ if (cursors) {
   await mkdir(path.join(target, 'cursors'), { recursive: true });
   for (const [name, file] of Object.entries(CURSORS)) {
     await copyFile(path.join(cursors, 'Content', `${file}.png`), path.join(target, 'cursors', `${name}.png`));
+  }
+}
+/**
+ * The folder and sheets of each animal. Boars and wolves only run: the pack has no walking wolf, and its walking boar always faces
+ * right. So does the dying deer, the chicken vanishes in a cloud and the dead sheep seems to stand, so those three get a picture without a shadow to lay down.
+ */
+const ANIMALS = {
+  chicken: ['Chicken', 'Idle', 'Walk', 'Run', 'Lying'],
+  sheep: ['Sheep', 'Idle', 'Walk', 'Run', 'Lying'],
+  deer: ['Stag', 'Idle', 'Walk', 'Run', 'Lying'],
+  boar: ['Boar', 'Idle', 'Run', 'Attack1', 'Die'],
+  wolf: ['Grey Wolf', 'Idle', 'Run', 'Attack1', 'Die'],
+  bear: ['Grizzly', 'Idle', 'Walk', 'Attack1', 'Die'],
+};
+if (animals) {
+  for (const [who, [folder, ...sheets]] of Object.entries(ANIMALS)) {
+    await mkdir(path.join(target, who), { recursive: true });
+    for (const sheet of sheets) {
+      const file = sheet === 'Lying' ? ['Shadowless', folder!, 'Idle_Shadowless.png'] : ['With shadow', folder!, `${sheet}.png`];
+      await copyFile(path.join(animals, 'Spritesheets', ...file), path.join(target, who, `${sheet}.png`));
+    }
   }
 }
 console.log(`Copied ${tiles.length} tiles and the sheets of ${Object.keys(SHEETS).join(', ')}`);

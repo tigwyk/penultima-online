@@ -1,6 +1,6 @@
 # Penultima Online
 
-A 2D isometric browser MMO inspired by Ultima Online. Terms are in `GLOSSARY.md`, decisions in `docs/adr/`, and work in `.scratch/`.
+A 2D isometric browser MMO inspired by Ultima Online. Terms are in `GLOSSARY.md`, decisions in `docs/adr/`, and work in [the issues](https://github.com/tigwyk/penultima-online/issues). Older work is in `.scratch/`.
 
 ## Running it
 

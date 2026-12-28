@@ -36,7 +36,7 @@ function world(options: Partial<ConstructorParameters<typeof Simulation>[0]> = {
 const ground = (x: number, y: number): Destination => ({ in: 'ground', x, y });
 const PACK: Destination = { in: 'pack', at: null };
 const onGround = (id: number, x: number, y: number, amount = 1, kind: ItemKind = 'gold'): ItemRecord =>
-  ({ id, kind, amount, owner: null, bag: null, slot: null, x, y, z: 0, expires: GROUND_MS, maker: null, durability: null, maximum: null });
+  ({ id, kind, amount, owner: null, bag: null, slot: null, x, y, z: 0, expires: GROUND_MS, maker: null, durability: null, maximum: null, material: null });
 const to = (messages: Outgoing[], id: number) => messages.filter((m) => m.to === id).map((m) => m.message);
 const refusals = (messages: Outgoing[], id: number) =>
   to(messages, id).flatMap((m) => (m.type === 'refused' ? [m.reason] : []));
@@ -59,7 +59,7 @@ test('a dropped item is seen by others and can be taken by them, but a backpack 
   const first = to(tick(), bob).flatMap((m) => (m.type === 'items' ? m.items : []));
   expect(first.map(({ kind, amount }) => [kind, amount]))
     .toEqual([['gold', 100], ['ore', 50], ['log', 20], ['pickaxe', 1], ['bag', 1], ['bag', 1],
-      ['sword', 1], ['shield', 1], ['bow', 1], ['armour', 1]]);
+      ['sword', 1], ['shield', 1], ['bow', 1], ['chaintunic', 1]]);
   expect(first.every(({ place }) => place.in === 'pack' && place.owner === bob)).toBe(true);
 
   sim.move(ann, 4, 1, { in: 'pack', at: { x: 1, y: 2 } });
@@ -138,7 +138,7 @@ test('refused moves change nothing', () => {
 
 test('stacks and backpacks have limits', () => {
   const full = Array.from({ length: MAX_ITEMS }, (_, i): ItemRecord =>
-    ({ id: i + 1, kind: i ? 'pickaxe' : 'gold', amount: i ? 1 : MAX_STACK - 1, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null }));
+    ({ id: i + 1, kind: i ? 'pickaxe' : 'gold', amount: i ? 1 : MAX_STACK - 1, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null, material: null }));
   const { sim, tick } = world({
     characters: [character(1, 'Ann')],
     items: [...full, onGround(500, 128, 128, 5)],
@@ -222,7 +222,7 @@ test('at most five bags go inside each other, counting those inside the one that
   expect(move(105, { in: 'pack', at: null })).toBeNull();
 });
 
-test('each hand and the body hold one thing, and a bow takes both hands', () => {
+test('each hand and the chest hold one thing, and what takes both hands sends the shield into the backpack', () => {
   const w = world();
   const move = mover(w, w.sim.join('Ann'));
   const worn: Destination = { in: 'worn' };
@@ -230,24 +230,35 @@ test('each hand and the body hold one thing, and a bow takes both hands', () => 
   expect([SWORD, SHIELD, ARMOUR].map((id) => move(id, worn))).toEqual([null, null, null]);
   expect(move(BOW, worn)).toBe('worn');
   expect(move(SWORD, { in: 'pack', at: null })).toBeNull();
-  expect(move(BOW, worn)).toBe('worn'); // the shield is still there
-  expect(move(SHIELD, ground(128, 129))).toBeNull();
-  expect(move(BOW, worn)).toBeNull();
+  expect(move(BOW, worn)).toBeNull(); // and the shield makes way
   expect(move(SHIELD, worn)).toBe('worn');
   expect(w.sim.takeChanges().items.filter(({ slot }) => slot).map(({ kind, slot }) => [kind, slot]).sort())
-    .toEqual([['armour', 'body'], ['bow', 'right']]);
+    .toEqual([['bow', 'right'], ['chaintunic', 'chest']]);
+});
+
+test('a shield that has no room in the backpack stays where it is, and so does the weapon', () => {
+  const thing = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {}): ItemRecord =>
+    ({ id, kind, amount: 1, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null, maker: null, durability: null, maximum: null, material: null, ...change });
+  const sim = new Simulation({
+    random: () => 0.5, map: testMap(), characters: [character(1, 'Ann')],
+    items: [thing(1, 'shield', { slot: 'left' }), thing(2, 'spear'), ...Array.from({ length: MAX_ITEMS - 1 }, (_, i) => thing(3 + i, 'bag'))],
+  });
+  sim.join('Ann');
+  sim.move(1, 2, 1, { in: 'worn' });
+  expect(sim.tick(100).flatMap(({ message }) => (message.type === 'refused' ? [message.reason] : []))).toEqual(['full']);
+  expect(sim.takeChanges().items).toEqual([]);
 });
 
 test('too much weight stops walking until something is dropped', () => {
-  const w = world({ items: [onGround(100, 128, 128, 7, 'ore')] });
+  const w = world({ items: [onGround(100, 128, 128, 14, 'ore')] });
   const ann = w.sim.join('Ann');
   const [bag, ore] = [100 + BAG, 100 + ORE];
   const start = loadOf(w.tick(), ann);
-  expect(start).toEqual({ type: 'load', weight: 20_300, limit: carryLimit(50) });
+  expect(start).toEqual({ type: 'load', weight: 19_280, limit: carryLimit(50) });
   w.sim.move(ann, ore, 50, inBag(bag)); // the weight inside a bag counts, and does not change here
   expect(loadOf(w.tick(), ann)).toEqual(start);
-  w.sim.move(ann, 100, 7, { in: 'bag', id: bag, at: null }); // allowed, although it is too much
-  expect(loadOf(w.tick(), ann)).toMatchObject({ weight: 21_700 });
+  w.sim.move(ann, 100, 14, { in: 'bag', id: bag, at: null }); // allowed, although it is too much
+  expect(loadOf(w.tick(), ann)).toMatchObject({ weight: 22_080 });
   w.sim.step(ann, SE, true, 0);
   expect(to(w.tick(), ann)).toMatchObject([{ type: 'correct', x: 128 }]);
   w.sim.move(ann, 100 + PICKAXE, 1, ground(128, 128));
@@ -255,7 +266,7 @@ test('too much weight stops walking until something is dropped', () => {
   expect(to(w.tick(), ann).filter(({ type }) => type === 'correct')).toEqual([]);
   expect(w.sim.takeChanges().characters).toMatchObject([{ x: 129 }]);
   w.sim.move(ann, bag, 1, ground(129, 128));
-  expect(loadOf(w.tick(), ann)).toMatchObject({ weight: 20_700 - 11_400 - 300 + 0 });
+  expect(loadOf(w.tick(), ann)).toMatchObject({ weight: 21_080 - 12_800 - 300 });
 });
 
 test('a bag out of reach closes, and nothing more can be taken from it', () => {

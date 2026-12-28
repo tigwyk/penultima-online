@@ -12,6 +12,7 @@ import { startServer, type TickTiming } from '../server/server.ts';
 import { Simulation, type Outgoing } from '../server/simulation.ts';
 import { openWeb } from '../server/web.ts';
 import { tilesIn } from '../shared/world-map.ts';
+import { ARMS } from './life.ts';
 
 export interface ShardReport {
   ticks: (TickTiming & { duringSnapshot: boolean })[];
@@ -45,9 +46,21 @@ const sampleHeap = () => {
 const map = await loadMap();
 const open = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile));
 const items = Array.from({ length: Number(process.argv[4]) }, (_, i): ItemRecord => ({
-  id: i + 1, kind: 'gold', amount: 5, owner: null, bag: null, slot: null,
-  ...open[Math.floor(Math.random() * open.length)]!, z: 0, expires: GROUND_MS, maker: null, durability: null, maximum: null,
+  // Feathers, hides and wool for the bots who make things of them, because none of them hunts too.
+  id: i + 1, kind: (['feather', 'hide', 'wool'] as const)[i % 10] ?? 'gold', amount: 5, owner: null, bag: null, slot: null,
+  ...open[Math.floor(Math.random() * open.length)]!, z: 0, expires: GROUND_MS, maker: null, durability: null, maximum: null, material: null,
 }));
+// Worn things for tinkers and tailors, because few wear down while a test lasts, and repairs should be seen in every one.
+for (let i = 5; i < items.length; i += 10) Object.assign(items[i]!, { kind: i % 20 === 5 ? 'pickaxe' : 'leathertunic', amount: 1, durability: 10, maximum: 100 });
+// Weapons for the fighters, who only begin with the simplest of each skill, and armour that they are strong enough for.
+const lairs = map.spawnAreas.filter(({ monster }) => monster === 'skeleton').map((area) => tilesIn(area).filter((tile) => map.isOpen(tile)));
+if (items.length > 0) {
+  for (const tiles of lairs) {
+    for (const kind of [...ARMS, 'ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic'] as const) {
+      for (let i = 0; i < 20; i++) items.push({ ...items[0]!, id: items.length + 1, kind, amount: 1, ...tiles[Math.floor(Math.random() * tiles.length)]! });
+    }
+  }
+}
 const simulation = new SlowSimulation({ random: Math.random, map, items });
 const database = await ShardDatabase.open(process.argv[2]!);
 let saving = false;

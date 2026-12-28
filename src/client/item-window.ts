@@ -14,12 +14,10 @@ export class ItemWindow {
     const header = document.createElement('header');
     const { close, heading } = this;
     this.element.className = 'window';
-    this.element.ariaLabel = title;
-    heading.textContent = title;
     close.type = 'button';
     close.className = 'close';
-    close.ariaLabel = `Close ${title.toLowerCase()}`;
     close.textContent = '✕';
+    this.rename(title);
     close.addEventListener('click', onClose);
     header.append(heading, close);
     this.element.append(header, this.content);
@@ -50,6 +48,12 @@ export class ItemWindow {
       before = innerWidth;
       this.moveTo(Math.max(0, Math.min(innerWidth - offsetWidth, moved)), Math.min(innerHeight - offsetHeight, parseFloat(style.top) || 0));
     }, { signal });
+  }
+
+  rename(title: string): void {
+    this.element.ariaLabel = title;
+    this.heading.textContent = title;
+    this.close.ariaLabel = `Close ${title.toLowerCase()}`;
   }
 
   moveTo(x: number, y: number): void {

@@ -1,3 +1,5 @@
+import { WALK_MS } from './world.ts';
+
 interface KindOfMonster {
   /** As it reads in a sentence. */
   name: string;
@@ -12,19 +14,56 @@ interface KindOfMonster {
   most: number;
   /** The share of the damage that never reaches it. */
   armour: number;
+  /** Silver is made against these. */
+  undead: boolean;
+  /** Whether it attacks whom it sees, only whom it was struck by, or nobody, running away instead. */
+  nature: 'hunts' | 'defends' | 'flees';
+  /** Others of its kind close by join in when it goes after someone. */
+  pack?: boolean;
+  /** For one step while it hunts or flees. */
+  strideMs: number;
 }
 
-/** Everything that lives in spawn areas. */
+const HARMLESS = { tactics: 0, strength: 0, least: 0, most: 0, armour: 0, undead: false, nature: 'flees' } as const;
+
+/** Everything that lives in spawn areas: the monsters, then the animals, which are fought in the same way. */
 export const MONSTERS = {
   skeleton: {
-    name: 'a skeleton', health: 50, skill: 400, tactics: 200, strength: 30, dexterity: 30, least: 3, most: 8, armour: 0,
+    name: 'a skeleton', health: 50, skill: 400, tactics: 200, strength: 30, dexterity: 30, least: 3, most: 8, armour: 0, undead: true,
+    nature: 'hunts', strideMs: WALK_MS,
   },
   knight: {
-    name: 'a skeleton knight', health: 120, skill: 750, tactics: 600, strength: 80, dexterity: 40, least: 6, most: 13, armour: 0.25,
+    name: 'a skeleton knight', health: 120, skill: 750, tactics: 600, strength: 80, dexterity: 40, least: 6, most: 13, armour: 0.25, undead: true,
+    nature: 'hunts', strideMs: WALK_MS,
+  },
+  chicken: { name: 'a chicken', health: 5, skill: 0, dexterity: 30, strideMs: 300, ...HARMLESS },
+  sheep: { name: 'a sheep', health: 20, skill: 0, dexterity: 20, strideMs: 300, ...HARMLESS },
+  deer: { name: 'a deer', health: 25, skill: 200, dexterity: 60, strideMs: 200, ...HARMLESS },
+  boar: {
+    name: 'a boar', health: 40, skill: 300, tactics: 200, strength: 30, dexterity: 30, least: 2, most: 6, armour: 0, undead: false,
+    nature: 'defends', strideMs: 300,
+  },
+  wolf: {
+    name: 'a wolf', health: 35, skill: 400, tactics: 400, strength: 50, dexterity: 60, least: 2, most: 6, armour: 0, undead: false,
+    nature: 'hunts', pack: true, strideMs: 300,
+  },
+  bear: {
+    name: 'a bear', health: 110, skill: 600, tactics: 500, strength: 90, dexterity: 35, least: 6, most: 12, armour: 0, undead: false,
+    nature: 'hunts', strideMs: 500,
   },
 } as const satisfies Record<string, KindOfMonster>;
 export type MonsterKind = keyof typeof MONSTERS;
 
+export function kindOfMonster(kind: MonsterKind): KindOfMonster {
+  return MONSTERS[kind];
+}
+
 export function isMonsterKind(kind: string): kind is MonsterKind {
   return Object.hasOwn(MONSTERS, kind);
+}
+
+/** How long one step takes it. Only what is faster than a walking character runs. */
+export function strideOf(kind: MonsterKind, run: boolean): number {
+  const { strideMs } = MONSTERS[kind];
+  return run ? strideMs : Math.max(WALK_MS, strideMs);
 }

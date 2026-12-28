@@ -1,10 +1,17 @@
 import { expect, test } from 'vitest';
-import { MONSTERS } from '../shared/monsters.ts';
+import { PLACES } from '../shared/armour.ts';
+import { MONSTERS, type MonsterKind } from '../shared/monsters.ts';
+import { offerFor } from '../shared/shop.ts';
+import { maxHealth } from '../shared/skills.ts';
 import { testMap } from '../shared/test-map.ts';
 import type { Direction } from '../shared/tiles.ts';
-import { distance } from '../shared/world.ts';
-import { LEASH, REFILL_MS, beyond, lootOf } from './monsters.ts';
+import { contains, tilesIn } from '../shared/world-map.ts';
+import { WALK_MS, canStep, distance, distancesTo, neighbour } from '../shared/world.ts';
+import type { ItemRecord } from './items.ts';
+import { loadMap } from './load-map.ts';
+import { FRIGHT_MS, LEASH, REFILL_MS, beyond, lootOf } from './monsters.ts';
 import { FIGHT_MS, LINGER_MS, Simulation, TICK_MS, type Outgoing } from './simulation.ts';
+import { character } from './test-people.ts';
 import { ANN, BOB, FOE, dressed, fightWorld, item, lair, told } from './test-fights.ts';
 
 const SWORD = item(1, 'sword', { slot: 'right' });
@@ -94,7 +101,7 @@ test('one that cannot reach its enemy goes home, cannot be hurt on the way, and 
   const blocked = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => [128 + dx, 128 + dy] as [number, number])).filter(([x, y]) => x !== 128 || y !== 128);
   const w = fightWorld({
     people: ['Ann'], items: [item(2, 'bow', { slot: 'right' }), item(3, 'arrow', { amount: 500 })],
-    map: { spawnAreas: [lair(138)], blocked }, change: strong,
+    map: { spawnAreas: [lair(138)], blocked }, // Ann is weak, or lucky arrows would kill it before it is home
   });
   w.do(ANN, { type: 'attack', id: FOE });
   let whole = 0;
@@ -147,31 +154,34 @@ test('whoever leaves in a fight stays in the world and can be hurt, also in the 
   expect(LINGER_MS).toBeGreaterThan(FIGHT_MS);
 });
 
-test('armour and a shield keep off damage and wear out', () => {
+test('armour keeps off damage, and only the piece that is struck wears', () => {
   const struck = (items: Parameters<typeof fightWorld>[0] = {}) => {
     const w = fightWorld({ people: ['Ann'], random: () => 0.3, map: { spawnAreas: [lair(129, 128, 'knight')] }, ...items });
     const swings = told([...w.first, ...w.run(6_000)], ANN, 'swing').filter(({ target, damage }) => target === ANN && damage > 0);
     return { w, hits: swings.length, damage: swings[0]!.damage };
   };
   const bare = struck();
-  const clad = struck({ items: [item(1, 'armour', { slot: 'body' }), item(2, 'shield', { slot: 'left' })] });
-  expect(clad.damage).toBeLessThan(bare.damage * 0.65);
+  const clad = struck({ items: [item(1, 'platetunic', { slot: 'chest' }), item(3, 'plateleggings', { slot: 'legs' }), item(4, 'platehelm', { slot: 'head' })] });
+  expect(clad.damage).toBeLessThan(bare.damage * 0.85);
   expect(clad.w.known.get(1)!.durability).toBe(200 - clad.hits);
-  expect(clad.w.known.get(2)!.durability).toBe(150 - clad.hits);
+  expect([3, 4].map((id) => clad.w.known.get(id)!.durability)).toEqual([null, null]); // as new
 });
 
 /** Fights one monster after another until dead, or until the time is up, and returns what came of it. */
-export function duel(template: 'warrior' | 'archer', monster: 'skeleton' | 'knight') {
+export function duel(template: 'warrior' | 'archer', monster: MonsterKind, count = 1) {
   const { record, items } = dressed(template);
   const w = fightWorld({
     people: ['Ann'], items, change: ([ann]) => { Object.assign(ann!, record); },
-    map: { spawnAreas: [lair(template === 'archer' ? 136 : 130, 128, monster)] },
+    map: { spawnAreas: [lair(template === 'archer' ? 136 : monster === 'boar' ? 129 : 130, 128, monster, count)] },
   });
+  let left = count;
   w.do(ANN, { type: 'attack', id: FOE });
   for (let i = 0; i < 3_000; i++) {
     const messages = w.run();
     if (told(messages, ANN, 'ghost').length > 0) return { won: false, health: 0, ms: w.now };
-    if (told(messages, ANN, 'leave').some(({ died }) => died)) return { won: true, health: w.saved.get(ANN)!.health, ms: w.now };
+    if (!told(messages, ANN, 'leave').some(({ died }) => died)) continue;
+    if (--left === 0) return { won: true, health: w.saved.get(ANN)!.health, ms: w.now };
+    w.do(ANN, { type: 'attack', id: FOE - (count - left) });
   }
   return { won: false, health: w.saved.get(ANN)!.health, ms: w.now };
 }
@@ -194,6 +204,116 @@ test('a new Warrior or Archer usually beats a skeleton and loses to a knight', (
   console.table(report);
 }, 60_000);
 
+test('how a new Warrior and Archer fare against wolves and a bear', () => {
+  const FIGHTS = 200;
+  const report: Record<string, Record<string, string>> = {};
+  const share: Record<string, number> = {};
+  for (const template of ['warrior', 'archer'] as const) {
+    for (const [monster, count] of [['boar', 1], ['wolf', 1], ['wolf', 2], ['wolf', 3], ['bear', 1]] as const) {
+      const won = Array.from({ length: FIGHTS }, () => duel(template, monster, count)).filter((fight) => fight.won).length / FIGHTS;
+      (report[template] ??= {})[`${count} ${monster}`] = `${Math.round(100 * won)}%`;
+      share[`${template} ${count} ${monster}`] = won;
+    }
+  }
+  console.table(report);
+  expect(share['warrior 1 boar']).toBeGreaterThan(0.9);
+  expect(share['warrior 1 wolf']).toBeGreaterThan(0.9);
+  expect(share['warrior 3 wolf']).toBeLessThan(0.5);
+  expect(share['warrior 1 bear']).toBeLessThan(0.2);
+}, 60_000);
+
+test('a boar minds its own business until it is struck', () => {
+  const w = fightWorld({ people: ['Ann'], items: [SWORD], map: { spawnAreas: [lair(129, 128, 'boar')] }, random: () => 0.3 });
+  expect(told(w.run(20_000), ANN, 'swing')).toEqual([]);
+  w.do(ANN, { type: 'attack', id: FOE });
+  expect(told(w.run(6_000), ANN, 'swing').some(({ id, target }) => id === FOE && target === ANN)).toBe(true);
+});
+
+test('a wolf that hunts is joined by the others within 5 tiles, and by no others', () => {
+  // Ann is at 128. The first sees her, the second is close to the first, the third is close only to the second.
+  const w = fightWorld({ people: ['Ann'], map: { spawnAreas: [lair(133, 128, 'wolf'), lair(138, 128, 'wolf'), lair(143, 128, 'wolf')] }, random: () => 0.9 });
+  const came = new Set(told(w.run(1_500), ANN, 'step').filter(({ run }) => run).map(({ id }) => id));
+  expect(came).toEqual(new Set([-1, -2]));
+  const boars = fightWorld({ people: ['Ann'], items: [SWORD], map: { spawnAreas: [lair(129, 128, 'boar'), lair(133, 128, 'boar')] }, random: () => 0.3 });
+  boars.do(ANN, { type: 'attack', id: -1 });
+  expect(told(boars.run(5_000), ANN, 'step').filter(({ id, run }) => id === -2 && run)).toEqual([]);
+});
+
+test('on the real map a struck animal gets away from someone who walks, and goes back to where it lives', async () => {
+  const map = await loadMap();
+  const TRIES = 25;
+  const fromTown = distancesTo(map, map.size, tilesIn(map.spawn).find((tile) => map.isOpen(tile))!);
+  const report: Record<string, Record<string, number>> = {};
+  for (const kind of ['chicken', 'sheep', 'deer'] as const) {
+    const areas = map.spawnAreas.filter(({ monster }) => monster === kind);
+    const gaps: number[] = [];
+    let strayed = 0;
+    for (let i = 0; i < TRIES; i++) {
+      const area = { ...areas[i % areas.length]!, limit: 1 };
+      const open = tilesIn(area).filter(({ x, y }) => fromTown[y * map.size + x]! >= 0);
+      const here = Object.create(map, { spawnAreas: { value: [area] } }) as typeof map;
+      const start = open[Math.floor(Math.random() * open.length)]!;
+      const sim = new Simulation({ random: Math.random, map: here, items: [], characters: [{ ...character(ANN, 'Ann'), ...start }] });
+      sim.join('Ann');
+      let [ann, animal, epoch, now, struckAt] = [start as { x: number; y: number }, null as { x: number; y: number } | null, 0, 0, Infinity];
+      const tick = () => {
+        for (const { message } of sim.tick(now += TICK_MS)) {
+          if (message.type === 'correct') ({ epoch } = message);
+          if (message.type === 'correct') ann = message;
+          if (message.type === 'enter' && message.monster) animal = message;
+          if (message.type === 'leave') animal = null;
+          if (message.type === 'step') animal = message;
+          if (message.type === 'swing' && message.damage > 0) struckAt = Math.min(struckAt, now);
+          if (message.type === 'swing') expect(message.id).toBe(ANN);
+        }
+      };
+      const centre = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+      while (now < 120_000 && now < struckAt + FRIGHT_MS) {
+        const goal: { x: number; y: number } = animal ?? open.reduce((best, tile) => (distance(tile, centre) < distance(best, centre) ? tile : best));
+        const near = { isOpen: (tile: { x: number; y: number }) => distance(tile, goal) < 30 && map.isOpen(tile), wallsAt: () => 0 }; // or it takes too long
+        const way = distancesTo(near, map.size, goal);
+        const left = ({ x, y }: { x: number; y: number }) => (way[y * map.size + x]! < 0 ? Infinity : way[y * map.size + x]!);
+        const next = ([0, 1, 2, 3, 4, 5, 6, 7] as Direction[]).filter((direction) => canStep(map, ann, direction)).sort((a, b) => left(neighbour(ann, a)) - left(neighbour(ann, b)))[0]!;
+        // Close enough, she stands still to strike.
+        if (!animal || distance(ann, animal) > 1) {
+          sim.step(ANN, next, false, epoch);
+          ann = neighbour(ann, next);
+        }
+        if (animal) sim.command(ANN, { type: 'attack', id: FOE });
+        for (let t = 0; t < WALK_MS; t += TICK_MS) tick();
+      }
+      expect(struckAt, kind).toBeLessThan(120_000);
+      sim.stop(ANN);
+      gaps.push(animal ? distance(ann, animal) : 21);
+      for (let t = 0; t < 30_000; t += TICK_MS) tick();
+      if (animal && !contains(area, animal)) strayed++;
+    }
+    gaps.sort((a, b) => a - b);
+    report[kind] = { closest: gaps[0]!, median: gaps[Math.floor(TRIES / 2)]!, caught: gaps.filter((gap) => gap <= 2).length, strayed };
+    expect(gaps[Math.floor(TRIES / 2)], kind).toBeGreaterThan(3);
+    expect(report[kind]!.caught, kind).toBeLessThan(TRIES / 5);
+    expect(strayed, kind).toBe(0);
+  }
+  console.table(report);
+}, 60_000);
+
+test('animals leave hides, wool or feathers and no gold, and only a bear thick hides', () => {
+  const left = (kind: MonsterKind) => {
+    const loot = Array.from({ length: 1_000 }, () => lootOf(kind, Math.random)).flat();
+    const amounts = loot.map(({ amount }) => amount);
+    return [[...new Set(loot.map(({ kind: what, material }) => `${material ?? 'plain'} ${what}`))].join(), Math.min(...amounts), Math.max(...amounts)];
+  };
+  expect((['chicken', 'sheep', 'deer', 'boar', 'wolf', 'bear'] as const).map(left)).toEqual([
+    ['plain feather', 4, 8], ['plain wool', 3, 5], ['plain hide', 4, 6], ['plain hide', 3, 5], ['plain hide', 2, 3], ['thick hide', 6, 8],
+  ]);
+  expect((['feather', 'wool', 'hide'] as const).map((kind) => offerFor({ kind }))).toEqual([null, 1, 2]);
+  // In a real corpse too.
+  const w = fightWorld({ people: ['Ann'], items: [SWORD], change: strong, map: { spawnAreas: [lair(129, 128, 'bear')] } });
+  w.do(ANN, { type: 'attack', id: FOE });
+  for (let i = 0; i < 600 && w.corpses().length === 0; i++) w.run();
+  expect([...w.known.values()].filter(({ kind }) => kind === 'hide')).toMatchObject([{ material: 'thick', bag: w.corpses()[0]!.id }]);
+});
+
 test('loot is what was agreed', () => {
   const sum = (kind: 'skeleton' | 'knight') => Array.from({ length: 3_000 }, () => lootOf(kind, Math.random)).flat();
   for (const [kind, least, most] of [['skeleton', 5, 15], ['knight', 40, 80]] as const) {
@@ -201,4 +321,54 @@ test('loot is what was agreed', () => {
     expect([Math.min(...gold), Math.max(...gold)]).toEqual([least, most]);
   }
   expect(new Set(sum('knight').map(({ kind }) => kind))).toEqual(new Set(['gold', 'ingot', 'sword', 'shield']));
+});
+
+const PLATE = { platetunic: 'chest', plateleggings: 'legs', platesleeves: 'arms', platehelm: 'head', plategloves: 'hands', plategorget: 'neck' } as const;
+const plate = (change: Partial<ItemRecord> = {}) => (Object.keys(PLATE) as (keyof typeof PLATE)[])
+  .map((kind, i) => item(1 + i, kind, { slot: PLATE[kind], ...change }));
+
+test('over thousands of blows the pieces of a suit wear by their shares, and an empty place wears nothing', () => {
+  const w = fightWorld({
+    people: ['Ann'], items: plate({ durability: 9_000, maximum: 9_000 }).filter(({ kind }) => kind !== 'plategloves'),
+    change: ([ann]) => { ann!.attributes.strength = 1_000_000; ann!.health = maxHealth(ann!.attributes); },
+  });
+  let blows = 0;
+  for (let i = 0; i < 100 && blows < 3_000; i++) blows += told(w.run(200_000), ANN, 'swing').filter(({ target, damage }) => target === ANN && damage > 0).length;
+  expect(blows).toBeGreaterThanOrEqual(3_000);
+  for (const { id, kind } of plate()) {
+    if (kind === 'plategloves') continue;
+    const share = PLACES[PLATE[kind as keyof typeof PLATE]] / 100;
+    // Five standard deviations either way.
+    expect(Math.abs(9_000 - w.known.get(id)!.durability! - blows * share), kind).toBeLessThan(5 * Math.sqrt(blows * share * (1 - share)));
+  }
+});
+
+test('armour slows blows, and leaves Dexterity itself alone', () => {
+  const blows = (items: ItemRecord[]) => {
+    const w = fightWorld({
+      people: ['Ann'], items, random: () => 0.99, // nobody ever hits
+      change: ([ann]) => { ann!.attributes.dexterity = 100; },
+    });
+    w.do(ANN, { type: 'attack', id: FOE });
+    const count = told(w.run(300_000), ANN, 'swing').filter(({ id }) => id === ANN).length;
+    expect(w.saved.get(ANN)!.attributes.dexterity).toBe(100);
+    return count;
+  };
+  const [bare, clad] = [blows([]), blows(plate())];
+  expect(clad).toBeLessThan(bare);
+  expect(clad).toBeGreaterThan(bare * 0.9);
+});
+
+test('a piece needs Strength to put on, but what is on stays on', () => {
+  const w = fightWorld({
+    people: ['Ann'], items: [item(1, 'platetunic', { slot: 'chest' }), item(2, 'platehelm'), item(3, 'chaincoif')], map: { spawnAreas: [] },
+    change: ([ann]) => { ann!.attributes.strength = 59; },
+  });
+  const wear = (id: number) => { w.sim.move(ANN, id, 1, { in: 'worn' }); return told(w.run(), ANN, 'refused').map(({ reason }) => reason); };
+  expect(wear(2)).toEqual(['weak']);
+  expect(wear(3)).toEqual([]);
+  expect([1, 2, 3].map((id) => w.known.get(id)!.slot)).toEqual(['chest', null, 'head']);
+  w.sim.move(ANN, 1, 1, { in: 'pack', at: null });
+  w.run();
+  expect(wear(1)).toEqual(['weak']);
 });

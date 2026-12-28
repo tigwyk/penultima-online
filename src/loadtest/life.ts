@@ -1,9 +1,12 @@
-import { RECIPES, isCraftable, materialsOf, repairCost, whyNotRepair, type Craftable } from '../shared/crafting.ts';
-import { canWorkOn } from '../shared/gathering.ts';
-import type { ItemKind, ItemView } from '../shared/items.ts';
+import { pieceOf } from '../shared/armour.ts';
+import { RECIPES, choicesFor, isCraftable, meeting, needsOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need } from '../shared/crafting.ts';
+import { canWorkOn, type Workplace } from '../shared/gathering.ts';
+import { kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
+import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
-import { WEAPONS } from '../shared/combat.ts';
+import { SHIELDS, WEAPONS } from '../shared/combat.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
+import { noSkills, type Skill } from '../shared/skills.ts';
 import type { Point } from '../shared/tiles.ts';
 import { sightOf, type WorldMap } from '../shared/world-map.ts';
 import { canReach, distance, distancesTo, hasLine, type Terrain } from '../shared/world.ts';
@@ -16,27 +19,32 @@ const DIG_MS = 5_500;
 const TRADE_MS = 8_000;
 /** Longest wait for an answer that should come after one attempt. */
 const WORK_MS = 3_000;
-const TOOLS: ItemKind[] = ['pickaxe', 'axe'];
+const TOOLS = ['pickaxe', 'axe', 'hammer', 'tinkertools', 'saw', 'sewingkit'] as const satisfies Ware[];
 /** What fighters keep for themselves. */
-const GEAR: ItemKind[] = ['sword', 'shield', 'bow', 'armour', 'bandage', 'arrow'];
-const WEARS = { worker: [], warrior: ['sword', 'shield', 'armour'], archer: ['bow', 'armour'] } as const satisfies Record<string, ItemKind[]>;
+const GEAR: ItemKind[] = ['buckler', 'woodenshield', 'shield', 'heater', 'bow', 'bandage', 'arrow'];
+/** What fighters fight with. Each has a favourite, which it looks for on the ground. */
+export const ARMS = Object.keys(WEAPONS) as ItemKind[];
+export const MELEE = ARMS.filter((kind) => WEAPONS[kind]!.range === 1);
+export const RANGED = ARMS.filter((kind) => !MELEE.includes(kind));
 /** How far a fighter goes for a monster or a corpse. */
 const HUNT_RANGE = 10;
-/** A little less than a bow can do, because the target moves. */
-const SHOOT_RANGE = WEAPONS.bow!.range - 1;
-const CRAFTS = ['pickaxe', 'axe', 'sword'] as const satisfies Craftable[];
+const CRAFTS = ['dagger', 'mace', 'sword', 'waraxe', 'warhammer', 'rapier', 'katana', 'spear', 'buckler', 'shield', 'heater', 'ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic', 'chaincoif', 'chainleggings', 'chaintunic', 'tinkertools', 'sewingkit', 'saw', 'pickaxe', 'axe', 'arrow', 'staff', 'bow', 'crossbow', 'woodenshield',
+  'cloth', 'bandage', 'bag', 'leathercap', 'leathergloves', 'leathergorget', 'leathersleeves', 'leatherleggings', 'leathertunic', 'studdedgorget', 'studdedgloves', 'studdedsleeves', 'studdedleggings', 'studdedtunic'] as const satisfies Craftable[];
+
+/** Only animals have these. */
+const SPOILS: ItemKind[] = ['hide', 'wool', 'feather'];
 
 /** How often each thing was really done, by all bots together. */
 export type Tally = Record<
-  'taken' | 'dropped' | 'stowed' | 'gathered' | 'smelted' | 'crafted' | 'repaired' | 'bought' | 'sold' | 'traded'
-  | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered', number
-> & { refused: Record<string, number>; tradesEnded: Record<string, number> };
+  'taken' | 'dropped' | 'stowed' | 'gathered' | 'smelted' | 'crafted' | 'tinkered' | 'carved' | 'arrowsMade' | 'sewn' | 'repaired' | 'recycled' | 'bought' | 'sold' | 'traded'
+  | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered', number
+> & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
   return {
-    taken: 0, dropped: 0, stowed: 0, gathered: 0, smelted: 0, crafted: 0, repaired: 0, bought: 0, sold: 0, traded: 0,
+    taken: 0, dropped: 0, stowed: 0, gathered: 0, smelted: 0, crafted: 0, tinkered: 0, carved: 0, arrowsMade: 0, sewn: 0, repaired: 0, recycled: 0, bought: 0, sold: 0, traded: 0, skinned: 0, foundBetter: 0, workedBetter: 0, dressed: 0, blocked: 0, parryingRose: 0,
     struck: 0, shot: 0, killed: 0, looted: 0, healed: 0, died: 0, returned: 0, recovered: 0,
-    refused: {}, tradesEnded: {},
+    foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
 }
 
@@ -46,7 +54,9 @@ export interface Work {
   tally: Tally;
   /** Fighters hunt around their home. Workers, which is the default, only strike back. */
   role?: 'worker' | 'warrior' | 'archer';
-  /** With a partner, it does nothing but exchange suits of armour, over and over. */
+  /** What a fighter likes best. */
+  favourite?: ItemKind;
+  /** With a partner, it does nothing but exchange plate tunics, over and over. */
   partner?: { name: string; asks: boolean };
   /** Where it begins, as if it had just come there. */
   start?: 'home' | 'smithy' | 'shop';
@@ -71,8 +81,10 @@ export function placeAt(map: WorldMap, tile: Point): Place {
 /** Where bots work and shop. The same for all. */
 export interface Town {
   smithy: Place;
+  workshop: Place;
   forge: Point;
-  anvil: Point;
+  /** Where each thing the bots craft is made and repaired. */
+  stations: Map<Workplace, Point>;
   shop: Place;
   healer: Place;
 }
@@ -81,9 +93,12 @@ export function findTown(map: WorldMap): Town {
   const tiles = Array.from({ length: map.size ** 2 }, (_, i) => ({ x: i % map.size, y: Math.floor(i / map.size) }));
   const forge = tiles.find((tile) => map.workplaceAt(tile) === 'forge')!;
   const anvil = tiles.find((tile) => map.workplaceAt(tile) === 'anvil')!;
+  const bench = tiles.find((tile) => map.workplaceAt(tile) === 'workbench')!;
+  const loom = tiles.find((tile) => map.workplaceAt(tile) === 'loom')!;
   const open = tiles.filter((tile) => map.isOpen(tile));
   return {
-    forge, anvil,
+    forge, stations: new Map([['anvil', anvil], ['workbench', bench], ['loom', loom]]),
+    workshop: placeAt(map, open.find((tile) => canWorkOn(map, tile, bench) && canWorkOn(map, tile, loom))!),
     smithy: placeAt(map, open.find((tile) => canWorkOn(map, tile, forge) && canWorkOn(map, tile, anvil))!),
     shop: placeAt(map, open.find((tile) => canReach(map, tile, map.shopkeeper!, SHOP_REACH))!),
     healer: placeAt(map, open.find((tile) => canReach(map, tile, map.healer!, SHOP_REACH))!),
@@ -115,7 +130,7 @@ export class Life {
   /** Corpses it has looked into. */
   private readonly searched = new Set<number>();
   private readonly sight: Terrain;
-  private at: NonNullable<Work['start']>;
+  private at: NonNullable<Work['start']> | 'workshop';
   private id = 0;
   private readonly items = new Map<number, ItemView>();
   private load = { weight: 0, limit: 1 };
@@ -128,6 +143,8 @@ export class Life {
   private digging = false;
   /** On its way to its rock or tree. */
   private toDig = false;
+  private skills = noSkills();
+  private strength = 0;
   private trade: Extract<ServerMessage, { type: 'trade' }> | null = null;
   private tradeLeft = 0;
   private offered = false;
@@ -139,9 +156,10 @@ export class Life {
   private readonly tally: Tally;
   private readonly send: (message: ClientMessage) => void;
   private readonly partner: Work['partner'];
+  readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, role = 'worker', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -153,6 +171,7 @@ export class Life {
     this.partner = partner;
     this.at = start;
     this.role = role;
+    this.favourite = favourite;
     this.sight = sightOf(map);
     if (!partner && role === 'worker') this.dig = this.findDig(name);
   }
@@ -176,11 +195,13 @@ export class Life {
       this.wait = 200;
       if (this.partner.asks && neighbours.has(this.partnerId)) this.send({ type: 'trade', id: this.partnerId });
     } else if (this.remains) this.recover(tile, this.remains);
-    else if (this.dress() || this.fight(tile) || this.loot(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : 500;
+    else if (this.dress() || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : 500;
     else if (Math.random() < 0.2 && this.askSomeone(tile, neighbours)) this.pause(500, 1_000);
     else if (this.at === 'home') this.liveAtHome(tile);
     else if (this.at === 'smithy') {
-      if (!this.smith()) this.travel('shop', this.town.shop);
+      if (!this.smelt() && !this.craft('anvil')) this.travel('workshop', this.town.workshop);
+    } else if (this.at === 'workshop') {
+      if (!this.craft('workbench') && !this.craft('loom')) this.travel('shop', this.town.shop);
     } else if (!this.shop()) {
       this.at = 'home';
       this.goal = this.home;
@@ -205,13 +226,26 @@ export class Life {
       case 'health':
         if (message.id === this.id) ({ health: this.health, maximum: this.maximum } = message);
         break;
+      case 'sheet':
+        this.skills = message.skills;
+        this.strength = message.attributes.strength;
+        break;
+      case 'learned':
+        if (message.what === 'parrying') tally.parryingRose++;
+        if (message.what in this.skills) this.skills[message.what as Skill] = message.value;
+        break;
       case 'target':
         this.target = message.id;
         if (message.id) this.lastTarget = message.id;
         break;
       case 'swing':
-        if (message.id === this.id) tally[message.shot ? 'shot' : 'struck']++;
+        if (message.id === this.id) {
+          tally[message.shot ? 'shot' : 'struck']++;
+          const held = this.worn.find(({ kind }) => WEAPONS[kind]);
+          if (held) tally.foughtWith[held.kind]!++;
+        }
         if (message.target !== this.id) break;
+        if (message.blocked) tally.blocked++;
         this.striker = message.id;
         this.angry = 5_000;
         break;
@@ -258,7 +292,9 @@ export class Life {
         break;
       case 'items':
         for (const item of message.items) {
-          if (this.digging && item.place.in === 'pack' && (item.kind === 'ore' || item.kind === 'log')) tally.gathered++;
+          if (this.digging && item.place.in === 'pack' && (item.kind === 'ore' || item.kind === 'log')) tally[item.material ? 'foundBetter' : 'gathered']++;
+          if (item.place.in === 'worn' && pieceOf(item.kind) && this.items.get(item.id)?.place.in === 'pack') tally.dressed++;
+          if (item.place.in === 'pack' && SPOILS.includes(item.kind) && this.items.get(item.id)?.place.in !== 'pack') tally.skinned++;
           this.items.set(item.id, item);
         }
         break;
@@ -281,10 +317,16 @@ export class Life {
         this.wait = Math.min(this.wait, 200);
         break;
       case 'made':
-        if (message.result !== 'failed') tally[message.kind === 'ingot' ? 'smelted' : 'crafted']++;
+        if (message.material && message.kind !== 'ingot') tally.workedBetter++; // or tried to: at first that mostly fails
+        if (message.result === 'failed') break;
+        tally[message.kind === 'ingot' ? 'smelted' : message.kind === 'arrow' ? 'arrowsMade'
+          : ({ tinkering: 'tinkered', carpentry: 'carved', tailoring: 'sewn', blacksmithing: 'crafted' } as const)[RECIPES[message.kind as Craftable].skill]]++;
         break;
       case 'repaired':
         tally.repaired++;
+        break;
+      case 'recycled':
+        tally.recycled++;
         break;
       case 'bought':
       case 'sold':
@@ -312,7 +354,7 @@ export class Life {
     this.wait = least + Math.random() * (most - least);
   }
 
-  private travel(to: 'smithy' | 'shop', goal: Place): void {
+  private travel(to: 'smithy' | 'workshop' | 'shop', goal: Place): void {
     this.at = to;
     this.goal = goal;
     this.pause(200, 1_000);
@@ -322,11 +364,15 @@ export class Life {
     return [...this.items.values()].filter(({ place }) => place.in === 'pack');
   }
 
-  /** All but one of each tool, which it needs. */
+  private get worn(): ItemView[] {
+    return [...this.items.values()].filter(({ place }) => place.in === 'worn');
+  }
+
+  /** All but one of each tool, which it needs, and the better metals, which it collects. */
   private get goods(): ItemView[] {
-    if (this.role !== 'worker') return this.pack.filter(({ kind }) => !GEAR.includes(kind));
+    if (this.role !== 'worker') return this.pack.filter(({ kind }) => !GEAR.includes(kind) && kind !== this.favourite && !this.isNew(kind));
     const kept = new Set<ItemKind>();
-    return this.pack.filter(({ kind }) => !TOOLS.includes(kind) || kept.size === kept.add(kind).size);
+    return this.pack.filter(({ kind, material }) => !(material && !isCraftable(kind)) && (!(TOOLS as readonly ItemKind[]).includes(kind) || kept.size === kept.add(kind).size));
   }
 
   private seekLife(tile: Point): void {
@@ -352,12 +398,40 @@ export class Life {
   }
 
   private dress(): boolean {
-    const worn = new Set([...this.items.values()].filter(({ place }) => place.in === 'worn').map(({ kind }) => kind));
-    const wanted: readonly ItemKind[] = WEARS[this.role];
-    const item = this.pack.find(({ kind }) => wanted.includes(kind) && !worn.has(kind));
-    if (item) this.send({ type: 'move', id: item.id, amount: 1, to: { in: 'worn' } });
     this.wait = 300;
+    if (this.role === 'worker') return false;
+    const { worn, pack } = this;
+    const held = worn.find(({ kind }) => WEAPONS[kind]);
+    const better = pack.find(({ kind }) => kind === this.favourite) ?? (held ? undefined : pack.find(({ kind }) => WEAPONS[kind]));
+    if (better && held?.kind !== this.favourite) {
+      if (held) this.send({ type: 'move', id: held.id, amount: 1, to: { in: 'pack', at: null } });
+      this.send({ type: 'move', id: better.id, amount: 1, to: { in: 'worn' } });
+      return true;
+    }
+    const free = !(held && kindOf(held).bothHands) && !worn.some(({ kind }) => SHIELDS[kind]);
+    const item = pack.find(({ kind }) => (SHIELDS[kind] && free) || this.isNew(kind));
+    if (item) this.send({ type: 'move', id: item.id, amount: 1, to: { in: 'worn' } });
     return item !== undefined;
+  }
+
+  /** Whether it is armour that it could put on where it wears none. */
+  private isNew(kind: ItemKind): boolean {
+    const piece = pieceOf(kind);
+    return piece !== null && piece.strength <= this.strength && !this.worn.some((other) => kindOf(other).slot === kindOf({ kind }).slot);
+  }
+
+  /** Its favourite weapon, when it has none, or armour, when it sees that close by. */
+  private fetch(tile: Point): boolean {
+    if (this.role === 'worker' || this.at !== 'home') return false;
+    const armed = [...this.worn, ...this.pack].some(({ kind }) => kind === this.favourite);
+    for (const { id, kind, place } of this.items.values()) {
+      if (!this.isNew(kind) && (armed || kind !== this.favourite)) continue;
+      if (place.in !== 'ground' || distance(tile, place) > HUNT_RANGE || !hasLine(this.sight, tile, place)) continue;
+      if (canReach(this.map, tile, place)) this.send({ type: 'move', id, amount: 1, to: { in: 'pack', at: null } });
+      else this.chase = place;
+      return true;
+    }
+    return false;
   }
 
   private fight(tile: Point): boolean {
@@ -369,7 +443,9 @@ export class Life {
     const [id, at] = foe;
     if (this.target !== id) this.send({ type: 'attack', id });
     this.bindUp();
-    if (this.role === 'archer' ? distance(tile, at) > SHOOT_RANGE || !hasLine(this.sight, tile, at) : distance(tile, at) > 1) this.chase = at;
+    const range = Math.max(1, ...this.worn.map(({ kind }) => WEAPONS[kind]?.range ?? 1));
+    // A little closer than a shot can go, because the target moves.
+    if (range > 1 ? distance(tile, at) >= range || !hasLine(this.sight, tile, at) : distance(tile, at) > 1) this.chase = at;
     return true;
   }
 
@@ -421,7 +497,8 @@ export class Life {
       return;
     }
     const item = pick(this.goods);
-    const choice = Math.random();
+    // A good rock is worked until it is empty.
+    const choice = this.pack.some(({ kind, material }) => kind === 'ore' && material) ? 1 : Math.random();
     if (choice < 0.35) this.take(tile);
     else if (choice < 0.6) {
       if (item) this.move(item, { in: 'ground', x: tile.x, y: tile.y }, 'dropped');
@@ -459,34 +536,49 @@ export class Life {
     this.wait = this.still = DIG_MS;
   }
 
-  private smith(): boolean {
-    this.wait = WORK_MS;
-    const have = (kind: ItemKind) => this.pack.filter((item) => item.kind === kind).reduce((sum, { amount }) => sum + amount, 0);
-    const ore = this.pack.find(({ kind, amount }) => kind === 'ore' && amount >= 2);
+  private smelt(): boolean {
+    const ore = this.pack.find(({ kind, amount, material }) => kind === 'ore' && amount >= 2 && this.skills.mining >= rankOf(material) * 10);
     if (ore) {
       this.send({ type: 'use', id: ore.id, ...this.town.forge });
       this.wait = 20_000; // all of it, until the server says that nothing is left
-      return true;
     }
+    return ore !== undefined;
+  }
+
+  private craft(station: Workplace): boolean {
+    this.wait = WORK_MS;
+    const has = (need: Need) => meeting(need, this.pack).reduce((sum, { amount }) => sum + amount, 0) >= need.amount;
+    const here = (kind: Craftable, material?: Material) => [station, station === 'loom' ? null : station].includes(RECIPES[kind].station) && has({ kind: RECIPES[kind].tool, amount: 1, material: 'any' })
+      && this.skills[RECIPES[kind].skill] >= taskOf(kind, material).from * 10;
     const worn = this.pack.find((item) => whyNotRepair(item) === null && isCraftable(item.kind)
-      && have('ingot') >= repairCost(item.kind).ingots);
-    const craft = pick(CRAFTS.filter((kind) => RECIPES[kind].task.from <= 20
-      && materialsOf(kind).every(([material, amount]) => have(material) >= amount)));
-    if (worn) this.send({ type: 'repair', id: worn.id, ...this.town.anvil });
-    else if (craft) this.send({ type: 'craft', kind: craft, ...this.town.anvil });
-    return Boolean(worn || craft);
+      && here(item.kind, item.material) && item.kind !== RECIPES[item.kind].tool
+      && has({ kind: repairCost(item.kind).material, amount: repairCost(item.kind).amount, material: item.material }));
+    const craft = pick([undefined, ...Object.keys(MATERIALS) as Material[]].flatMap((material) => CRAFTS
+      .filter((kind) => (!material || choicesFor(kind).includes(material)) && here(kind, material) && needsOf(kind, material).every(has)).map((kind) => ({ kind, material }))));
+    // No bows, as in the shop. Needs no skill, so it is only done now and then.
+    const old = Math.random() < 0.1 ? this.goods.find((item) => item.kind !== 'bow' && recycled(item) && item.kind !== RECIPES[item.kind as Craftable].tool
+      && [station, station === 'loom' ? null : station].includes(RECIPES[item.kind as Craftable].station) && has({ kind: RECIPES[item.kind as Craftable].tool, amount: 1, material: 'any' })) : undefined;
+    if (worn) this.send({ type: 'repair', id: worn.id, ...this.stationOf(worn.kind as Craftable) });
+    else if (old) this.send({ type: 'recycle', id: old.id, ...this.stationOf(old.kind as Craftable) });
+    else if (craft) this.send({ type: 'craft', ...craft, ...this.stationOf(craft.kind) });
+    return Boolean(worn || old || craft);
+  }
+
+  private stationOf(kind: Craftable): Point {
+    return this.town.stations.get(RECIPES[kind].station ?? 'loom')!;
   }
 
   private shop(): boolean {
     this.pause(300, 800);
     const gold = this.pack.find(({ kind }) => kind === 'gold')?.amount ?? 0;
     if (this.role !== 'worker' && this.supply(gold)) return true;
-    const missing = this.role === 'worker' && TOOLS.find((tool) => !this.pack.some(({ kind }) => kind === tool)) as Ware | undefined | false;
+    const missing = this.role === 'worker' && TOOLS.find((tool) => !this.pack.some(({ kind }) => kind === tool));
     if (missing && gold >= SELLS[missing]) {
       this.send({ type: 'buy', kind: missing, amount: 1 });
       return true;
     }
-    const item = pick(this.goods.filter((good) => offerFor(good) !== null));
+    // No bows and no steelstone, by which the test with kills sees that nothing gets lost.
+    const item = pick(this.goods.filter((good) => good.kind !== 'bow' && good.material !== 'steelstone' && offerFor(good) !== null));
     if (item) {
       this.send({ type: 'sell', id: item.id, amount: item.amount });
       return true;
@@ -524,7 +616,7 @@ export class Life {
     else if (state === 'asked') this.send({ type: 'trade', id });
     else if (state === 'open' && !this.offered) {
       this.offered = true;
-      const item = this.partner ? this.pack.find(({ kind }) => kind === 'armour') : pick(this.goods);
+      const item = this.partner ? this.pack.find(({ kind }) => kind === 'platetunic') : pick(this.goods);
       if (item) this.send({ type: 'offer', id: item.id, amount: someOf(item) });
     } else if (state === 'open' && !yours.accepted) {
       if (!this.partner && Math.random() < 0.15) this.offered = false; // on second thoughts

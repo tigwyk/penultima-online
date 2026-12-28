@@ -13,7 +13,7 @@
     "claim": "node src/server/claim.ts",
     "admin": "node src/server/make-admin.ts",
     "gold": "node src/server/gold.ts",
-    "test": "vitest run",
+    "test": "vitest run --exclude \".claude/**\"",
     "loadtest": "node src/loadtest/main.ts",
     "typecheck": "tsc --noEmit"
   },

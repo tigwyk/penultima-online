@@ -1,10 +1,11 @@
 /**
  * Usage: node src/loadtest/kills.ts [kills, 20 by default]
  * Kills the server again and again while bots move, make, sell, trade, fight, die and loot, each time at
- * a random moment, and checks what was saved. Nothing makes or uses up the bows on the ground or the
- * armour here, so their numbers must never change. Pairs of bots exchange two suits of armour over and
+ * a random moment, and checks what was saved. Nothing uses up the bows on the ground or makes or uses up the
+ * plate tunics here, so their numbers must never change. Pairs of bots exchange two plate tunics over and
  * over: a trade saved half done would leave both with one of them. Each fighter carries a bow with its
- * own name on it, which shows whether a death was saved half done.
+ * own name on it, which shows whether a death was saved half done. No bot can mine, smith or sell steelstone, so
+ * recycling must leave as much of it as before: as ingots or, twice as many, still in the rapiers.
  */
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
@@ -18,6 +19,7 @@ import { loadMap } from '../server/load-map.ts';
 import { createTestDatabase } from '../server/test-database.ts';
 import { character } from '../server/test-people.ts';
 import { createSessions } from '../server/test-sessions.ts';
+import { recycled } from '../shared/crafting.ts';
 import { ITEM_KINDS, type ItemKind } from '../shared/items.ts';
 import { tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
@@ -31,6 +33,9 @@ const BOTS = 140;
 const FIGHTERS = 80;
 const GHOSTS = 20;
 const ALL = BOTS + FIGHTERS;
+/** Of steelstone, for each bot that works. */
+const RAPIERS = 3;
+const PIECES = recycled({ kind: 'rapier' })!.amount;
 /** Much more often than in the game, and each part written slowly, so that most kills hit a half-written snapshot. */
 const SNAPSHOT_MS = 100;
 const PART_SECONDS = 0.03;
@@ -64,11 +69,12 @@ const add = (kind: ItemKind, amount: number, change: Partial<ItemRecord> = {}) =
 const lay = (kind: ItemKind, amount: number, count: number) => {
   for (let i = 0; i < count; i++) add(kind, amount, { ...open[Math.floor(Math.random() * open.length)]!, expires: GROUND_MS });
 };
-for (let i = 0; i < TRADERS; i++) add('armour', 1, { owner: i + 1 });
+for (let i = 0; i < TRADERS; i++) add('platetunic', 1, { owner: i + 1 });
 for (let i = TRADERS; i < BOTS; i++) {
-  for (const [kind, amount] of [['gold', 500], ['pickaxe', 1], ['axe', 1], ['ingot', 30], ['ore', 10], ['log', 10], ['bag', 1]] as const) {
+  for (const [kind, amount] of [['gold', 500], ['pickaxe', 1], ['axe', 1], ['hammer', 1], ['tinkertools', 1], ['saw', 1], ['ingot', 30], ['ore', 10], ['log', 10], ['feather', 20], ['sewingkit', 1], ['hide', 12], ['wool', 6], ['bag', 1]] as const) {
     add(kind, amount, { owner: i + 1 });
   }
+  for (let n = 0; n < RAPIERS; n++) add('rapier', 1, { owner: i + 1, material: 'steelstone' });
 }
 for (let i = BOTS; i < ALL; i++) {
   const { x, y } = homes[i]!;
@@ -112,6 +118,7 @@ try {
   let duringWrite = 0;
   let before = '';
   let exchanged = 0;
+  let recycledSteel = 0;
   const returned = new Set<number>(Array.from({ length: GHOSTS }, (_, i) => ALL - i));
   const died = new Set<number>();
 
@@ -145,10 +152,13 @@ try {
         problems.push(`Kill ${kill}: ${what}: ${JSON.stringify(found)} instead of ${JSON.stringify(expected)}`);
       }
     };
-    const [totals] = await query<{ bow: number; armour: number }>(`
-      SELECT coalesce(sum(amount) FILTER (WHERE kind = 'bow'), 0)::int AS bow,
-        coalesce(sum(amount) FILTER (WHERE kind = 'armour'), 0)::int AS armour FROM items`);
-    check('what must stay the same', totals, { bow: 5_000 + FIGHTERS, armour: TRADERS });
+    const [totals] = await query<{ bow: number; armour: number; steelstone: number }>(`
+      SELECT coalesce(sum(amount) FILTER (WHERE kind = 'bow' AND id <= ${items.length}), 0)::int AS bow,
+        coalesce(sum(amount) FILTER (WHERE kind = 'platetunic'), 0)::int AS armour,
+        coalesce(sum(CASE kind WHEN 'rapier' THEN ${PIECES} ELSE amount END) FILTER (WHERE material = 'steelstone'), 0)::int AS steelstone FROM items`);
+    check('what must stay the same', totals, { bow: 5_000 + FIGHTERS, armour: TRADERS, steelstone: (BOTS - TRADERS) * RAPIERS * PIECES });
+    const [{ recycled: ingots }] = await query<{ recycled: number }>("SELECT coalesce(sum(amount), 0)::int AS recycled FROM items WHERE kind = 'ingot' AND material = 'steelstone'") as [{ recycled: number }];
+    recycledSteel = ingots;
     const [lost] = await query<{ count: number }>(`
       SELECT count(*)::int AS count FROM items i WHERE
         (bag IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items b WHERE b.id = i.bag AND b.kind IN ('bag', 'corpse')))
@@ -161,7 +171,7 @@ try {
     // Whose bow is where: with the living, or in a corpse of the dead and of those who have not come back for it.
     const fates = await query<{ id: number; health: number; owner: number | null; corpse: number | null; bows: number }>(`
       SELECT c.id, c.health, max(i.owner)::int AS owner, max((b.corpse->>'owner')::int)::int AS corpse, count(i.id)::int AS bows
-      FROM characters c LEFT JOIN items i ON i.maker = c.name AND i.kind = 'bow' LEFT JOIN items b ON b.id = i.bag
+      FROM characters c LEFT JOIN items i ON i.maker = c.name AND i.kind = 'bow' AND i.id <= ${items.length} LEFT JOIN items b ON b.id = i.bag
       WHERE c.id > ${BOTS} GROUP BY c.id`);
     check('fighters', fates.length, FIGHTERS);
     for (const { id, health, owner, corpse, bows } of fates) {
@@ -169,7 +179,7 @@ try {
       const right = bows === 1 && (owner === id || corpse === id) && (health === 0 ? corpse === id : owner === id || returned.has(id));
       check(`fighter ${id} with ${health} health, whose bow is with ${owner} or in the corpse of ${corpse}`, right, true);
     }
-    const armour = await query<{ id: number; owner: number }>("SELECT id, owner FROM items WHERE kind = 'armour' ORDER BY id");
+    const armour = await query<{ id: number; owner: number }>("SELECT id, owner FROM items WHERE kind = 'platetunic' ORDER BY id");
     const owners = armour.map(({ owner }) => owner);
     for (let i = 0; i < TRADERS; i += 2) {
       check(`owners of pair ${i / 2 + 1}`, owners.slice(i, i + 2).sort((a, b) => a - b), [i + 1, i + 2]);
@@ -181,6 +191,8 @@ try {
     console.log(`Kill ${kill}: ${problems.length} problems so far; ${existing} gold, trades done: ${tally.traded}; died: ${died.size} fighters; ${duringWrite} hit a write`);
   }
   if (kills > 5 && exchanged < kills / 4) problems.push(`Saved armour changed hands between only ${exchanged} kills`);
+  console.log(`Ingots from recycled rapiers in the end: ${recycledSteel}`);
+  if (kills > 5 && recycledSteel === 0) problems.push('No recycling was saved');
   if (kills > 5 && died.size < 10) problems.push(`Only ${died.size} fighters died`);
 } finally {
   await look.end().catch(() => {});

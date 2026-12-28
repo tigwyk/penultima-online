@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
-import { RECIPES, materialsOf, type Craftable } from '../shared/crafting.ts';
+import { RECIPES, makesOf, materialsOf, recipeOf, recycled, type Craftable } from '../shared/crafting.ts';
 import { ITEM_KINDS, MAX_ITEMS, MAX_STACK, kindOf, newDurability, type ItemKind } from '../shared/items.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
-import { LOTS, SELLS, SHOP_REACH, isWare, offerFor, type Ware } from '../shared/shop.ts';
+import { LOTS, SELLS, SHOP_REACH, isWare, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { testMap } from '../shared/test-map.ts';
 import { EDGE } from '../shared/world.ts';
 import { GROUND_MS, type GoldRecord, type ItemRecord } from './items.ts';
@@ -14,7 +14,7 @@ const KINDS = Object.keys(ITEM_KINDS) as ItemKind[];
 
 const item = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {}): ItemRecord => ({
   id, kind, amount: 1, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null,
-  maker: null, durability: null, maximum: null, ...change,
+  maker: null, durability: null, maximum: null, material: null, ...change,
 });
 
 function world(items: ItemRecord[], map = testMap({ shopkeeper: KEEPER }), random = Math.random) {
@@ -121,15 +121,24 @@ test('a worn thing is worth less and an exceptional one more, but never nothing'
 });
 
 test('there is no way to earn gold from the shop alone', () => {
-  /** The least gold for which the shop provides one, bought or made without ever failing. */
-  const cost = (kind: ItemKind): number => Math.min(
-    isWare(kind) ? SELLS[kind] / (LOTS[kind] ?? 1) : Infinity,
-    kind in RECIPES ? materialsOf(kind as Craftable).reduce((total, [material, amount]) => total + cost(material) * amount, 0) : Infinity,
-    kind === 'ingot' ? 2 * cost('ore') : Infinity,
-  );
+  /** The least gold for which the shop provides one: bought, made without ever failing, or got by recycling something else. */
+  const costs = new Map<ItemKind, number>(KINDS.map((kind) => [kind, isWare(kind) ? SELLS[kind] / (LOTS[kind] ?? 1) : Infinity]));
+  const cost = (kind: ItemKind) => costs.get(kind)!;
+  for (let before = ''; before !== [...costs.values()].join();) {
+    before = [...costs.values()].join();
+    const lower = (kind: ItemKind, to: number) => costs.set(kind, Math.min(cost(kind), to));
+    lower('ingot', 2 * cost('ore'));
+    for (const kind of Object.keys(RECIPES) as Craftable[]) {
+      lower(kind, materialsOf(kind).reduce((total, [material, amount]) => total + cost(material) * amount, 0) / makesOf(kind));
+      const back = recycled({ kind });
+      if (back) lower(back.kind, cost(kind) / back.amount);
+    }
+  }
+  expect([cost('ingot'), cost('log')]).toEqual([15, 20]); // from maces and bows
   for (const kind of KINDS) {
     const best = offerFor({ kind, durability: newDurability(kind, true) });
     if (best !== null) expect(best, kind).toBeLessThan(cost(kind));
+    if (isWare(kind)) expect(2 * (offerFor({ kind }) ?? 0), kind).toBeLessThanOrEqual(SELLS[kind] / (LOTS[kind] ?? 1));
   }
   // And in the world: buy everything it sells, and sell all of it again.
   const { buy, sell, known, count } = world([item(1, 'gold', { amount: 10_000 })]);
@@ -142,10 +151,37 @@ test('there is no way to earn gold from the shop alone', () => {
   }
 });
 
+test('a Smith from before there were hammers can buy one, and so can anyone buy any tool', () => {
+  const { buy, count } = world([item(1, 'gold', { amount: 1_000 })]);
+  for (const tool of new Set<ItemKind>(['pickaxe', 'axe', 'saw', 'sewingkit', ...Object.values(RECIPES).map((recipe) => recipe.tool)])) {
+    expect(buy(tool as Ware), tool).toMatchObject([{ type: 'bought' }]);
+    expect(count(tool)).toBe(1);
+  }
+});
+
+test('arrows are cheaper to make than to buy, and cannot be sold', () => {
+  const made = recipeOf('arrow');
+  const wear = SELLS.saw / kindOf({ kind: 'saw' }).durability!;
+  const forgone = materialsOf('arrow').reduce((total, [kind, amount]) => total + (offerFor({ kind }) ?? 0) * amount, 0);
+  expect(offerFor({ kind: 'arrow' })).toBeNull();
+  // Already for someone who begins with the skill: 50 points are enough never to fail.
+  expect(made.task.sure).toBe(50);
+  expect(forgone + wear).toBeLessThan(priceOf('arrow', makesOf('arrow')) / 2);
+});
+
+test('bandages cost a tailor less than a customer, and the shopkeeper takes none', () => {
+  const wear = SELLS.sewingkit / kindOf({ kind: 'sewingkit' }).durability!;
+  const four = offerFor({ kind: 'wool' })! / makesOf('cloth') + wear / makesOf('cloth') + wear;
+  expect([makesOf('cloth'), makesOf('bandage'), offerFor({ kind: 'bandage' })]).toEqual([2, 4, null]);
+  // Even where every other attempt fails, which costs all of a single piece.
+  expect(4 * four).toBeLessThan(priceOf('bandage', 4));
+});
+
 test('crafting pays more than selling the materials', () => {
-  for (const kind of Object.keys(RECIPES) as Craftable[]) {
+  // The shopkeeper takes neither arrows, feathers nor bandages, nor bags, which may have something in them.
+  for (const kind of (Object.keys(RECIPES) as Craftable[]).filter((one) => !['arrow', 'bandage', 'bag'].includes(one))) {
     const materials = materialsOf(kind).reduce((total, [material, amount]) => total + offerFor({ kind: material })! * amount, 0);
-    expect(offerFor({ kind }), kind).toBeGreaterThan(materials);
+    expect(offerFor({ kind })! * makesOf(kind), kind).toBeGreaterThan(materials);
   }
 });
 
@@ -163,7 +199,7 @@ test('after thousands of random deals, drops and vanishings, the log agrees with
   const { sim, run, known, log, count } = world(start, testMap({ shopkeeper: KEEPER }), random);
   const before = 5_760;
   const spot = () => ({ in: 'ground' as const, x: 127 + Math.floor(random() * 3), y: 128 });
-  for (let i = 0; i < 6_000; i++) {
+  for (let i = 0; i < 9_000; i++) {
     const who = random() < 0.5 ? 1 : 2;
     const thing = pick([...known.values()]);
     const amount = 1 + Math.floor(random() * Math.min(thing.amount, 200));

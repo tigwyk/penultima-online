@@ -226,12 +226,14 @@ export function startServer({
         else if (message.type === 'open') simulation.open(id, message.id);
         else if (message.type === 'close') simulation.close(id, message.id);
         else if (message.type === 'use') simulation.use(id, message.id, { x: message.x, y: message.y });
-        else if (message.type === 'craft') simulation.craft(id, message.kind, { x: message.x, y: message.y });
+        else if (message.type === 'craft') simulation.craft(id, message.kind, { x: message.x, y: message.y }, message.material);
         else if (message.type === 'repair') simulation.repair(id, message.id, { x: message.x, y: message.y });
+        else if (message.type === 'recycle') simulation.recycle(id, message.id, { x: message.x, y: message.y });
         else if (message.type === 'buy') simulation.buy(id, message.kind, message.amount);
         else if (message.type === 'sell') simulation.sell(id, message.id, message.amount);
         else if (message.type === 'trade' || message.type === 'offer' || message.type === 'accept'
           || message.type === 'cancel') simulation.trade(id, message);
+        else if (message.type === 'lock') simulation.setLock(id, message.what, message.lock);
         else if (message.type === 'stop') simulation.stop(id);
         else if (message.type === 'attack' || message.type === 'takeAll' || message.type === 'bandage'
           || message.type === 'answer' || message.type === 'healer') simulation.command(id, message);

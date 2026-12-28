@@ -21,13 +21,19 @@ const ATTRIBUTE_USES = {
 const UNUSED = { intelligence: START_ATTRIBUTES.least } as const;
 
 const SKILL_USES: Record<Skill, string> = {
-  swordsmanship: 'Hit more and be hit less with a sword.',
-  archery: 'Hit more and be hit less with a bow.',
+  swordsmanship: 'Hit more and be hit less with a sword, katana or war axe.',
+  fencing: 'Hit more and be hit less with a dagger, rapier or spear.',
+  macefighting: 'Hit more and be hit less with a mace, war hammer or staff.',
+  archery: 'Hit more and be hit less with a bow or crossbow.',
+  parrying: 'A shield blocks more blows and arrows.',
   tactics: 'Every blow and shot does more damage.',
   healing: 'Bandages heal more and fail less.',
   mining: 'Dig ore from rocks and smelt it.',
   lumberjacking: 'Chop trees for logs.',
-  blacksmithing: 'Make and repair metal gear.',
+  blacksmithing: 'Make and repair weapons and armour.',
+  tinkering: 'Make and repair tools.',
+  carpentry: 'Make bows, arrows, staves and shields of wood.',
+  tailoring: 'Make cloth, bandages, bags and leather armour.',
 };
 
 /** A line that says what a control is for, also to those who cannot see it. */

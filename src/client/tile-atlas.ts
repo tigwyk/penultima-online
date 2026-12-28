@@ -12,6 +12,7 @@ const GAP = 2;
 const STAND_IN_COLOURS: Record<string, string> = {
   water: '#265c7c', grass: '#4d6b35', dirt: '#6b4f2f', gravel: '#5c5a55', paving: '#7d7a72',
   floor: '#80603a', tree: '#2f4a22', rock: '#8d877c', wall: '#9b9182', prop: '#a0763f',
+  forge: '#a0763f', anvil: '#4e5058', workbench: '#7a4a26', loom: '#b98a52',
 };
 
 export function loadTiles(scene: Phaser.Scene, map: WorldMap): void {
@@ -110,7 +111,7 @@ function drawStandIn(context: CanvasRenderingContext2D, { kind, walls }: Tile): 
     for (const [edge, a, b] of sides) {
       if (walls & edge) shape([[...a], [...b], [b[0], b[1] - 100], [a[0], a[1] - 100]]);
     }
-  } else if (kind === 'tree' || kind === 'rock' || kind === 'prop' || kind === 'forge' || kind === 'anvil') {
+  } else if (kind === 'tree' || kind === 'rock' || ['prop', 'forge', 'anvil', 'workbench', 'loom'].includes(kind)) {
     const height = kind === 'tree' ? 170 : 50;
     context.beginPath();
     context.ellipse(x, y - height / 2 + 10, 32, height / 2, 0, 0, Math.PI * 2);

@@ -2,7 +2,7 @@ import type { Point } from '../shared/tiles.ts';
 import { ItemWindow } from './item-window.ts';
 
 /** Words that rise from a spot and fade: the damage of a blow, or health given back. */
-export type FloatKind = 'hurt' | 'miss' | 'heal';
+export type FloatKind = 'hurt' | 'miss' | 'block' | 'heal';
 /** As long as the animation in the page's styles. */
 const FLOAT_MS = 1_100;
 

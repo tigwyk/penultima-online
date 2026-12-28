@@ -9,23 +9,27 @@ import { Simulation, TICK_MS, type Outgoing } from './simulation.ts';
 import { character } from './test-people.ts';
 
 const ANVIL = { x: 130, y: 128 };
+const BENCH = { x: 128, y: 126 };
 /** Around (128, 128), where four resource areas meet. */
 const ROCKS = [[127, 127], [129, 127], [127, 129], [129, 129]] as const;
-const { loss: LOSS, ingots: INGOTS } = repairCost('pickaxe');
+/** Enough that these never matter here. */
+const LASTING = { durability: 1e6, maximum: 1e6 };
+const { loss: LOSS, amount: INGOTS } = repairCost('pickaxe');
 
 const item = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {}): ItemRecord => ({
   id, kind, amount: 1, owner: 1, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null,
-  maker: null, durability: null, maximum: null, ...change,
+  maker: null, durability: null, maximum: null, material: null, ...change,
 });
 
 /** Ann, between rocks and an anvil. Every attempt succeeds unless `random` says otherwise. */
-function world(items: ItemRecord[], { skill = 500, random = (): number => 0 } = {}) {
+function world(things: ItemRecord[], { skill = 500, random = (): number => 0 } = {}) {
+  const items = [...things, item(900, 'hammer', LASTING), item(901, 'tinkertools', LASTING)];
   const ann = character(1, 'Ann');
-  Object.assign(ann.skills, { blacksmithing: skill, mining: skill });
+  Object.assign(ann.skills, { blacksmithing: skill, tinkering: skill, mining: skill });
   ann.attributes.strength = 100;
   const sim = new Simulation({
     random, characters: [ann], items,
-    map: testMap({ sources: [[ANVIL.x, ANVIL.y, 'anvil'], ...ROCKS.map(([x, y]) => [x, y, 'rock'] as [number, number, 'rock'])] }),
+    map: testMap({ sources: [[ANVIL.x, ANVIL.y, 'anvil'], [BENCH.x, BENCH.y, 'workbench'], ...ROCKS.map(([x, y]) => [x, y, 'rock'] as [number, number, 'rock'])] }),
   });
   sim.join('Ann');
   let now = 0;
@@ -45,8 +49,8 @@ function world(items: ItemRecord[], { skill = 500, random = (): number => 0 } = 
   const count = (kind: ItemKind) => [...all().values()].filter((record) => record.kind === kind)
     .reduce((sum, { amount }) => sum + amount, 0);
   const mine = (rock = 0) => sim.use(1, 1, { x: ROCKS[rock]![0], y: ROCKS[rock]![1] });
-  const repair = (id = 1) => {
-    sim.repair(1, id, ANVIL);
+  const repair = (id = 1, at = BENCH) => {
+    sim.repair(1, id, at);
     return run(CRAFT_MS + TICK_MS);
   };
   return { sim, run, all, count, mine, repair };
@@ -95,7 +99,7 @@ test('a repair restores a tool to a maximum that is lower for good', () => {
 test('a failed repair restores nothing and costs twice as much of the maximum', () => {
   const { repair, all, count } = world(
     [item(1, 'pickaxe', { durability: 50, maximum: 150 }), item(2, 'ingot', { amount: 9 })],
-    { skill: 200, random: () => 0.99 },
+    { skill: 400, random: () => 0.99 },
   );
   expect(ofType(repair(), 'repaired')).toEqual([{ type: 'repaired', kind: 'pickaxe', success: false }]);
   expect(all().get(1)).toMatchObject({ durability: 50, maximum: 150 - 2 * LOSS });
@@ -109,15 +113,15 @@ test('a failed repair restores nothing and costs twice as much of the maximum', 
 test('a repair is refused when it would do no good or is not possible', () => {
   const worn = { durability: 50, maximum: 150 };
   const { sim, run, repair, all } = world([
-    item(1, 'pickaxe', { durability: 150 - LOSS, maximum: 150 }), item(2, 'bow', worn), item(3, 'log'),
-    item(4, 'sword', { ...worn, slot: 'right' }), item(5, 'armour', { durability: 9, maximum: 200 }),
+    item(1, 'pickaxe', { durability: 150 - LOSS, maximum: 150 }), item(2, 'bag'), item(3, 'log'),
+    item(4, 'sword', { ...worn, slot: 'right' }), item(5, 'platetunic', { durability: 9, maximum: 200 }),
     item(6, 'axe', { ...worn, owner: null, x: 128, y: 128, expires: 1e9 }), item(7, 'ingot', { amount: 2 }),
   ], { skill: 400 });
   expect(reasons(repair(1))).toEqual(['whole']);
   expect(reasons(repair(2))).toEqual(['unrepairable']);
   expect(reasons(repair(3))).toEqual(['unrepairable']);
-  expect(reasons(repair(4))).toEqual(['materials']);
-  expect(reasons(repair(5))).toEqual(['skill']);
+  expect(reasons(repair(4, ANVIL))).toEqual(['materials']);
+  expect(reasons(repair(5, ANVIL))).toEqual(['skill']);
   expect(reasons(repair(6))).toEqual(['tool']);
   expect(reasons(repair(99))).toEqual(['tool']);
   sim.repair(1, 1, { x: 127, y: 127 });
@@ -128,7 +132,7 @@ test('a repair is refused when it would do no good or is not possible', () => {
 
 test('walking away from a repair costs nothing', () => {
   const { sim, run, all } = world([item(1, 'pickaxe', { durability: 5, maximum: 150 }), item(2, 'ingot')]);
-  sim.repair(1, 1, ANVIL);
+  sim.repair(1, 1, BENCH);
   run(CRAFT_MS - TICK_MS);
   sim.step(1, 2, true, 0);
   run(2 * CRAFT_MS);
@@ -188,8 +192,8 @@ test('any mix of use and repair ends with the tool destroyed', () => {
 });
 
 test('an ordinary pickaxe brings in far more ore than it costs', () => {
-  const average = (repairs: 'never' | 'when low') => {
-    const runs = [11, 12, 13, 14].map((seed) => workToDeath(repairs, 500, seed));
+  const average = (repairs: 'never' | 'when low', skill = 800) => {
+    const runs = [11, 12, 13, 14].map((seed) => workToDeath(repairs, skill, seed));
     const mean = (key: 'ore' | 'repaired') => runs.reduce((sum, one) => sum + one[key], 0) / runs.length;
     return { ore: Math.round(mean('ore')), repaired: mean('repaired') };
   };
@@ -204,4 +208,6 @@ test('an ordinary pickaxe brings in far more ore than it costs', () => {
   expect(without.ore).toBeGreaterThan(4 * cost);
   expect(withRepairs.ore).toBeGreaterThan(2 * without.ore);
   expect(withRepairs.ore).toBeGreaterThan(4 * costWithRepairs);
+  // Half of the repairs fail at a Tinkering skill of 50, and still they are worth it.
+  expect(average('when low', 500).ore).toBeGreaterThan(average('never', 500).ore);
 });

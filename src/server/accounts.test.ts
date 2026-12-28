@@ -314,7 +314,7 @@ test('a deleted character takes everything along, and its name is free at once',
   const seeding = await ShardDatabase.open(database.url);
   await createSessions(database.url, ['Ann', 'Bob']);
   const { characters, items, resources } = people(['Ann', 'Bob']);
-  const corpse = { id: 90, kind: 'corpse' as const, amount: 1, owner: null, bag: null, slot: null, x: 100, y: 100, z: 0, expires: 1e9, maker: null, durability: null, maximum: null,
+  const corpse = { id: 90, kind: 'corpse' as const, amount: 1, owner: null, bag: null, slot: null, x: 100, y: 100, z: 0, expires: 1e9, maker: null, durability: null, maximum: null, material: null,
     corpse: { of: 'person' as const, name: 'Ann', tint: 0, direction: 0 as const, owner: 1, heir: 'Ann', until: null } };
   const inCorpse = { ...corpse, id: 91, kind: 'gold' as const, amount: 7, bag: 90, expires: null, corpse: null };
   await seeding.save({

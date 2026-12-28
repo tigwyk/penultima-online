@@ -6,7 +6,7 @@ import { canReach, type Terrain } from './world.ts';
 /** What runs out and grows back, by the kind of its tiles on the map. */
 export type Source = 'rock' | 'tree';
 /** Every kind of tile that can be worked at. */
-export const WORKPLACES = ['rock', 'tree', 'forge', 'anvil'] as const;
+export const WORKPLACES = ['rock', 'tree', 'forge', 'anvil', 'workbench', 'loom'] as const;
 export type Workplace = (typeof WORKPLACES)[number];
 
 /** Work that takes nothing but the tool, or that uses the item itself up. */

@@ -1,16 +1,19 @@
 import Phaser from 'phaser';
 import { WEAPONS } from '../shared/combat.ts';
-import { ITEM_KINDS, itemLabel, kindOf, type ItemKind, type ItemView, type Place } from '../shared/items.ts';
+import { isCraftable, makesOf, recipeOf, recycled } from '../shared/crafting.ts';
+import { ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place } from '../shared/items.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
-import type { MonsterKind } from '../shared/monsters.ts';
+import { rankOf } from '../shared/materials.ts';
+import { strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
 import { ATTRIBUTES, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
 import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
+import type { FirstStep } from '../shared/templates.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
-import { canReach, canStep, distance, hasLine } from '../shared/world.ts';
+import { canReach, canStep, distance, hasLine, stepDuration } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
 import { GhostPanel } from './ghost-panel.ts';
@@ -22,23 +25,49 @@ import { MapView } from './map-view.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
 import { Follower, Walker, type Step } from './walker.ts';
 
-const FRAME_SIZE = 128;
 const FRAMES_PER_ROW = 15;
-/** Where a character's feet meet the ground inside a frame. */
-const FEET = { x: 64, y: 83 };
-/** The files of each figure. What one lacks, it shows as walking or striking. */
+/** Measured in the pictures, whose frames are `frame` wide and high. */
+interface Figure {
+  frame: number;
+  /** Where its feet meet the ground inside a frame. */
+  feet: Point;
+  /** How far it reaches up from its feet, and to both sides. */
+  up: number;
+  side: number;
+}
+const PERSON: Figure = { frame: 128, feet: { x: 64, y: 83 }, up: 48, side: 14 };
+/** Small ones reach a little further than they look, so that they can be clicked. */
+const ANIMALS: Partial<Record<Look, Figure>> = {
+  chicken: { frame: 64, feet: { x: 32, y: 41 }, up: 14, side: 11 },
+  sheep: { frame: 64, feet: { x: 32, y: 41 }, up: 18, side: 14 },
+  deer: { frame: 96, feet: { x: 48, y: 60 }, up: 34, side: 20 },
+  boar: { frame: 84, feet: { x: 42, y: 54 }, up: 20, side: 17 },
+  wolf: { frame: 64, feet: { x: 32, y: 41 }, up: 20, side: 18 },
+  bear: { frame: 96, feet: { x: 48, y: 65 }, up: 32, side: 26 },
+};
+const figureOf = (look: Look): Figure => ANIMALS[look] ?? PERSON;
+/** The files of each figure. What one lacks, it shows as walking or striking. One without a death tips over and stays lying. */
 const SHEETS = {
   player: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', shoot: 'Attack3', die: 'Die' },
   skeleton: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   knight: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
+  chicken: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
+  sheep: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
+  deer: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
+  boar: { idle: 'Idle', walk: 'Run', strike: 'Attack1', die: 'Die' },
+  wolf: { idle: 'Idle', walk: 'Run', strike: 'Attack1', die: 'Die' },
+  bear: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   shopkeeper: { idle: 'Idle' },
   healer: { idle: 'Idle' },
 } as const;
 type Look = keyof typeof SHEETS;
-type Sheet = 'idle' | 'walk' | 'run' | 'strike' | 'shoot' | 'die';
+type Sheet = 'idle' | 'walk' | 'run' | 'strike' | 'shoot' | 'die' | 'lie';
 /** Working is striking again and again. */
 type Action = Sheet | 'work';
-const FRAME_RATES: Record<Action, number> = { idle: 8, walk: 19, run: 25, work: 9, strike: 14, shoot: 16, die: 15 };
+const FRAME_RATES: Record<Action, number> = { idle: 8, walk: 19, run: 25, work: 9, strike: 14, shoot: 16, die: 15, lie: 1 };
+/** An animal strikes with its whole body, in more frames. */
+const LUNGE = { rate: 24, frames: [2, 14] } as const;
+const TIP_MS = 350;
 /** Later frames of these sheets have a slash or ring drawn in. */
 const FRAMES: Partial<Record<Action, [first: number, last: number]>> = { work: [0, 6], strike: [0, 6], shoot: [1, 8] };
 const WORK_PAUSE_MS = 220;
@@ -49,7 +78,8 @@ const ARROW_MS = 180;
 const FALL_RANGE = 140;
 /** The part of the arrow's picture with the arrow, its point to the right, and the streak behind it. */
 const ARROW_CUT = { x: 256, y: 3, width: 60, height: 14 };
-const BOW_RANGE = WEAPONS.bow!.range;
+/** Someone without a bow is told from here on that a target is far away. */
+const FAR = WEAPONS.bow!.range;
 /** The first blow after this long is told in words, also for those who do not see the numbers. */
 const CALM_MS = 10_000;
 /** Below this share of its health a character is badly hurt. */
@@ -61,7 +91,7 @@ const MAX_FRAME_MS = 250;
 /** Characters are drawn about 43 pixels tall, which is small on a modern screen. */
 const ZOOM = 2;
 /** Where words appear above a character's feet, just over the head. */
-const HEAD_HEIGHT = 48;
+const HEAD_HEIGHT = PERSON.up;
 const REFUSALS: Record<Refusal, string> = {
   gone: 'That is no longer there.',
   far: 'That is too far away.',
@@ -71,6 +101,7 @@ const REFUSALS: Record<Refusal, string> = {
   deep: 'There are too many bags inside each other already.',
   worn: 'You must take off what you wear or hold there first.',
   unwearable: 'You cannot wear that.',
+  weak: 'You are not strong enough to wear that. Point at it to see what it needs.',
   poor: 'You do not have enough gold in your backpack.',
   unwanted: 'The shopkeeper does not want that.',
   locked: 'That is offered in your trade. Take it back first.',
@@ -95,6 +126,7 @@ const REFUSALS: Record<Refusal, string> = {
 };
 const HINDRANCES: Record<Hindrance, string> = {
   tool: 'You no longer have what you were using.',
+  needed: 'You are missing a tool.',
   target: 'That does not work there.',
   far: 'That is too far away. Stand next to it.',
   empty: 'There is nothing left here for now. Try somewhere else; it grows back.',
@@ -104,6 +136,8 @@ const HINDRANCES: Record<Hindrance, string> = {
   unrepairable: 'That cannot be repaired here.',
   spent: 'That is too worn to be repaired again.',
   whole: 'That is not worn enough to need a repair.',
+  unrecyclable: 'That cannot be recycled.',
+  takeoff: 'Take it off first.',
   locked: 'That is offered in your trade. Take it back first.',
 };
 const TRADE_ENDS: Record<TradeEnd, string> = {
@@ -126,8 +160,11 @@ const HEALING_ENDS: Record<HealingEnd, string> = {
 const WORKPLACE_SIZES: Record<Workplace, { side: number; up: number; down: number }> = {
   rock: { side: 30, up: 40, down: 16 }, tree: { side: 30, up: 95, down: 12 },
   forge: { side: 24, up: 52, down: 12 }, anvil: { side: 22, up: 24, down: 10 },
+  workbench: { side: 24, up: 34, down: 12 }, loom: { side: 24, up: 40, down: 12 },
 };
-const PERSON_SIZE = { side: 14, up: 48, down: 6 };
+/** Which first step it is to make or repair something. */
+const stepOf = (kind: ItemKind): FirstStep =>
+  (!isCraftable(kind) ? 'smelt' : kind === 'cloth' ? 'weave' : ({ tinkering: 'tinker', carpentry: 'carve', tailoring: 'sew' } as const)[recipeOf(kind).skill as string] ?? 'smith');
 const CORPSE_SIZE = { side: 24, up: 18, down: 14 };
 type OnGround = Extract<Place, { in: 'ground' }>;
 interface GroundItem {
@@ -216,7 +253,7 @@ export class WorldScene extends Phaser.Scene {
         const look = monster ?? 'player';
         const other: Other = {
           name, look, monster, ghost, tint: monster ? 0xffffff : tintOf(tint),
-          mover: new Follower({ x: message.x, y: message.y }, message.direction), sprite: this.addFigure(look),
+          mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look),
         };
         this.others.set(id, other);
         this.colour(id);
@@ -236,7 +273,8 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'rest':
         this.working.delete(message.id);
-        if (message.reason) this.chat.notice(HINDRANCES[message.reason]);
+        if (message.tool) this.chat.notice(`You need a ${ITEM_KINDS[message.tool].one} in your backpack.`);
+        else if (message.reason) this.chat.notice(HINDRANCES[message.reason]);
         break;
       case 'health':
         if (message.id === this.id) {
@@ -258,13 +296,16 @@ export class WorldScene extends Phaser.Scene {
           this.inventory.firstSteps.did('shoot');
         }
         if (message.id === null) this.bars.hideFoe();
-        else if (this.strikingDistance(this.others.get(message.id)) > BOW_RANGE) {
+        else if (this.strikingDistance(this.others.get(message.id)) > (this.inventory.shootingRange ?? FAR)) {
           this.chat.notice('You cannot hit it from here. Go closer, to where nothing is in the way.');
         }
         break;
       }
       case 'swing':
         this.showSwing(message);
+        break;
+      case 'better':
+        this.chat.notice(`There is ${message.material} among this. With ${rankOf(message.material)} ${SKILLS[message.skill].name} you could get it out.`);
         break;
       case 'noArrows':
         this.chat.notice('You have no arrows in your backpack.');
@@ -310,24 +351,28 @@ export class WorldScene extends Phaser.Scene {
         this.showLifeOffer(message.name);
         break;
       case 'made': {
-        const { kind, result } = message;
-        const { one } = ITEM_KINDS[kind];
+        const { kind, material, result } = message;
+        const makes = isCraftable(kind) ? makesOf(kind) : 1;
+        const what = makes > 1 ? itemLabel({ kind, amount: makes }) : `the ${nameOf(message)}`;
         if (result === 'failed') {
           this.chat.notice(kind === 'ingot' ? 'The smelting fails and ore is lost.'
-            : `You fail to make the ${one} and lose half the materials.`);
+            : `You fail to make ${what} and lose half the materials.`);
         } else if (kind !== 'ingot') {
-          this.chat.notice(`You finish ${result === 'exceptional' ? `an ${itemLabel({ kind, amount: 1, maker: this.name })}`
-            : `the ${one}`}.`);
+          this.chat.notice(`You finish ${result === 'exceptional' ? `an ${itemLabel({ kind, material, amount: 1, maker: this.name })}`
+            : what}.`);
         }
-        if (result !== 'failed') this.inventory.firstSteps.did(kind === 'ingot' ? 'smelt' : 'make');
+        if (result !== 'failed') this.inventory.firstSteps.did(stepOf(kind));
         break;
       }
       case 'repaired': {
         const { one } = ITEM_KINDS[message.kind];
-        if (message.success) this.inventory.firstSteps.did('make');
+        if (message.success) this.inventory.firstSteps.did(stepOf(message.kind));
         this.chat.notice(message.success ? `You repair the ${one}.` : `The repair fails and weakens the ${one}.`);
         break;
       }
+      case 'recycled':
+        this.chat.notice(`You recycle the ${nameOf(message)} and get ${countLabel(recycled(message)!)}.`);
+        break;
       case 'wear': {
         const { one } = ITEM_KINDS[message.kind];
         this.chat.notice(message.broken ? `Your ${one} breaks and is gone.` : `Your ${one} is nearly worn out.`);
@@ -335,8 +380,8 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'bought':
       case 'sold': {
-        const { type, kind, amount, gold } = message;
-        const goods = amount === 1 ? `the ${ITEM_KINDS[kind].one}` : itemLabel({ kind, amount });
+        const { type, amount, gold } = message;
+        const goods = amount === 1 ? `the ${nameOf(message)}` : itemLabel(message);
         this.chat.notice(`You ${type === 'bought' ? 'buy' : 'sell'} ${goods} for ${itemLabel({ kind: 'gold', amount: gold })}.`);
         break;
       }
@@ -378,20 +423,25 @@ export class WorldScene extends Phaser.Scene {
         this.sheet = message;
         this.inventory.showSheet(message, true);
         break;
-      case 'risen': {
+      case 'learned': {
         const { skills, attributes } = this.sheet;
         const { what, value } = message;
+        const way = value < { ...skills, ...attributes }[what] ? 'falls' : 'rises';
         if (what in SKILLS) {
           const skill = what as keyof typeof SKILLS;
           skills[skill] = value;
-          this.chat.notice(`Your ${SKILLS[skill].name} rises to ${(value / 10).toFixed(1)}.`);
+          this.chat.notice(`Your ${SKILLS[skill].name} ${way} to ${(value / 10).toFixed(1)}.`);
         } else {
           attributes[what as Attribute] = value;
-          this.chat.notice(`Your ${ATTRIBUTES[what as Attribute]} rises to ${value}.`);
+          this.chat.notice(`Your ${ATTRIBUTES[what as Attribute]} ${way} to ${value}.`);
         }
         this.inventory.showSheet(this.sheet);
         break;
       }
+      case 'lock':
+        this.sheet.locks[message.what] = message.lock;
+        this.inventory.showSheet(this.sheet);
+        break;
       case 'load':
         this.burden = message;
         this.maybeHeavy = false;
@@ -425,7 +475,7 @@ export class WorldScene extends Phaser.Scene {
     for (const [look, sheets] of Object.entries(SHEETS)) {
       for (const [sheet, file] of Object.entries(sheets)) {
         this.load.spritesheet(`${look}-${sheet}`, `placeholder/${look}/${file}.png`, {
-          frameWidth: FRAME_SIZE, frameHeight: FRAME_SIZE,
+          frameWidth: figureOf(look as Look).frame, frameHeight: figureOf(look as Look).frame,
         });
       }
     }
@@ -539,9 +589,9 @@ export class WorldScene extends Phaser.Scene {
       isOverloaded: () => this.burden.weight > this.burden.limit,
       monsterUnder: (screen) => {
         const point = worldAt(screen);
-        const [found] = this.monsters().filter(([, { sprite }]) => isOnPerson(point, sprite))
+        const [found] = this.monsters().filter(([, { sprite, look }]) => isOnPerson(point, sprite, look))
           .sort((a, b) => b[1].sprite.depth - a[1].sprite.depth);
-        return found ? { id: found[0], name: capital(found[1].name) } : null;
+        return found ? { id: found[0], name: capital(found[1].name), away: this.strikingDistance(found[1]) } : null;
       },
       nearestMonster: () => {
         return this.monsters().sort((a, b) => this.strikingDistance(a[1]) - this.strikingDistance(b[1]))[0]?.[0] ?? null;
@@ -630,7 +680,7 @@ export class WorldScene extends Phaser.Scene {
     this.colour(this.id);
   }
 
-  private showSwing({ id, direction, target, damage, shot }: Extract<ServerMessage, { type: 'swing' }>): void {
+  private showSwing({ id, direction, target, damage, shot, blocked }: Extract<ServerMessage, { type: 'swing' }>): void {
     const now = performance.now();
     this.swings.set(id, { action: shot ? 'shoot' : 'strike', direction, until: now + SWING_MS });
     if (target === this.id && damage > 0) {
@@ -644,10 +694,11 @@ export class WorldScene extends Phaser.Scene {
       const chest = HEAD_HEIGHT / 2;
       const arrow = this.add.image(from.x, from.y - chest, this.textures.exists('arrow-art') ? 'arrow-art' : 'arrow', 'flight').setDepth(Math.max(from.depth, to.depth) + 1)
         .setRotation(Math.atan2(to.y - from.y, to.x - from.x));
-      this.tweens.add({ targets: arrow, x: to.x, y: to.y - chest, duration: ARROW_MS, onComplete: () => arrow.destroy() });
+      this.tweens.add({ targets: arrow, x: to.x, y: to.y - figureOf(this.others.get(target)?.look ?? 'player').up / 2, duration: ARROW_MS, onComplete: () => arrow.destroy() });
       this.arrivals.set(target, now + ARROW_MS);
     }
-    this.bars.float(damage > 0 ? String(damage) : 'miss', damage > 0 ? 'hurt' : 'miss', { x: to.x, y: to.y - HEAD_HEIGHT }, shot ? ARROW_MS : 150);
+    const kind = damage > 0 ? 'hurt' : blocked ? 'block' : 'miss';
+    this.bars.float({ hurt: String(damage), block: 'blocked', miss: 'miss' }[kind], kind, { x: to.x, y: to.y - figureOf(this.others.get(target)?.look ?? 'player').up }, shot ? ARROW_MS : 150);
   }
 
   /** Shows a figure falling dead. The one it was goes on as a ghost, or is gone. */
@@ -660,12 +711,25 @@ export class WorldScene extends Phaser.Scene {
     this.falling.add(fallen);
     // Not before the arrow that does it has arrived.
     const wait = Math.max(0, (this.arrivals.get(id) ?? 0) - performance.now());
-    sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+    const lies = () => {
       this.falling.delete(fallen);
       fallen.lies();
       sprite.destroy();
-    });
+    };
+    if (this.textures.exists(`${look}-lie`)) {
+      const { up } = figureOf(look);
+      this.layDown(sprite.setTexture(`${look}-lie`, mover.direction * FRAMES_PER_ROW), look).setAngle(0).setY(from.y - up / 2);
+      this.tweens.add({ targets: sprite, angle: 90, y: from.y, delay: wait, duration: TIP_MS, ease: 'Quad.easeIn', onComplete: lies });
+      return;
+    }
+    sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, lies);
     sprite.playAfterDelay(`${look}-die-${mover.direction}`, wait);
+  }
+
+  /** On its side, around the middle of its body. */
+  private layDown(image: Phaser.GameObjects.Image | Phaser.GameObjects.Sprite, look: Look): typeof image {
+    const { feet, up } = figureOf(look);
+    return image.setDisplayOrigin(feet.x, feet.y - up / 2).setAngle(90);
   }
 
   /** Lets whoever is just falling dead there come to lie where its corpse is. */
@@ -735,13 +799,22 @@ export class WorldScene extends Phaser.Scene {
     const { corpse } = item;
     const look = corpse?.of === 'person' ? 'player' : corpse?.of;
     const image = corpse && look && this.drawn.has(look)
-      ? this.add.image(at.x, at.y, `${look}-die`, (corpse.direction + 1) * FRAMES_PER_ROW - 1)
-        .setDisplayOrigin(FEET.x, FEET.y).setTint(look === 'player' ? tintOf(corpse.tint) : 0xffffff).setDepth(at.y - 0.6)
+      ? (this.textures.exists(`${look}-lie`)
+        ? this.layDown(this.add.image(at.x, at.y, `${look}-lie`, corpse.direction * FRAMES_PER_ROW), look)
+        : this.add.image(at.x, at.y, `${look}-die`, (corpse.direction + 1) * FRAMES_PER_ROW - 1)
+          .setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)).setTint(look === 'player' ? tintOf(corpse.tint) : 0xffffff).setDepth(at.y - 0.6)
       : this.add.image(
-        at.x + ((item.id * 7) % 5 - 2) * 4, at.y + ((item.id * 3) % 5 - 2) * 2, `item-${item.kind}`,
+        at.x + ((item.id * 7) % 5 - 2) * 4, at.y + ((item.id * 3) % 5 - 2) * 2, this.textureOf(item),
       ).setDepth(at.y - 0.5);
     if (look) this.showCorpse(image, look);
     this.items.set(item.id, { item: { ...item, place }, image });
+  }
+
+  /** The picture of an item, drawn when the first of its kind and material comes into view. */
+  private textureOf({ kind, material }: ItemView): string {
+    const key = `item-${kind}-${material ?? 'plain'}`;
+    if (!this.textures.exists(key)) this.textures.addCanvas(key, drawItem({ kind, material }));
+    return key;
   }
 
   private removeItem(id: number): void {
@@ -787,7 +860,7 @@ export class WorldScene extends Phaser.Scene {
     if (swing && swing.until < performance.now()) this.swings.delete(id);
     const facing = swing?.direction ?? this.working.get(id);
     let action: Action = 'idle';
-    if (mover.moving) action = mover.running && look === 'player' ? 'run' : 'walk';
+    if (mover.moving) action = mover.running && 'run' in SHEETS[look] ? 'run' : 'walk';
     else if (facing !== undefined) {
       mover.direction = facing;
       action = swing?.action ?? 'work';
@@ -798,8 +871,8 @@ export class WorldScene extends Phaser.Scene {
 
   private addFigure(look: Look): Phaser.GameObjects.Sprite {
     return this.drawn.has(look)
-      ? this.add.sprite(0, 0, `${look}-idle`).setDisplayOrigin(FEET.x, FEET.y)
-      : this.add.sprite(0, 0, 'stand-in').setOrigin(0.5, 1);
+      ? this.add.sprite(0, 0, `${look}-idle`).setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)
+      : this.add.sprite(0, 0, 'stand-in').setOrigin(0.5, 1).setScale(figureOf(look).up / PERSON.up);
   }
 
   private readIntent(): Step | null {
@@ -842,14 +915,15 @@ export class WorldScene extends Phaser.Scene {
       this.drawn.add(look);
       for (const action of look === 'player' ? [...sheets, 'work' as const] : sheets) {
         let [first, last] = FRAMES[action] ?? [0, FRAMES_PER_ROW - 1];
-        if (action === 'strike' && look !== 'player') last -= 1; // whose slash begins sooner
+        if (action === 'strike' && ANIMALS[look]) [first, last] = LUNGE.frames;
+        else if (action === 'strike' && look !== 'player') last -= 1; // whose slash begins sooner
         for (let row = 0; row < 8; row++) {
           this.anims.create({
             key: `${look}-${action}-${row}`,
             frames: this.anims.generateFrameNumbers(`${look}-${action === 'work' ? 'strike' : action}`, {
               start: row * FRAMES_PER_ROW + first, end: row * FRAMES_PER_ROW + last,
             }),
-            frameRate: FRAME_RATES[action],
+            frameRate: action === 'strike' && ANIMALS[look] ? LUNGE.rate : FRAME_RATES[action],
             repeatDelay: action === 'work' ? WORK_PAUSE_MS : 0,
             repeat: ['strike', 'shoot', 'die'].includes(action) ? 0 : -1,
           });
@@ -859,9 +933,6 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private drawTextures() {
-    for (const kind of Object.keys(ITEM_KINDS) as ItemKind[]) {
-      this.textures.addCanvas(`item-${kind}`, drawItem(kind));
-    }
     const g = this.make.graphics({}, false);
     g.fillStyle(0xffffff).fillEllipse(TILE_WIDTH / 2, 22, 20, 44);
     g.generateTexture('stand-in', TILE_WIDTH, 44).clear();
@@ -883,7 +954,7 @@ function capital(text: string): string {
   return text[0]!.toUpperCase() + text.slice(1);
 }
 
-function isOnPerson(point: Point, feet: Point): boolean {
-  const { side, up, down } = PERSON_SIZE;
-  return Math.abs(point.x - feet.x) <= side && point.y >= feet.y - up && point.y <= feet.y + down;
+function isOnPerson(point: Point, feet: Point, look: Look = 'player'): boolean {
+  const { side, up } = figureOf(look);
+  return Math.abs(point.x - feet.x) <= side && point.y >= feet.y - up && point.y <= feet.y + 6;
 }

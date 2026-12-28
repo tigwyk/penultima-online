@@ -69,11 +69,12 @@ const FRAME_RATES: Record<Action, number> = { idle: 8, walk: 19, run: 25, work: 
 /** An animal strikes with its whole body, in more frames. */
 const LUNGE = { rate: 24, frames: [2, 14] } as const;
 const TIP_MS = 350;
-/** Later frames of these sheets have a slash or ring drawn in. */
+/** The frames that follow in these sheets have a slash or ring drawn in. */
 const FRAMES: Partial<Record<Action, [first: number, last: number]>> = { work: [0, 6], strike: [0, 6], shoot: [1, 8] };
+/** From here on the slash or ring is gone again, and the figure recovers from its blow. */
+const RECOVERY = { strike: 13, shoot: 14 } as const;
+const UNDEAD_RECOVERY = 10;
 const WORK_PAUSE_MS = 220;
-/** A little longer than a strike or shot takes to draw. */
-const SWING_MS = 560;
 const ARROW_MS = 180;
 /** How far from its corpse a figure may still be drawn when it dies, in pixels of the world. */
 const FALL_RANGE = 140;
@@ -194,7 +195,7 @@ export class WorldScene extends Phaser.Scene {
   private readonly walker: Walker;
   private readonly others = new Map<number, Other>();
   /** Who strikes or shoots just now, by id. */
-  private readonly swings = new Map<number, { action: 'strike' | 'shoot'; direction: Direction; until: number }>();
+  private readonly swings = new Map<number, { action: 'strike' | 'shoot'; direction: Direction }>();
   /** When the arrow on its way to someone arrives. */
   private readonly arrivals = new Map<number, number>();
   /** Those who are falling dead. Their corpses show once they lie still. */
@@ -685,7 +686,7 @@ export class WorldScene extends Phaser.Scene {
 
   private showSwing({ id, direction, target, damage, shot, blocked }: Extract<ServerMessage, { type: 'swing' }>): void {
     const now = performance.now();
-    this.swings.set(id, { action: shot ? 'shoot' : 'strike', direction, until: now + SWING_MS });
+    this.swings.set(id, { action: shot && (this.others.get(id)?.look ?? 'player') === 'player' ? 'shoot' : 'strike', direction });
     if (target === this.id && damage > 0) {
       const foe = this.others.get(id);
       if (foe && now - this.lastHurtAt > CALM_MS) this.chat.notice(`${capital(foe.name)} hits you!`);
@@ -860,15 +861,24 @@ export class WorldScene extends Phaser.Scene {
     sprite.setPosition(at.x, at.y).setDepth(at.y);
     if (!this.drawn.has(look)) return;
     const swing = this.swings.get(id);
-    if (swing && swing.until < performance.now()) this.swings.delete(id);
-    const facing = swing?.direction ?? this.working.get(id);
+    if (swing) {
+      const key = `${look}-${swing.action}-${swing.direction}`;
+      const begun = sprite.anims.getName() === key;
+      if (!begun || sprite.anims.isPlaying) {
+        // Also while it walks, or a blow on arrival would not be seen. Its steps keep their own direction.
+        if (!mover.moving) mover.direction = swing.direction;
+        if (!begun) sprite.play(key);
+        return;
+      }
+      this.swings.delete(id);
+    }
+    const facing = this.working.get(id);
     let action: Action = 'idle';
     if (mover.moving) action = mover.running && 'run' in SHEETS[look] ? 'run' : 'walk';
     else if (facing !== undefined) {
       mover.direction = facing;
-      action = swing?.action ?? 'work';
+      action = 'work';
     }
-    if (action === 'shoot' && look !== 'player') action = 'strike';
     sprite.play(`${look}-${action}-${mover.direction}`, true);
   }
 
@@ -920,11 +930,15 @@ export class WorldScene extends Phaser.Scene {
         let [first, last] = FRAMES[action] ?? [0, FRAMES_PER_ROW - 1];
         if (action === 'strike' && ANIMALS[look]) [first, last] = LUNGE.frames;
         else if (action === 'strike' && look !== 'player') last -= 1; // whose slash begins sooner
+        const frames = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+        if ((action === 'strike' || action === 'shoot') && !ANIMALS[look]) {
+          for (let i = look === 'player' ? RECOVERY[action] : UNDEAD_RECOVERY; i < FRAMES_PER_ROW; i++) frames.push(i);
+        }
         for (let row = 0; row < 8; row++) {
           this.anims.create({
             key: `${look}-${action}-${row}`,
             frames: this.anims.generateFrameNumbers(`${look}-${action === 'work' ? 'strike' : action}`, {
-              start: row * FRAMES_PER_ROW + first, end: row * FRAMES_PER_ROW + last,
+              frames: frames.map((frame) => row * FRAMES_PER_ROW + frame),
             }),
             frameRate: action === 'strike' && ANIMALS[look] ? LUNGE.rate : FRAME_RATES[action],
             repeatDelay: action === 'work' ? WORK_PAUSE_MS : 0,

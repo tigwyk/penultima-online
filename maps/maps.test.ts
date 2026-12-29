@@ -245,3 +245,14 @@ test('the forester stands outdoors at the square, where everyone can walk up to 
   expect(steps).toBeLessThan(15);
   expect(map.spawnAreas.filter(({ monster }) => monster === 'deer')).toHaveLength(2);
 });
+
+test('barrels, crates, pots and hay can be reached and smashed outside the town, and nothing in it', async () => {
+  const map = await loadMap();
+  const found = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.breakableAt(tile));
+  expect(new Set(found.map((tile) => map.breakableAt(tile)))).toEqual(new Set(['barrel', 'crate', 'pot', 'hay']));
+  const { x, y } = map.spawn;
+  for (const tile of found) {
+    expect(Math.max(Math.abs(tile.x - x), Math.abs(tile.y - y))).toBeGreaterThan(18);
+    expect(tilesIn({ x: tile.x - 2, y: tile.y - 2, width: 5, height: 5 }).some((from) => map.isOpen(from) && canWorkOn(map, from, tile)), `(${tile.x}, ${tile.y})`).toBe(true);
+  }
+});

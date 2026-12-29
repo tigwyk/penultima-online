@@ -8,6 +8,7 @@ import {
   type Access, type Corpse, type Slot, type Worn,
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
+import type { Breakable } from '../shared/world-map.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
 import { DEEDS, type HouseView, type Vendor } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
@@ -62,6 +63,10 @@ export interface Ground extends HouseGround, VendorGround {
   workplaceUnder(kind: Workplace, screen: Point): Point | null;
   /** The nearest one the character can work at. */
   workplaceAtHand(kind: Workplace): Point | null;
+  /** What can be smashed at a point, if the character can reach it. */
+  breakableUnder(screen: Point): (Point & { kind: Breakable }) | null;
+  /** The nearest one. */
+  breakableAtHand(): Point | null;
   /** The one drawn at a point, if close enough to speak to. */
   residentUnder(screen: Point): Resident | null;
   residentAtHand(who: Resident): boolean;
@@ -96,6 +101,7 @@ export interface Ground extends HouseGround, VendorGround {
 }
 
 /** What the pointer shows on something that a tool in use, or a bandage, is good for. */
+const BREAKABLE_NAMES: Record<Breakable, string> = { barrel: 'Barrels', crate: 'Crates', pot: 'Pots', hay: 'Hay' };
 const USES: Record<Workplace | 'person', Cursor> = { rock: 'mine', tree: 'chop', forge: 'smelt', anvil: 'smith', workbench: 'smith', loom: 'smith', person: 'heal' };
 
 /** Where things are made. */
@@ -309,7 +315,7 @@ export class Inventory {
       } else if (item && ground.canReach(item) && stays(item)) ground.setDragging(true);
       else if (item && ground.canReach(item)) {
         this.begin(item, event, { x: ITEM_SIZE / 2, y: ITEM_SIZE / 2 });
-      } else if (event.button === 0 && this.stationUnder(at(event))) {
+      } else if (event.button === 0 && (this.stationUnder(at(event)) || ground.breakableUnder(at(event)))) {
         ground.setDragging(true);
       } else if (resident) {
         ground.setDragging(true);
@@ -337,8 +343,10 @@ export class Inventory {
     canvas.addEventListener('dblclick', (event) => {
       const monster = ground.monsterUnder(at(event));
       const item = ground.itemAt(at(event));
+      const breakable = ground.breakableUnder(at(event));
       if (monster) this.send({ type: 'attack', id: monster.id });
       else if (item && ground.canReach(item)) this.use(item);
+      else if (breakable && !ground.personInView(at(event))) this.smash(breakable);
       else this.openCraft(this.stationUnder(at(event)));
     }, { signal });
     window.addEventListener('pointermove', (event) => this.moveTo(event), { signal });
@@ -523,6 +531,7 @@ export class Inventory {
     const station = free && this.stationUnder(pointer.at);
     const person = free && !this.drag && !resident && !vendor && !station && this.ground.personUnder(pointer.at);
     const seen = person || (free && !this.drag && !resident && !vendor && !station && this.ground.personInView(pointer.at));
+    const breakable = free && !this.drag && !resident && !vendor && !station && !seen && this.ground.breakableUnder(pointer.at);
     const sign = free && !this.drag && !resident && !vendor && !seen && this.ground.signUnder(pointer.at);
     if (pointer?.target === this.canvas) {
       this.setCursor(this.houses.planning ? cursor('aim') : this.aiming ? cursor(this.fits(this.aiming.at, pointer.at) ? USES[this.aiming.at] : 'aim')
@@ -532,7 +541,7 @@ export class Inventory {
         : this.ground.isGhost() ? this.wayCursor(pointer.at) // nothing else answers the dead
         : monster ? cursor(!this.shootingRange ? 'attack' : monster.away > this.shootingRange ? 'aim' : 'shoot')
         : item && this.ground.canReach(item) ? cursor(stays(item) ? 'look' : 'grab')
-        : station ? cursor(USES[station]) : resident || vendor ? cursor('shop') : person ? cursor('trade')
+        : breakable ? cursor('attack') : station ? cursor(USES[station]) : resident || vendor ? cursor('shop') : person ? cursor('trade')
         : sign && this.ground.houseAtHand(sign.id) ? cursor('look')
         : this.wayCursor(pointer.at));
     }
@@ -541,6 +550,7 @@ export class Inventory {
     }
     else if (item) this.showTip(item, pointer!.at);
     else if (seen) this.showText(`${seen.ghost ? 'The ghost of ' : ''}${nameWithTitle(seen)}${person && !person.ghost ? '. Right-click to trade.' : ''}`, pointer!.at);
+    else if (breakable && !this.ground.isGhost()) this.showText(`${BREAKABLE_NAMES[breakable.kind]}. Double-click to smash.`, pointer!.at);
     else if (resident === 'healer') this.showText('The healer. Click to be brought back to life.', pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);
@@ -1319,6 +1329,10 @@ export class Inventory {
     else this.ground.notice(`Nothing happens. A ${itemLabel({ ...item, amount: 1 })} cannot be opened, worn or used.`);
   }
 
+  private smash({ x, y }: Point): void {
+    this.send({ type: 'smash', x, y });
+  }
+
   private bandage(id: number | null): void {
     if (id === null) this.ground.notice('There is nobody within reach there.');
     else this.send({ type: 'bandage', id });
@@ -1371,6 +1385,7 @@ export class Inventory {
           .sort((a, b) => rank(a) - rank(b))[0];
         const house = this.ground.houseAtHand();
         const vendor = this.ground.vendorAtHand();
+        const breakable = this.ground.breakableAtHand();
         if (this.ground.isGhost() && this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
         else if (!chosen && vendor && !this.vendor.shows(vendor.id)) this.send({ type: 'open', id: -vendor.id });
         else if (item) this.use(item, true);
@@ -1380,6 +1395,7 @@ export class Inventory {
         else if (this.ground.residentAtHand('banker')) this.send({ type: 'open', id: BANK_BOX });
         else if (this.ground.residentAtHand('forester')) this.send({ type: 'forester' });
         else if (house) this.houses.open(house);
+        else if (breakable) this.smash(breakable);
         else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the banker, the forester, a vendor or the sign of a house.');
         break;
       }

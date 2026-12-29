@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { TOWN_STYLES, piecesOf, roofLift, type DoorSide } from '../src/shared/houses.ts';
-import { WorldMap, contains, tilesIn, type TiledMap, type TiledTileset } from '../src/shared/world-map.ts';
+import { WorldMap, contains, tilesIn, type Breakable, type TiledMap, type TiledTileset } from '../src/shared/world-map.ts';
 import { distancesTo } from '../src/shared/world.ts';
 
 const SIZE = 256;
@@ -41,6 +41,11 @@ const turned = (name: string, rest: Omit<TileDefinition, 'image'>) =>
 const wall = (name: string) =>
   EDGES.map((edge) => ({ image: art(`${name}_${edge}`), type: 'wall', walls: edge }));
 
+/** What can be smashed outside the town. */
+const BREAKABLE: Record<string, Breakable> = {
+  'Misc A8': 'barrel', 'Misc A9': 'barrel', 'Misc B1': 'crate', 'Misc B2': 'crate', 'Misc B3': 'crate', 'Misc A3': 'pot',
+  'Misc E1': 'hay', 'Misc E2': 'hay', 'Misc E3': 'hay', 'Misc E4': 'hay',
+};
 /** Props that characters can work at. */
 const STATIONS: Record<string, string> = { 'Misc C8': 'forge', 'Misc C2': 'anvil', 'Misc B28': 'workbench', 'Misc B60': 'loom' };
 
@@ -155,17 +160,21 @@ export function makeTileset() {
       x: TILE.width / 2 - ANCHOR.x,
       y: IMAGE - ANCHOR.y - TILE.height / 2,
     },
-    tiles: TILES.map(({ image, type, blocks, walls }, id) => ({
-      id,
-      image,
-      imagewidth: IMAGE,
-      imageheight: IMAGE,
-      type,
-      properties: [
-        ...(blocks ? [{ name: 'blocks', type: 'bool', value: true }] : []),
-        ...(walls ? [{ name: 'walls', type: 'string', value: walls }] : []),
-      ],
-    })),
+    tiles: TILES.map(({ image, type, blocks, walls }, id) => {
+      const breaks = BREAKABLE[image.slice(image.lastIndexOf('/') + 1).replace(/_.\.png$/, '')];
+      return {
+        id,
+        image,
+        imagewidth: IMAGE,
+        imageheight: IMAGE,
+        type,
+        properties: [
+          ...(blocks ? [{ name: 'blocks', type: 'bool', value: true }] : []),
+          ...(walls ? [{ name: 'walls', type: 'string', value: walls }] : []),
+          ...(breaks ? [{ name: 'breaks', type: 'string', value: breaks }] : []),
+        ],
+      };
+    }),
   } satisfies TiledTileset & Record<string, unknown>;
 }
 
@@ -563,7 +572,7 @@ export function generate(seed: number) {
   fence('rail', 166, 117, 173, 123, [[166, 120], [166, 121]]);
   place(
     [166, 110, 'Misc B15_S'], [161, 118, 'Misc E3_S'], [163, 118, 'Misc E2_S'], [160, 120, 'Misc E4_E'], [163, 122, 'Misc B6_S'], [161, 122, 'Misc B20_S'],
-    [162, 122, 'Misc A7_S'], [164, 120, 'Misc B9_E'], [157, 117, 'Misc B24_S'], [160, 114, 'Misc E1_S'],
+    [162, 122, 'Misc A7_S'], [164, 120, 'Misc B9_E'], [160, 122, 'Misc A3_S'], [157, 117, 'Misc B24_S'], [160, 114, 'Misc E1_S'],
   );
 
   // A palisade camp among the autumn trees
@@ -612,7 +621,7 @@ export function generate(seed: number) {
     if (inland(x, y) >= 0 && chance(seed, 26, x, y) < 0.85) put('ground', x, y, `Ground H1_${turn(8, x, y)}`);
   });
   for (let x = 135; x <= 145; x += 2) for (const y of [242, 249]) place([x, y, chance(seed, 27, x, y) < 0.6 ? 'Wall A6_S' : `Wall A8_${turn(5, x, y)}`]);
-  place([140, 245, 'Misc C14_S'], [138, 244, 'Misc C7_S'], [138, 247, 'Misc C7_S'], [143, 246, 'Wall A8_E']);
+  place([140, 245, 'Misc C14_S'], [138, 244, 'Misc C7_S'], [138, 247, 'Misc C7_S'], [143, 246, 'Wall A8_E'], [142, 244, 'Misc A3_S'], [137, 246, 'Misc A3_S']);
 
   // A jetty on the great lake
   const isWater = (x: number, y: number) => layers.get('ground')![y * SIZE + x] === tile('water');
@@ -665,6 +674,7 @@ export function generate(seed: number) {
   areas.push({ name: 'hungry wolves', type: 'hunting-ground', ...HUNTING_GROUND, hunts: [idOf('wolf'), idOf('deer')] });
 
   for (const region of REGIONS) areas.push({ type: 'region', ...region });
+  areas.push({ name: 'town', type: 'town', x: SIZE / 2 - TOWN_RADIUS, y: SIZE / 2 - TOWN_RADIUS, width: 2 * TOWN_RADIUS + 1, height: 2 * TOWN_RADIUS + 1 });
 
   const tileLayers = [...layers].map(([name, data], i) => ({
     type: 'tilelayer' as const,

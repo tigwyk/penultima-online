@@ -8,6 +8,7 @@ export const ANCHOR = { x: 128, y: 209 };
 export const ATLAS = 'tiles';
 
 const WIDTH = 2048;
+const SMOKE_ALPHA = 24;
 const GAP = 2;
 const STAND_IN_COLOURS: Record<string, string> = {
   water: '#265c7c', grass: '#4d6b35', dirt: '#6b4f2f', gravel: '#5c5a55', paving: '#7d7a72',
@@ -19,28 +20,38 @@ export function loadTiles(scene: Phaser.Scene, map: WorldMap): void {
   for (const [id, tile] of map.tiles) scene.load.image(`tile-${id}`, tile.image);
 }
 
-/**
- * Gathers the loaded pictures into one texture without their empty borders, so that thousands of
- * tiles can be drawn together. Pictures that failed to load get a plain shape instead.
- */
+/** The tiles of the map in one texture. Pictures that failed to load get a plain shape instead. */
 export function buildAtlas(scene: Phaser.Scene, map: WorldMap): void {
+  gather(scene, ATLAS, [...map.tiles].map(([id, tile]) => ({ id, key: `tile-${id}`, tile })));
+}
+
+/**
+ * Gathers loaded pictures into one texture without their empty borders, so that thousands can be drawn together.
+ * One that failed to load gets the plain shape of its tile, or is left out. `noSmoke` clears what is almost invisible,
+ * for a picture that stays.
+ */
+export function gather(scene: Phaser.Scene, name: string, all: { id: number | string; key: string; tile?: Tile; noSmoke?: boolean }[]): void {
   const scratch = document.createElement('canvas');
   scratch.width = scratch.height = IMAGE;
   const context = scratch.getContext('2d', { willReadFrequently: true })!;
-  const draw = (id: number, tile: Tile) => {
+  const draw = ({ key, tile, noSmoke }: (typeof all)[number]) => {
     context.clearRect(0, 0, IMAGE, IMAGE);
-    const key = `tile-${id}`;
     if (scene.textures.exists(key)) {
       context.drawImage(scene.textures.get(key).getSourceImage() as HTMLImageElement, 0, 0);
-    } else {
+    } else if (tile) {
       drawStandIn(context, tile);
+    }
+    if (noSmoke) {
+      const picture = context.getImageData(0, 0, IMAGE, IMAGE);
+      for (let i = 3; i < picture.data.length; i += 4) if (picture.data[i]! <= SMOKE_ALPHA) picture.data[i] = 0;
+      context.putImageData(picture, 0, 0);
     }
   };
 
-  const pictures = [...map.tiles].flatMap(([id, tile]) => {
-    draw(id, tile);
+  const pictures = all.flatMap((one) => {
+    draw(one);
     const box = opaqueBox(context.getImageData(0, 0, IMAGE, IMAGE).data);
-    return box ? [{ id, tile, ...box }] : [];
+    return box ? [{ ...one, ...box }] : [];
   }).sort((a, b) => b.height - a.height);
 
   let x = 0;
@@ -58,17 +69,18 @@ export function buildAtlas(scene: Phaser.Scene, map: WorldMap): void {
     return place;
   });
 
-  const atlas = scene.textures.createCanvas(ATLAS, WIDTH, y + rowHeight)!;
-  pictures.forEach(({ id, tile, left, top, width, height }, i) => {
+  const atlas = scene.textures.createCanvas(name, WIDTH, Math.max(1, y + rowHeight))!;
+  pictures.forEach((picture, i) => {
+    const { id, left, top, width, height } = picture;
     const place = places[i]!;
-    draw(id, tile);
+    draw(picture);
     atlas.context.drawImage(scratch, left, top, width, height, place.x, place.y, width, height);
     atlas.add(id, 0, place.x, place.y, width, height)!
       .setTrim(IMAGE, IMAGE, left, top, width, height);
   });
   atlas.refresh();
-  for (const id of map.tiles.keys()) {
-    if (scene.textures.exists(`tile-${id}`)) scene.textures.remove(`tile-${id}`);
+  for (const { key } of all) {
+    if (scene.textures.exists(key)) scene.textures.remove(key);
   }
 }
 

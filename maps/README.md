@@ -25,7 +25,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 | `things` | Trees, rocks, furniture, and tall wheat, which does not block. |
 | `walls-front` | Walls on the south and east edges, and their corner. |
 | `roof-1`, `roof-2`, `roof-3` | Rings of roof, from the eaves up. |
-| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `hunting-ground` or `region`. |
+| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `hunting-ground`, `region` or `town`. |
 
 - A picture's ending, `_N`, `_E`, `_S` or `_W`, is the edge a wall stands on. North is the upper right of the screen, east the lower right. For the corner `Wall D10`, `_N` covers north and east, `_E` south and east, `_S` south and west, `_W` north and west.
 - Every building needs an area of class `building` over all its tiles. The game uses it to hide the roof and, for `inn`, to know who is resting there.
@@ -34,10 +34,11 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 - An area of class `monsters` is named after what lives there, such as `skeleton`, `wolf` or `sheep` (the names in `src/shared/monsters.ts`), and has a number property `limit`: how many.
 - An area of class `hunting-ground` is where wolves roam while they are hungry. Its object properties `wolf` and `deer` name the `monsters` area those wolves live in, and that of the deer they live off. It covers all of the wolves' own area.
 - An area of class `region` has the name that players read when they enter it. Where several overlap, the last one counts.
+- A tile with a property `breaks` (`barrel`, `crate`, `pot` or `hay`) can be smashed, except in an area of class `town`. Rocks and trees break by themselves when they are empty.
 - Fences, hedges and palisades are walls too: they stop steps, sight and arrows. Keep them out of the areas of animals, whose flight they would end.
 - `Torch2` (class `torch`) and `FirePlace` (class `campfire`) get a flame and light in the game. Trees get their shadows there, so do not draw any.
 - Do not flip or rotate tiles; choose another picture. Do not rename layers.
-- The houses of players are not in this file. The game draws them over the map, with pictures from the same tileset (`src/shared/houses.ts`), so do not remove pictures that the map itself does not use.
+- The houses of players are not in this file. The game draws them over the map, with pictures from the same tileset (`src/shared/houses.ts`), so do not remove pictures that the map itself does not use. `Tree A4_S` is the stump of every felled tree.
 - To add a picture, add it to the end of the tileset in Tiled, then run the copy script again.
 
 ## Starting again

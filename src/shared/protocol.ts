@@ -64,6 +64,8 @@ export type ClientMessage =
   | { type: 'cancel' }
   /** Fights a monster until it is dead or out of sight, or something else begins. */
   | { type: 'attack'; id: number }
+  /** Breaks a barrel or the like that stands there. */
+  | ({ type: 'smash' } & Point)
   /** Takes whatever fits out of a corpse. */
   | { type: 'takeAll'; id: number }
   /** Puts a bandage on a character, which may be the sender's own. */
@@ -177,8 +179,14 @@ export type ServerMessage =
   /** Someone in view, or the receiver, began to work, facing this way. Ore is smelted without a tool. */
   | { type: 'work'; id: number; direction: Direction; tool?: Worn[number] }
   /** And stopped, or could not begin. Only the worker is told why, unless it chose to. */
-  /** `tool` is what is missing when something is `needed`, and `at` the rock or tree that is `empty`. */
-  | { type: 'rest'; id: number; reason?: Hindrance; tool?: ItemKind; at?: Point }
+  /** `tool` is what is missing when something is `needed`. */
+  | { type: 'rest'; id: number; reason?: Hindrance; tool?: ItemKind }
+  /** Every rock and tree in the world that is empty, and everything smashed, on arrival, if there is any. */
+  | { type: 'broken'; tiles: Point[] }
+  /** One of them broke just now, at the blow of the character `by` if it was smashed. */
+  | ({ type: 'breaks'; by?: number } & Point)
+  /** One of them is whole again. */
+  | ({ type: 'mends' } & Point)
   /** Where the receiver works there is something better, which it is not skilled enough to get out. */
   | { type: 'better'; material: Material; skill: Skill }
   /** The health of the receiver, or of what it is fighting. */
@@ -369,6 +377,10 @@ export function parseClientMessage(text: string): ClientMessage | null {
     const { id, x, y } = message;
     return isWhole(id, 1, MAX_ID) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)
       ? { type: message.type, id, x, y } : null;
+  }
+  if (message.type === 'smash') {
+    const { x, y } = message;
+    return isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID) ? { type: 'smash', x, y } : null;
   }
   if (message.type === 'repair') {
     const { id, x, y, contract } = message;

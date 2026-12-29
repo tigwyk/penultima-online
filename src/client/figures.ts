@@ -27,11 +27,11 @@ const SHIELD_IN_FRONT: readonly Direction[] = [3, 4, 5, 6];
 
 /** What to draw for someone, from the back to the front, in the order that the pack was made for. Armour takes the place of clothes, and a helmet that of hair. */
 export function layersOf(looks: Looks, worn: Worn, direction: Direction): Layer[] {
-  const gear: Partial<Record<Slot, Layer>> = {};
+  const gear: Partial<Record<Slot, Layer>> = {}; // a tool has no slot, and is held as a weapon is
   for (const { kind, material } of worn) {
     if (!GEAR[kind]) continue;
     const [piece, paint] = GEAR[kind];
-    gear[kindOf({ kind }).slot!] = { piece, colour: paint[material ?? 'plain'] ?? paint.plain };
+    gear[kindOf({ kind }).slot ?? 'right'] = { piece, colour: paint[material ?? 'plain'] ?? paint.plain };
   }
   const hairColour = LOOKS.hairColour[looks.hairColour];
   const hair = HAIR[looks.hair];

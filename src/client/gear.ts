@@ -12,11 +12,12 @@ const WOOD: Paint = { plain: 0xb07a48, oak: 0xb8903c, ash: 0xf4e6c0, yew: 0xd868
 const LEATHER: Paint = { plain: 0xb87c4c, thick: 0x7c6454 };
 const STUDDED: Paint = { plain: 0x80563a, thick: 0x5c4a40 };
 
-/** The piece of the character creator for everything that is worn or held. It has none for gorgets. [default] */
+/** The piece of the character creator for everything that is worn, held or swung at work. It has none for gorgets and small tools. [default] */
 export const GEAR: Partial<Record<ItemKind, [piece: string, paint: Paint]>> = {
   dagger: ['Melee1', IRON], sword: ['Melee5', IRON], rapier: ['Melee8', IRON], katana: ['Melee6', IRON], spear: ['Melee25', IRON],
   waraxe: ['Melee14', IRON], mace: ['Melee12', IRON], warhammer: ['Melee11', IRON],
   staff: ['Melee24', WOOD], bow: ['Ranged7', WOOD], crossbow: ['Ranged5', WOOD],
+  pickaxe: ['Melee18', IRON], axe: ['Melee17', IRON], hammer: ['Melee10', IRON],
   buckler: ['Shield1', IRON], shield: ['Shield5', IRON], heater: ['Shield3', IRON], woodenshield: ['Shield7', WOOD],
   leathercap: ['Head16', LEATHER], leathertunic: ['Chest4', LEATHER], leatherleggings: ['Legs6', LEATHER],
   leathersleeves: ['Hands3', LEATHER], leathergloves: ['Hands1', LEATHER],

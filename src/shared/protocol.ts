@@ -108,6 +108,8 @@ export type ServerMessage =
     /** Missing for monsters. */
     looks?: Looks;
     worn?: Worn;
+    /** What it works with, if it does. */
+    tool?: Worn[number];
     monster?: MonsterKind; ghost?: boolean;
     /** What its highest skill makes it, if that is high enough. */
     title?: string;
@@ -119,8 +121,8 @@ export type ServerMessage =
   /** A monster that died leaves in its own way. */
   | { type: 'leave'; id: number; died?: boolean }
   | ({ type: 'step'; id: number; direction: Direction; run: boolean } & Position)
-  /** Someone in view, or the receiver, began to work, facing this way. */
-  | { type: 'work'; id: number; direction: Direction }
+  /** Someone in view, or the receiver, began to work, facing this way. Ore is smelted without a tool. */
+  | { type: 'work'; id: number; direction: Direction; tool?: Worn[number] }
   /** And stopped, or could not begin. Only the worker is told why, unless it chose to. */
   /** `tool` is what is missing when something is `needed`. */
   | { type: 'rest'; id: number; reason?: Hindrance; tool?: ItemKind }

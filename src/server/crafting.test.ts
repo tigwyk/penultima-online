@@ -443,3 +443,19 @@ test('what recycling gives falls to the ground when the backpack is full', () =>
   expect(w.count('sword')).toBe(0);
   expect(w.all().filter(({ kind }) => kind === 'ingot')).toMatchObject([{ amount: 5, owner: null, bag: null, x: 128, y: 128 }]);
 });
+
+test('everyone near is told the tool that someone works with, and of what it is', () => {
+  const { sim, ann, bob, run } = world([
+    item(1, 'ingot', 50), item(2, 'hammer', 1, { material: 'copper', durability: 5, maximum: 150, maker: 'Ann' }), item(3, 'sword', 1, { durability: 10, maximum: 100 }), item(4, 'ore', 10),
+  ]);
+  const toldWhen = (begin: () => void) => {
+    begin();
+    const told = run(CRAFT_MS + GATHER_MS).filter(({ to }) => to === bob).map(({ message }) => message);
+    return told.flatMap((message) => (message.type === 'work' ? [message.tool] : []));
+  };
+  const copper = { kind: 'hammer', material: 'copper' };
+  expect(toldWhen(() => sim.craft(ann, 'dagger', ANVIL))).toEqual([copper]); // the most worn one
+  expect(toldWhen(() => sim.repair(ann, 3, ANVIL))).toEqual([copper]);
+  expect(toldWhen(() => sim.recycle(ann, 3, ANVIL))).toEqual([copper]);
+  expect(toldWhen(() => sim.use(ann, 4, FORGE))).toEqual([undefined]); // ore is no tool
+});

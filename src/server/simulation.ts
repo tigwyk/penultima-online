@@ -183,7 +183,7 @@ export interface Character extends Sheet {
   /** The bags whose contents the player is told about, and `BANK_BOX` while its own is open. */
   open: Set<number>;
   /** What it is doing; the next attempt succeeds or fails at `due`. */
-  work: { job: Job; due: number } | null;
+  work: { job: Job; due: number; tool?: Worn[number] } | null;
   /** Characters this one has been told about. Always mutual. */
   known: Set<Character>;
   /** The same for monsters. */
@@ -894,7 +894,7 @@ export class Simulation {
 
   /** The same as others see it. */
   private wornOn(character: Character): Worn {
-    return this.wornBy(character).map(({ kind, material }) => ({ kind, ...(material && { material }) }));
+    return this.wornBy(character).map(seenOf);
   }
 
   private wound(monster: Monster, by: Character, damage: number): void {
@@ -1083,11 +1083,14 @@ export class Simulation {
     this.endHealing(character, 'left');
     const { target } = job;
     const duration = job.type === 'use' ? GATHER_MS : CRAFT_MS;
-    character.work = { job, due: Math.max(this.now, character.busyUntil) + duration };
+    const tool = this.toolOf(character, job);
+    character.work = { job, due: Math.max(this.now, character.busyUntil) + duration, ...(tool && { tool: seenOf(tool) }) };
     const { x, y } = character.tile;
     character.direction = directionToward(tileToScreen({ x: target.x - x, y: target.y - y })) ?? character.direction; // sewing is done where one stands
     this.changed.add(character);
-    this.announceWork(character, { type: 'work', id: character.id, direction: character.direction });
+    this.announceWork(character, {
+      type: 'work', id: character.id, direction: character.direction, ...(tool && { tool: character.work.tool }),
+    });
   }
 
   private whyNotWork(character: Character, job: Job): Hindrance | null {
@@ -1141,6 +1144,14 @@ export class Simulation {
   private toolFor(character: Character, kind: Craftable, worked?: Item): Item | undefined {
     return this.stacksOf(character, recipeOf(kind).tool).filter((tool) => tool !== worked)
       .sort((a, b) => a.durability! - b.durability!)[0];
+  }
+
+  /** What someone who can do this job does it with. */
+  private toolOf(character: Character, job: Job): Item | undefined {
+    if (job.type === 'craft') return this.toolFor(character, job.kind);
+    const item = this.items.get(job.item)!;
+    if (job.type === 'use') return useOf(item)!.at === 'forge' ? undefined : item;
+    return this.toolFor(character, item.kind as Craftable, item);
   }
 
   private explain(job: Job, reason: Hindrance): { reason: Hindrance; tool?: ItemKind } {
@@ -1285,13 +1296,13 @@ export class Simulation {
   private rest(character: Character, why: { reason?: Hindrance; tool?: ItemKind } = {}): void {
     if (!character.work) return;
     character.work = null;
-    this.announceWork(character, { type: 'rest', id: character.id }, why);
+    this.announceWork(character, { type: 'rest', id: character.id }, { type: 'rest', id: character.id, ...why });
   }
 
   private announceWork(
-    character: Character, message: ServerMessage & { type: 'work' | 'rest' }, forItself: { reason?: Hindrance; tool?: ItemKind } = {},
+    character: Character, message: ServerMessage & { type: 'work' | 'rest' }, forItself = message,
   ): void {
-    this.send(character, { ...message, ...forItself });
+    this.send(character, forItself);
     for (const other of character.known) this.send(other, message);
   }
 
@@ -1921,7 +1932,7 @@ export class Simulation {
       return { type: 'enter', id, name: MONSTERS[kind].name, direction, working: false, monster: kind, ...tile };
     }
     return {
-      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.health === 0 && { ghost: true }), ...(who.title && { title: who.title }),
+      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.health === 0 && { ghost: true }), ...(who.title && { title: who.title }),
     };
   }
 
@@ -1960,6 +1971,11 @@ function viewItem({ expires: _, corpse, ...view }: Item): ItemView {
   if (!corpse) return view;
   const { until: __, ...who } = corpse;
   return { ...view, corpse: who };
+}
+
+/** What everyone near may know of a thing that someone wears or uses. */
+function seenOf({ kind, material }: Item): Worn[number] {
+  return { kind, ...(material && { material }) };
 }
 
 function isMonster(fighter: Fighter): fighter is Monster {

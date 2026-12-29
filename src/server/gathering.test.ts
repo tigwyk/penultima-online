@@ -68,8 +68,9 @@ test('work gives one piece every two seconds until a step ends it, and everyone 
   const count = counter(sim);
   sim.use(ann, PICKAXE, ROCK);
   let messages = run(GATHER_MS - TICK_MS);
-  expect(ofType(messages, ann, 'work')).toEqual([{ type: 'work', id: ann, direction: SE }]);
-  expect(ofType(messages, bob, 'work')).toEqual([{ type: 'work', id: ann, direction: SE }]);
+  const work = { type: 'work', id: ann, direction: SE, tool: { kind: 'pickaxe' } };
+  expect(ofType(messages, ann, 'work')).toEqual([work]);
+  expect(ofType(messages, bob, 'work')).toEqual([work]);
   expect(count('ore')).toBe(0);
   run(2 * TICK_MS);
   expect(count('ore')).toBe(1);
@@ -77,7 +78,7 @@ test('work gives one piece every two seconds until a step ends it, and everyone 
   expect(count('ore')).toBe(3);
   sim.disconnect(bob);
   sim.join('Bob');
-  expect(ofType(run(TICK_MS), bob, 'enter')).toMatchObject([{ id: ann, working: true }]);
+  expect(ofType(run(TICK_MS), bob, 'enter')).toMatchObject([{ id: ann, working: true, tool: { kind: 'pickaxe' } }]);
 
   sim.step(ann, NW, true, 0);
   messages = run(TICK_MS);

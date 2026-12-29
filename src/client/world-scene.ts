@@ -215,8 +215,8 @@ export class WorldScene extends Phaser.Scene {
   private ghostPanel!: GhostPanel;
   private lifeOffer: ItemWindow | null = null;
   private readonly closing = new AbortController();
-  /** Which way those who work are facing, by their id. */
-  private readonly working = new Map<number, Direction>();
+  /** Which way those who work are facing and what tool they use, by their id. */
+  private readonly working = new Map<number, { direction: Direction; tool?: Worn[number] }>();
   /** What lies on the ground in view. */
   private readonly items = new Map<number, GroundItem>();
   private readonly looks: Looks;
@@ -269,15 +269,15 @@ export class WorldScene extends Phaser.Scene {
         };
         this.others.set(id, other);
         this.colour(id);
-        if (message.working) this.working.set(id, message.direction);
+        if (message.working) this.working.set(id, message);
+        this.dress(id);
         break;
       }
       case 'worn': {
         const other = this.others.get(message.id);
         if (other) other.worn = message.worn;
         else if (message.id === this.id) this.worn = message.worn;
-        const sprite = this.figure(message.id);
-        if (sprite instanceof PersonSprite) sprite.wear(message.worn);
+        this.dress(message.id);
         break;
       }
       case 'title': {
@@ -294,10 +294,12 @@ export class WorldScene extends Phaser.Scene {
         this.arrivals.delete(message.id);
         break;
       case 'work':
-        this.working.set(message.id, message.direction);
+        this.working.set(message.id, message);
+        this.dress(message.id);
         break;
       case 'rest':
         this.working.delete(message.id);
+        this.dress(message.id);
         if (message.tool) this.chat.notice(`You need a ${ITEM_KINDS[message.tool].one} in your backpack.`);
         else if (message.reason) this.chat.notice(HINDRANCES[message.reason]);
         break;
@@ -906,7 +908,7 @@ export class WorldScene extends Phaser.Scene {
       }
       this.swings.delete(id);
     }
-    const facing = this.working.get(id);
+    const facing = this.working.get(id)?.direction;
     let action: Action = 'idle';
     if (mover.moving) action = mover.running && 'run' in SHEETS[look] ? 'run' : 'walk';
     else if (facing !== undefined) {
@@ -914,6 +916,15 @@ export class WorldScene extends Phaser.Scene {
       action = 'work';
     }
     sprite.play(`${look}-${action}-${mover.direction}`, true);
+  }
+
+  /** Shows what someone wears. Those who work hold their tool, if any, and nothing else. */
+  private dress(id: number): void {
+    const sprite = this.figure(id);
+    if (!(sprite instanceof PersonSprite)) return;
+    const worn = (id === this.id ? this.worn : this.others.get(id)!.worn) ?? [];
+    const work = this.working.get(id);
+    sprite.wear(work ? [...worn.filter(({ kind }) => !['left', 'right'].includes(kindOf({ kind }).slot!)), ...(work.tool ? [work.tool] : [])] : worn);
   }
 
   /** The texture and frame that show a figure. */

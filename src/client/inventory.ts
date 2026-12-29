@@ -5,7 +5,7 @@ import {
 } from '../shared/crafting.ts';
 import {
   BANK_BOX, EXCEPTIONAL_DURABILITY, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, countLabel, effectOf, itemDetails, itemLabel, kindOf, nameOf, stacksWith, type Destination, type ItemKind, type ItemView,
-  type Corpse, type Slot,
+  type Corpse, type Slot, type Worn,
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
@@ -63,6 +63,9 @@ export interface Ground {
   askReport(name: string): void;
   isOwn(screen: Point): boolean;
   ownId(): number;
+  ownName(): string;
+  /** Draws a person as it was last seen. Returns what it wears, or null, with nothing drawn, if it is not in view. */
+  drawFigure(id: number, canvas: HTMLCanvasElement): Worn | null;
   isGhost(): boolean;
   /** Which way the character would walk to a point, or null if it is there already. */
   wayTo(screen: Point): Direction | null;
@@ -111,6 +114,16 @@ function nameWithTitle({ name, title }: Pick<Person, 'name' | 'title'>): string 
   return title ? `${name}, ${title}` : name;
 }
 
+/** For a person, in the pixels of the pieces. The page shows it larger. */
+function figureCanvas(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.className = 'figure';
+  canvas.width = 44;
+  canvas.height = 48;
+  canvas.role = 'img';
+  return canvas;
+}
+
 /** Which of the opened bags something is directly in, if any. */
 function bagOf(place: ItemView['place']): number | null {
   return place.in === 'bag' ? place.bag : place.in === 'bank' ? BANK_BOX : null;
@@ -123,6 +136,12 @@ export class Inventory {
   private readonly root = $('#windows');
   private readonly pack: ItemWindow;
   private readonly worn: ItemWindow;
+  private readonly ownFigure = figureCanvas();
+  /** Shows the person that was last looked at. */
+  private readonly other: ItemWindow;
+  private readonly otherFigure = figureCanvas();
+  private readonly otherName = document.createElement('p');
+  private lookedAt: number | null = null;
   private readonly skills: ItemWindow;
   private readonly help: ItemWindow;
   /** What a newcomer could try, ticked off from here and from the world. */
@@ -196,6 +215,11 @@ export class Inventory {
     this.worn = this.addWindow('Worn', () => this.toggle(this.worn));
     this.slots = this.fillWorn();
     this.worn.moveTo(window.innerWidth - this.worn.element.offsetWidth - 12, 12 + this.pack.element.offsetHeight + 8);
+    this.other = this.addWindow('Person', () => this.toggle(this.other));
+    this.other.content.className = 'other';
+    this.other.content.append(this.otherFigure, this.otherName);
+    this.other.moveTo(334, 12);
+    this.other.element.hidden = true;
     this.skills = this.addWindow('Skills', () => this.toggle(this.skills));
     this.fillSkills();
     this.skills.moveTo(334, 12); // beside the things to try
@@ -536,8 +560,36 @@ export class Inventory {
       content.append(row);
       return [slot, place];
     });
-    content.append(this.protection, this.weight);
+    const name = document.createElement('p');
+    name.className = 'nameplate';
+    name.textContent = this.ground.ownName();
+    this.otherName.className = 'nameplate';
+    this.ownFigure.ariaHidden = 'true'; // the slots say the same
+    this.showFigure(this.ground.ownId());
+    const about = document.createElement('div');
+    about.style.gridArea = 'about';
+    about.append(name, this.protection, this.weight);
+    content.append(this.ownFigure, about);
     return Object.fromEntries(slots) as Record<Slot, HTMLElement>;
+  }
+
+  /** Draws a person again, if one of the windows shows it. */
+  showFigure(id: number): void {
+    if (id === this.ground.ownId()) this.ground.drawFigure(id, this.ownFigure);
+    if (id !== this.lookedAt) return;
+    const worn = this.ground.drawFigure(id, this.otherFigure);
+    if (worn) this.otherFigure.ariaLabel = `Wears and holds: ${worn.map((item) => itemLabel({ ...item, amount: 1 })).join(', ') || 'no gear'}`;
+  }
+
+  private lookAt({ id, name }: Person): void {
+    this.lookedAt = id;
+    this.otherFigure.getContext('2d')!.clearRect(0, 0, this.otherFigure.width, this.otherFigure.height); // they may just have left
+    this.otherFigure.ariaLabel = `${name} is out of view`;
+    this.showFigure(id);
+    this.other.rename(`What ${name} wears`);
+    this.otherName.textContent = name;
+    this.other.element.hidden = false;
+    this.other.raise();
   }
 
   private fillSkills(): void {
@@ -1050,8 +1102,10 @@ export class Inventory {
     this.showShop();
   }
 
-  private openMenu({ id, name }: Person, { x, y }: Point): void {
+  private openMenu(person: Person, { x, y }: Point): void {
+    const { id, name } = person;
     const choices: [string, () => void][] = [
+      [`Look at ${name}`, () => this.lookAt(person)],
       [`Trade with ${name}`, () => this.send({ type: 'trade', id })],
       [`Message ${name}`, () => this.ground.writeTo(name)],
       [`Mute ${name}`, () => this.send({ type: 'mute', name })],

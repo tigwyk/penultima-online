@@ -17,7 +17,7 @@ import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { canReach, canStep, distance, hasLine, stepDuration } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
-import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cutPieces, type Places } from './figures.ts';
+import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cssOf, cutPieces, drawPerson, type Places } from './figures.ts';
 import { GhostPanel, way } from './ghost-panel.ts';
 import { HealthBars } from './health.ts';
 import { Inventory, type Person, type Resident } from './inventory.ts';
@@ -290,6 +290,7 @@ export class WorldScene extends Phaser.Scene {
         this.colour(id);
         if (message.working) this.working.set(id, message);
         this.dress(id);
+        this.inventory.showFigure(id);
         break;
       }
       case 'worn': {
@@ -297,6 +298,7 @@ export class WorldScene extends Phaser.Scene {
         if (other) other.worn = message.worn;
         else if (message.id === this.id) this.worn = message.worn;
         this.dress(message.id);
+        this.inventory.showFigure(message.id);
         break;
       }
       case 'title': {
@@ -643,6 +645,8 @@ export class WorldScene extends Phaser.Scene {
       residentAtHand: (who) => this.residentAtHand(who),
       isOwn: (screen) => isOnPerson(worldAt(screen), this.avatar),
       ownId: () => this.id,
+      ownName: () => this.name,
+      drawFigure: (id, canvas) => this.drawFigure(id, canvas),
       isGhost: () => this.ghost,
       wayTo: (screen) => this.wayTo(worldAt(screen)),
       isWalking: () => this.input.activePointer.isDown && !this.dragging,
@@ -951,6 +955,21 @@ export class WorldScene extends Phaser.Scene {
     const worn = (id === this.id ? this.worn : this.others.get(id)!.worn) ?? [];
     const work = this.working.get(id);
     sprite.wear(work ? [...worn.filter(({ kind }) => !['left', 'right'].includes(kindOf({ kind }).slot!)), ...(work.tool ? [work.tool] : [])] : worn);
+  }
+
+  /** Draws a person in view for the paperdoll, facing the viewer. Returns what it wears, or null if it is not in view. */
+  private drawFigure(id: number, canvas: HTMLCanvasElement): Worn | null {
+    const { looks, worn = [] }: Pick<Other, 'looks' | 'worn'> = id === this.id ? { looks: this.looks, worn: this.worn } : this.others.get(id) ?? {};
+    if (!looks) return null;
+    const context = canvas.getContext('2d')!;
+    if (this.drawn.has('player')) {
+      const picture = this.textures.get(PEOPLE).getSourceImage() as HTMLImageElement;
+      drawPerson(context, picture, this.cache.json.get(PEOPLE) as Places, looks, worn, 1, { x: 44, y: 46 });
+    } else {
+      context.fillStyle = cssOf(LOOKS.dye[looks.topDye]);
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    return worn;
   }
 
   /** The texture and frame that show a figure. */

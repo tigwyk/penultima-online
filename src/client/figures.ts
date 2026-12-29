@@ -111,15 +111,15 @@ function multiply(one: number, other: number): number {
   return channel(16) | channel(8) | channel(0);
 }
 
-/** Draws someone who wears and holds nothing and stands still on a canvas, as the world does. `corner` is the point of the frame to begin at. */
+/** Draws someone who stands still on a canvas, as the world does. `corner` is the point of the frame to begin at. */
 export function drawPerson(
-  context: CanvasRenderingContext2D, picture: CanvasImageSource, places: Places, looks: Looks, direction: Direction, corner: Point,
+  context: CanvasRenderingContext2D, picture: CanvasImageSource, places: Places, looks: Looks, worn: Worn, direction: Direction, corner: Point,
 ): void {
   const { width, height } = context.canvas;
   const scratch = new OffscreenCanvas(width, height);
   const pen = scratch.getContext('2d')!;
   context.clearRect(0, 0, width, height);
-  for (const { piece, colour } of layersOf(looks, [], direction)) {
+  for (const { piece, colour } of layersOf(looks, worn, direction)) {
     const place = places[piece]?.Idle?.[direction * FRAMES_PER_ROW];
     if (!place?.[2]) continue; // nothing of this piece is to be seen
     const [x, y, w, h, left, top] = place;
@@ -127,11 +127,13 @@ export function drawPerson(
     pen.globalCompositeOperation = 'source-over';
     pen.clearRect(0, 0, width, height);
     drawPiece();
-    pen.globalCompositeOperation = 'multiply';
-    pen.fillStyle = cssOf(colour);
-    pen.fillRect(0, 0, width, height);
-    pen.globalCompositeOperation = 'destination-in';
-    drawPiece();
+    if (colour !== 0xffffff) { // which changes nothing, but would whiten the shadow, that one can see through
+      pen.globalCompositeOperation = 'multiply';
+      pen.fillStyle = cssOf(colour);
+      pen.fillRect(0, 0, width, height);
+      pen.globalCompositeOperation = 'destination-in';
+      drawPiece();
+    }
     context.drawImage(scratch, 0, 0);
   }
 }

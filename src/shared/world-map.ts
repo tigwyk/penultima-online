@@ -35,6 +35,10 @@ export interface TiledTileset {
   }[];
 }
 
+/** What a blow can break, by what it is. */
+export const BREAKABLES = ['barrel', 'crate', 'pot', 'hay'] as const;
+export type Breakable = (typeof BREAKABLES)[number];
+
 export interface Tile {
   /** Path of the picture, relative to the site's root. */
   image: string;
@@ -42,6 +46,7 @@ export interface Tile {
   blocks: boolean;
   /** Edges with a wall, as EDGE bits. */
   walls: number;
+  breaks?: Breakable;
 }
 
 export interface Rect extends Point {
@@ -51,7 +56,7 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `hunting-ground` or `region`. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `hunting-ground`, `region` or `town`, where nothing breaks. */
   kind: string;
   /** How many live there. Only for `monsters`, whose name is what lives there. */
   limit?: number;
@@ -81,6 +86,8 @@ export interface Ground extends Terrain {
   buildingAt(tile: Point): { name: string } | null;
   /** What can be worked on at a tile. */
   workplaceAt(tile: Point): Workplace | null;
+  /** What a blow would break at a tile. */
+  breakableAt(tile: Point): Breakable | null;
 }
 
 export interface Layer {
@@ -115,6 +122,7 @@ export class WorldMap implements Ground {
   private readonly walls: Uint8Array;
   private readonly grass: Uint8Array;
   private readonly workplaces = new Map<number, Workplace>();
+  private readonly breakables = new Map<number, Breakable>();
 
   /** Throws a readable error for mistakes that are easy to make in the editor. */
   constructor(map: TiledMap, tileset: TiledTileset) {
@@ -153,6 +161,7 @@ export class WorldMap implements Ground {
         this.walls[index]! |= tile.walls;
         const workplace = WORKPLACES.find((kind) => kind === tile.kind);
         if (workplace) this.workplaces.set(index, workplace);
+        if (tile.breaks) this.breakables.set(index, tile.breaks);
       });
       layers.push({
         name: layer.name, tiles: Uint16Array.from(layer.data), lift: -(layer.offsety ?? 0),
@@ -168,6 +177,9 @@ export class WorldMap implements Ground {
     this.layers = layers;
     this.areas = areas;
     this.buildings = areas.filter(({ kind }) => kind === 'building');
+    for (const town of areas.filter(({ kind }) => kind === 'town')) {
+      for (const { x, y } of tilesIn(town)) this.breakables.delete(y * this.size + x);
+    }
 
     const spawn = areas.find((area) => area.kind === 'spawn');
     if (!spawn) throw new Error('The map has no area of class "spawn"');
@@ -213,6 +225,10 @@ export class WorldMap implements Ground {
     return x >= 0 && x < this.size ? this.workplaces.get(y * this.size + x) ?? null : null;
   }
 
+  breakableAt({ x, y }: Point): Breakable | null {
+    return x >= 0 && x < this.size ? this.breakables.get(y * this.size + x) ?? null : null;
+  }
+
   /** The region around a tile, or null close to its border, so that pacing along one does not change it all the time. */
   regionAt({ x, y }: Point): string | null {
     const [one, other] = [-REGION_BORDER, REGION_BORDER].map((off) =>
@@ -253,11 +269,14 @@ function readTile({ image, type = '', properties = [] }: TiledTileset['tiles'][n
     if (!(letter in EDGE)) throw new Error(`Tile ${image} has a wall on unknown edge "${letter}"`);
     return bits | EDGE[letter as keyof typeof EDGE];
   }, 0);
+  const breaks = property('breaks') as Breakable | undefined;
+  if (breaks && !BREAKABLES.includes(breaks)) throw new Error(`Tile ${image} breaks like an unknown "${breaks}"`);
   return {
     image: image.replace(/^(\.\.\/)*public\//, ''),
     kind: type,
     blocks: property('blocks') === true,
     walls,
+    ...(breaks && { breaks }),
   };
 }
 

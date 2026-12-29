@@ -1,9 +1,9 @@
 import type { Workplace } from './gathering.ts';
 import type { Point } from './tiles.ts';
-import { contains, type Ground, type Rect, type SpawnArea } from './world-map.ts';
+import { contains, type Breakable, type Ground, type Rect, type SpawnArea } from './world-map.ts';
 
 /** An empty square map for tests, with obstacles where asked. Everyone starts around `spawn`. */
-export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], shopkeeper = null, healer = null, banker = null, forester = null, spawnAreas = [] }: {
+export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], breakables = [], shopkeeper = null, healer = null, banker = null, forester = null, spawnAreas = [] }: {
   size?: number;
   blocked?: [x: number, y: number][];
   walls?: [x: number, y: number, edges: number][];
@@ -16,8 +16,10 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
   spawnAreas?: SpawnArea[];
   /** These block their tiles. */
   sources?: [x: number, y: number, source: Workplace][];
+  /** So do these. */
+  breakables?: [x: number, y: number, kind: Breakable][];
 } = {}): Ground & { size: number } {
-  const closed = new Set([...blocked, ...sources].map(([x, y]) => y * size + x));
+  const closed = new Set([...blocked, ...sources, ...breakables].map(([x, y]) => y * size + x));
   const bySource = new Map(sources.map(([x, y, source]) => [y * size + x, source]));
   const edges = new Map(walls.map(([x, y, bits]) => [y * size + x, bits]));
   return {
@@ -29,6 +31,7 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
     isOpen: ({ x, y }) => x >= 0 && y >= 0 && x < size && y < size && !closed.has(y * size + x),
     wallsAt: ({ x, y }) => edges.get(y * size + x) ?? 0,
     workplaceAt: ({ x, y }) => bySource.get(y * size + x) ?? null,
+    breakableAt: (tile) => breakables.find(([x, y]) => x === tile.x && y === tile.y)?.[2] ?? null,
     buildingAt: (tile) => (inn && contains(inn, tile) ? { name: 'inn' } : null),
   };
 }

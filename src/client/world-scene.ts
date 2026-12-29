@@ -21,7 +21,6 @@ import { Mist, createAtmosphere, loadFlames } from './atmosphere.ts';
 import { Bursts } from './bursts.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
-import { Emptied } from './emptied.ts';
 import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cssOf, cutPieces, drawPerson, type Places } from './figures.ts';
 import { GhostPanel, way } from './ghost-panel.ts';
 import { HealthBars } from './health.ts';
@@ -29,6 +28,7 @@ import { Inventory, type Person, type Resident } from './inventory.ts';
 import { ART_SIZE, drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
 import { MapView } from './map-view.ts';
+import { createWrecks, loadWrecks } from './wrecks.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
 import { Follower, Walker, type Step } from './walker.ts';
 
@@ -234,12 +234,18 @@ const HEALING_ENDS: Record<HealingEnd, string> = {
 };
 /** How far the sign of a house reaches around its foot. */
 const SIGN_SIZE = { side: 11, up: 28 };
+type Size = { side: number; up: number; down: number };
+const isOnThing = (point: Point, tile: Point, { side, up, down }: Size) => {
+  const at = tileToScreen(tile);
+  return Math.abs(point.x - at.x) <= side && point.y >= at.y - up && point.y <= at.y + down;
+};
 /** How far these reach around the centre of their tile, for clicking on them. */
-const WORKPLACE_SIZES: Record<Workplace, { side: number; up: number; down: number }> = {
+const WORKPLACE_SIZES: Record<Workplace, Size> = {
   rock: { side: 30, up: 40, down: 16 }, tree: { side: 30, up: 95, down: 12 },
   forge: { side: 24, up: 52, down: 12 }, anvil: { side: 22, up: 24, down: 10 },
   workbench: { side: 24, up: 34, down: 12 }, loom: { side: 24, up: 40, down: 12 },
 };
+const BREAKABLE_SIZE = { side: 24, up: 36, down: 12 };
 /** Which first step it is to make or repair something. */
 const stepOf = (kind: ItemKind): FirstStep =>
   (!isCraftable(kind) ? 'smelt' : kind === 'cloth' ? 'weave' : ({ tinkering: 'tinker', carpentry: 'carve', tailoring: 'sew' } as const)[recipeOf(kind).skill as string] ?? 'smith');
@@ -300,7 +306,6 @@ export class WorldScene extends Phaser.Scene {
   private ghostPanel!: GhostPanel;
   private lifeOffer: ItemWindow | null = null;
   private readonly closing = new AbortController();
-  private readonly emptied = new Emptied();
   /** Which way those who work are facing and what tool they use, by their id. */
   private readonly working = new Map<number, { direction: Direction; tool?: Worn[number]; hit?: boolean }>();
   private bursts!: Bursts;
@@ -410,6 +415,7 @@ export class WorldScene extends Phaser.Scene {
         if (house && message.collapsed && (house.yours || isTenant || distance(this.walker.tile, doorstepOf(house)) <= VIEW_RANGE)) {
           this.chat.notice(house.yours || isTenant ? `${house.yours ? 'Your' : 'The'} house "${house.name}"${isTenant ? ', where your vendor stood,' : ''} has collapsed. What was in it lies there for an hour, for anyone to take.` : `The house "${house.name}" collapses.`);
         } else if (house?.yours) this.chat.notice('Your house is gone. You have half of its logs and ingots back.');
+        if (house && message.collapsed) this.mapView.collapse(house);
         if (house) this.mapView.rebuild(house);
         break;
       }
@@ -443,7 +449,21 @@ export class WorldScene extends Phaser.Scene {
         this.dress(message.id);
         if (message.tool) this.chat.notice(`You need a ${ITEM_KINDS[message.tool].one} in your backpack.`);
         else if (message.reason) this.chat.notice(HINDRANCES[message.reason]);
-        if (message.at) this.emptied.add(message.at, performance.now());
+        break;
+      case 'broken':
+        for (const tile of message.tiles) this.mapView.setBroken(tile, true);
+        break;
+      case 'breaks': {
+        this.mapView.setBroken(message, true, true);
+        const by = message.by === this.id ? this.walker : this.others.get(message.by ?? 0)?.mover;
+        if (!by) break;
+        const [from, to] = [tileToScreen(by.tile), tileToScreen(message)];
+        const direction = directionToward({ x: to.x - from.x, y: to.y - from.y });
+        if (direction !== null) this.swings.set(message.by!, { action: 'strike', direction });
+        break;
+      }
+      case 'mends':
+        this.mapView.setBroken(message, false);
         break;
       case 'health':
         if (message.id === this.id) {
@@ -663,6 +683,7 @@ export class WorldScene extends Phaser.Scene {
   preload() {
     loadTiles(this, this.map.map);
     loadFlames(this);
+    loadWrecks(this);
     this.load.image('arrow-art', 'placeholder/arrow.png');
     this.load.image(PEOPLE, PIECES.picture);
     this.load.json(PEOPLE, PIECES.places);
@@ -680,6 +701,7 @@ export class WorldScene extends Phaser.Scene {
     this.drawTextures();
     buildAtlas(this, this.map.map);
     createAtmosphere(this);
+    createWrecks(this);
     this.mapView = new MapView(this, this.map);
     this.mist = new Mist(this);
     this.bursts = new Bursts(this, this.map);
@@ -788,13 +810,19 @@ export class WorldScene extends Phaser.Scene {
       },
       workplaceUnder: (kind, screen) => {
         const point = worldAt(screen);
-        const { side, up, down } = WORKPLACE_SIZES[kind];
-        return this.workplacesAtHand(kind).find((tile) => {
-          const at = tileToScreen(tile);
-          return Math.abs(point.x - at.x) <= side && point.y >= at.y - up && point.y <= at.y + down;
-        }) ?? null;
+        return this.workplacesAtHand(kind).find((tile) => isOnThing(point, tile, WORKPLACE_SIZES[kind])) ?? null;
       },
-      workplaceAtHand: (kind) => this.emptied.nearest(this.workplacesAtHand(kind), this.walker.tile, performance.now()),
+      workplaceAtHand: (kind) => {
+        const places = this.workplacesAtHand(kind);
+        // An empty one only when there is no other, so that the player is told.
+        return this.nearest(places.filter((tile) => !this.mapView.isBroken(tile))) ?? this.nearest(places);
+      },
+      breakableUnder: (screen) => {
+        const point = worldAt(screen);
+        const tile = this.breakablesAtHand().find((one) => isOnThing(point, one, BREAKABLE_SIZE));
+        return tile ? { ...tile, kind: this.map.breakableAt(tile)! } : null;
+      },
+      breakableAtHand: () => this.nearest(this.breakablesAtHand()),
       residentUnder: (screen) => {
         const point = worldAt(screen);
         return (['shopkeeper', 'healer', 'banker', 'forester'] as const)
@@ -1034,10 +1062,24 @@ export class WorldScene extends Phaser.Scene {
 
   /** Every place of a kind the character can work at from here, the frontmost first. */
   private workplacesAtHand(kind: Workplace): Point[] {
+    return this.placesAtHand((tile) => this.map.workplaceAt(tile) === kind);
+  }
+
+  private breakablesAtHand(): Point[] {
+    return this.placesAtHand((tile) => this.map.breakableAt(tile) !== null && !this.mapView.isBroken(tile));
+  }
+
+  private placesAtHand(fits: (tile: Point) => boolean): Point[] {
     const { x, y } = this.walker.tile;
     return tilesIn({ x: x - 2, y: y - 2, width: 5, height: 5 })
-      .filter((tile) => this.map.workplaceAt(tile) === kind && canWorkOn(this.map, this.walker.tile, tile))
+      .filter((tile) => fits(tile) && canWorkOn(this.map, this.walker.tile, tile))
       .sort((a, b) => (b.x + b.y) - (a.x + a.y));
+  }
+
+  private nearest(tiles: Point[]): Point | null {
+    const { x, y } = this.walker.tile;
+    const away = (tile: Point) => Math.hypot(tile.x - x, tile.y - y);
+    return [...tiles].sort((a, b) => away(a) - away(b))[0] ?? null;
   }
 
   /** Whether the character may be unable to walk after a move, so that walking on must wait for the answer. */

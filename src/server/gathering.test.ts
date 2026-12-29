@@ -193,10 +193,9 @@ test('two who work the last piece in the same tick get one, and the other is tol
   expect(total).toBeGreaterThanOrEqual(3);
   expect(total).toBeLessThanOrEqual(7); // the rock's, and one that grew back meanwhile
   expect([...reasons(messages, ann), ...reasons(messages, bob)].filter(Boolean)).toEqual(['empty', 'empty']);
-  const told = { type: 'rest', id: ann, reason: 'empty', at: ROCK };
-  expect(ofType(messages, ann, 'rest')).toContainEqual(told); // which one, so that the client can pass over it
+  expect(ofType(messages, ann, 'breaks')).toContainEqual({ type: 'breaks', ...ROCK }); // which one, so that the client can pass over it
   sim.use(ann, PICKAXE, ROCK);
-  expect(ofType(run(TICK_MS), ann, 'rest')).toEqual([told]);
+  expect(ofType(run(TICK_MS), ann, 'rest')).toEqual([{ type: 'rest', id: ann, reason: 'empty' }]);
 });
 
 test('attempts fail at a low skill, and failures cost the rock nothing', () => {

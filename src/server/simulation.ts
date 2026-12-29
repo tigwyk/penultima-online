@@ -61,6 +61,8 @@ export const MAX_CHARACTERS = 2;
 export const CLAIM_MS = 120_000;
 /** How long a ghost can think about an offer to bring it back. */
 const ANSWER_MS = 30_000;
+/** How long something that was smashed lies in pieces. */
+export const WRECK_MS = 10 * 60_000;
 /** How long a character is not warned of hungry wolves again. */
 const WARNING_MS = 10 * 60_000;
 /** What the living hear when a ghost speaks. */
@@ -186,7 +188,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -317,6 +319,8 @@ export class Simulation {
   private readonly rebuilt = new Set<number>();
   private readonly items: Items;
   private readonly resources: Resources;
+  /** Rocks and trees that are empty and things that were smashed, by `placeOf`, and until when. */
+  private readonly broken = new Map<string, Point & { until: number }>();
   private readonly monsters: Monsters;
   private readonly sight: Terrain;
   /** Who has each bag open, or each vendor, by its id below 0: the same as every `Character.open`, seen from the other side. */
@@ -338,6 +342,9 @@ export class Simulation {
     this.resources = new Resources(resources, random);
     this.random = random;
     this.map = new Land(map);
+    for (const { x, y, source, until } of this.resources.emptied(this.time)) {
+      if (map.workplaceAt({ x, y }) === source) this.broken.set(placeOf({ x, y }), { x, y, until });
+    }
     for (const house of houses) {
       if (!this.map.isClear(ringOf(house))) throw new Error(`The map has something where the house "${house.name}" of ${house.builder} stands, at (${house.x}, ${house.y})`);
       this.map.put(house);
@@ -1190,7 +1197,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1345,6 +1352,7 @@ export class Simulation {
     this.ticked = true;
     this.now = now;
     this.items.removeExpired(this.time);
+    this.restore();
     for (const character of this.present.values()) {
       if (character.lingerUntil !== null && now >= character.lingerUntil) this.vanish(character);
       else {
@@ -1371,6 +1379,32 @@ export class Simulation {
     const messages = this.outbox;
     this.outbox = [];
     return messages;
+  }
+
+  /** Lets rocks and trees that have something again, and what was smashed long enough ago, return. */
+  private restore(): void {
+    for (const [key, { x, y, until }] of this.broken) {
+      if (until > this.time) continue;
+      this.broken.delete(key);
+      for (const character of this.present.values()) this.send(character, { type: 'mends', x, y });
+    }
+  }
+
+  private break({ x, y }: Point, until: number, by?: number): void {
+    this.broken.set(placeOf({ x, y }), { x, y, until });
+    for (const character of this.present.values()) this.send(character, { type: 'breaks', x, y, ...(by && { by }) });
+  }
+
+  /** One blow is enough. It gives nothing, and what is left still blocks the way. */
+  private smash(character: Character, target: Point): Refusal | null {
+    if (!this.map.breakableAt(target) || this.broken.has(placeOf(target))) return 'gone';
+    if (!canWorkOn(this.map, character.tile, target)) return 'far';
+    this.rest(character);
+    const { x, y } = character.tile;
+    character.direction = directionToward(tileToScreen({ x: target.x - x, y: target.y - y })) ?? character.direction;
+    this.changed.add(character);
+    this.break(target, this.time + WRECK_MS, character.id);
+    return null;
   }
 
   /** Sends hungry wolves to their hunting ground and calm ones back, and tells the characters whom it concerns. */
@@ -1414,11 +1448,12 @@ export class Simulation {
           const reason = command.type === 'buy' ? this.purchase(character, command)
             : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
           if (reason) this.refuse(character, reason);
-        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'turn' || command.type === 'write' || command.type === 'demolish') {
+        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'turn' || command.type === 'write' || command.type === 'demolish' || command.type === 'smash') {
           const reason = command.type === 'build' ? this.build(character, command)
             : command.type === 'house' ? this.changeHouse(character, command) : command.type === 'evict' ? this.evict(character, command)
             : command.type === 'upkeep' ? this.payUpkeep(character, command)
-            : command.type === 'fix' ? this.fix(character, command) : command.type === 'turn' ? this.turn(character, command.id) : command.type === 'write' ? this.write(character, command.skill) : this.demolish(character);
+            : command.type === 'fix' ? this.fix(character, command) : command.type === 'turn' ? this.turn(character, command.id) : command.type === 'write' ? this.write(character, command.skill)
+            : command.type === 'smash' ? this.smash(character, command) : this.demolish(character);
           if (reason) this.refuse(character, reason);
         } else if (isForVendor(command)) {
           const reason = this.deal(character, command);
@@ -1887,8 +1922,7 @@ export class Simulation {
     return this.toolFor(character, item.kind as Craftable, item);
   }
 
-  private explain(job: Job, reason: Hindrance): { reason: Hindrance; tool?: ItemKind; at?: Point } {
-    if (reason === 'empty') return { reason, at: job.target };
+  private explain(job: Job, reason: Hindrance): { reason: Hindrance; tool?: ItemKind } {
     if (reason !== 'needed' || job.type === 'use') return { reason };
     const kind = job.type === 'craft' ? job.kind : this.items.get(job.item)!.kind as Craftable;
     return { reason, tool: recipeOf(kind).tool };
@@ -1942,7 +1976,8 @@ export class Simulation {
 
   /** Takes a piece out of a rock or tree, which had one left, and returns what it turns out to be of. */
   private dig(character: Character, source: Source, skill: Skill, target: Point): Material | undefined {
-    const { area, holds } = this.resources.take(source, target, this.time)!;
+    const { area, holds, emptyUntil } = this.resources.take(source, target, this.time)!;
+    if (emptyUntil !== null) this.break(target, emptyUntil);
     if (!holds) return undefined;
     if (character.skills[skill] >= rankOf(holds) * 10) return this.random() < BETTER_SHARE ? holds : undefined;
     const find = `${area} ${holds}`;
@@ -2043,7 +2078,7 @@ export class Simulation {
     return this.contentsOf({ in: 'pack', owner: character.id }).filter((item) => item.kind === kind && !this.isLocked(character, item));
   }
 
-  private rest(character: Character, why: { reason?: Hindrance; tool?: ItemKind; at?: Point } = {}): void {
+  private rest(character: Character, why: { reason?: Hindrance; tool?: ItemKind } = {}): void {
     if (!character.work) return;
     character.work = null;
     this.announceWork(character, { type: 'rest', id: character.id }, { type: 'rest', id: character.id, ...why });
@@ -2627,6 +2662,7 @@ export class Simulation {
     const items = [...this.items.ownedBy(character.id), ...this.itemsInView(character.tile)];
     const { template, skills, attributes, locks } = character;
     if (this.map.houses.size > 0) this.send(character, { type: 'houses', houses: [...this.map.houses.values()].map((house) => this.viewHouse(house, character)) });
+    if (this.broken.size > 0) this.send(character, { type: 'broken', tiles: [...this.broken.values()].map(({ x, y }) => ({ x, y })) });
     this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } });
     this.sendLoad(character);
     this.tellHealth(character);
@@ -2759,6 +2795,8 @@ export class Simulation {
     this.outbox.push({ to: character.id, message });
   }
 }
+
+const placeOf = ({ x, y }: Point) => `${x} ${y}`;
 
 function sidesOf({ sides: [one, other] }: Trade, character: Character): { mine: Side; theirs: Side } {
   return one.character === character ? { mine: one, theirs: other } : { mine: other, theirs: one };

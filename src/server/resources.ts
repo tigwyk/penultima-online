@@ -48,17 +48,31 @@ export class Resources {
 
   /** Whether there is at least one left. */
   has(source: Source, tile: Point, time: number): boolean {
-    const place = { x: tile.x, y: tile.y, source };
-    const missing = Math.max(0, (this.used.get(keyOf(place))?.full ?? 0) - time);
-    return missing <= REGROW_MS - REGROW_MS / capacity(place) + ROUNDING_MS;
+    return this.backAt(source, tile) <= time;
+  }
+
+  /** From when on there is at least one. */
+  private backAt(source: Source, { x, y }: Point): number {
+    const place = { x, y, source };
+    return (this.used.get(keyOf(place))?.full ?? 0) - REGROW_MS + REGROW_MS / capacity(place) - ROUNDING_MS;
+  }
+
+  /** Every rock and tree that has none left, and until when. */
+  emptied(time: number): (Point & { source: Source; until: number })[] {
+    return [...this.used.values()].flatMap(({ x, y, source }) => {
+      if (source !== 'rock' && source !== 'tree') return [];
+      const until = this.backAt(source, { x, y });
+      return until > time ? [{ x, y, source, until }] : [];
+    });
   }
 
   /**
    * Takes one, and returns from which area and what better material that holds; null when nothing was left.
-   * That is drawn when a piece is taken and the last draw is too old. Nobody can tell it was not there
+   * `emptyUntil` is when there will be one again, if this was the last.
+   * What the area holds is drawn when a piece is taken and the last draw is too old. Nobody can tell it was not there
    * before, nor work it out from this code.
    */
-  take(source: Source, tile: Point, time: number): { area: string; holds: Material | null } | null {
+  take(source: Source, tile: Point, time: number): { area: string; holds: Material | null; emptyUntil: number | null } | null {
     if (!this.has(source, tile, time)) return null;
     const place = { x: tile.x, y: tile.y, source };
     const record = this.recordOf(place);
@@ -70,7 +84,8 @@ export class Resources {
       area.holds = drawMaterial(source, this.random()) ?? 'plain';
       this.changed.add(area);
     }
-    return { area: keyOf(area), holds: !area.holds || area.holds === 'plain' ? null : area.holds };
+    const until = this.backAt(source, tile);
+    return { area: keyOf(area), holds: !area.holds || area.holds === 'plain' ? null : area.holds, emptyUntil: until > time ? until : null };
   }
 
   private recordOf(place: Place): ResourceRecord {

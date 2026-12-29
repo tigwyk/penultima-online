@@ -31,6 +31,19 @@ for (const [name, folder] of Object.entries(FLAMES)) {
     await copyFile(path.join(pack, 'Animations/Props', folder, `${String(i * 4 + 1).padStart(4, '0')}.png`), path.join(target, 'flames', `${name}-${i}.png`));
   }
 }
+/** The folder of each way to go to pieces. Every other picture is enough. */
+const WRECKS = {
+  tree: 'Destructible tiles/Tree Green Explosion', autumn: 'Destructible tiles/Tree Yellow Explosion',
+  rock: 'Destructible tiles/stone explosion large', barrel: 'Props/Barrel 1', crate: 'Destructible tiles/wood explosion large',
+  pot: 'Destructible tiles/Clay explosion', hay: 'Destructible tiles/straw explosion', wall: 'Destructible tiles/Wall wood+stone explosion',
+  logs: 'Destructible tiles/Wall Wood explotion Large', roof: 'Destructible tiles/Wood roof explosion',
+};
+await mkdir(path.join(target, 'wrecks'), { recursive: true });
+for (const [name, folder] of Object.entries(WRECKS)) {
+  for (let i = 0; i < 8; i++) {
+    await copyFile(path.join(pack, 'Animations', folder, `${String(i * 4 + 3).padStart(4, '0')}.png`), path.join(target, 'wrecks', `${name}-${i}.png`));
+  }
+}
 const SHEETS = {
   skeleton: ['Enemy 1', 'Idle', 'Walk', 'Attack1', 'Die'],
   knight: ['Enemy 3', 'Idle', 'Walk', 'Attack1', 'Die'],

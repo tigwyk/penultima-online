@@ -4,6 +4,7 @@ import { DOORS, HOUSE_DESIGNS, areaOf, doorstepOf, piecesOf, type House, type La
 import type { WorldMap } from '../shared/world-map.ts';
 import { addFire, isFire } from './atmosphere.ts';
 import { ANCHOR, ATLAS } from './tile-atlas.ts';
+import { addRemains, effectOf, hasWrecks, playWreck } from './wrecks.ts';
 
 /** Tiles along each side of a chunk. */
 const CHUNK = 8;
@@ -19,6 +20,12 @@ const FRONT_WALL_ALPHA = 0.35;
 const HIDING_ALPHA = 0.35;
 const FADE_MS = 150;
 const SHADOW_ALPHA = 0.22;
+/** What is left of a tree. */
+const STUMP = 'Tree A4_S';
+/** What is broken, when there is no picture of its remains. */
+const BROKEN_ALPHA = 0.35;
+/** Not all of a house comes down in the same moment. */
+const COLLAPSE_MS = 500;
 /** Lifts what lies on the ground over all of it, or the next row of ground would cut its edge off along the tile. */
 const OVER_GROUND = 1e5;
 /** A house that is only planned, by whether it could stand there. */
@@ -35,11 +42,15 @@ interface Chunk {
   covers: { image: Phaser.GameObjects.Image; roof: boolean; building: object }[];
   /** What is tall enough to hide a figure, with the box around its picture. */
   tall: { image: Phaser.GameObjects.Image; left: number; right: number; top: number; bottom: number }[];
+  /** Just drawn, perhaps again, so nothing fades in it: a tree that gave way before would flash. */
+  fresh: boolean;
 }
 
 /** Draws the part of the map around the camera. */
 export class MapView {
   readonly chunks = new Map<number, Chunk>();
+  /** Rocks and trees that are empty, and things that were smashed, by `y * size + x`. */
+  private readonly broken = new Set<number>();
   private readonly scene: Phaser.Scene;
   private readonly land: Land<WorldMap>;
   /** The numbers of the tiles by the names of their pictures. */
@@ -99,6 +110,37 @@ export class MapView {
     }
   }
 
+  isBroken({ x, y }: Point): boolean {
+    return this.broken.has(y * this.land.map.size + x);
+  }
+
+  /** Something broke, just now or before the player came, or is whole again. */
+  setBroken(tile: Point, broken: boolean, now = false): void {
+    const { size, layers, tiles } = this.land.map;
+    const place = tile.y * size + tile.x;
+    if (broken) this.broken.add(place);
+    else this.broken.delete(place);
+    const index = Math.floor(tile.y / CHUNK) * this.across + Math.floor(tile.x / CHUNK);
+    const chunk = this.chunks.get(index);
+    if (!chunk) return;
+    this.erase(index, chunk); // to be drawn again with the next update
+    const thing = tiles.get(layers.find(({ name }) => name === 'things')!.tiles[place]!);
+    if (!now || !thing) return;
+    const at = tileToScreen(tile);
+    playWreck(this.scene, effectOf(thing), at, ART_SCALE, at.y + 0.1);
+  }
+
+  /** Lets a house come down that has just been removed. */
+  collapse(house: House): void {
+    const door = { side: house.door, at: house.door === 'S' ? doorstepOf(house).x : doorstepOf(house).y };
+    for (const { x, y, layer, lift } of piecesOf(areaOf(house), HOUSE_DESIGNS[house.design], door)) {
+      if (layer === 'ground' || !this.chunks.has(Math.floor(y / CHUNK) * this.across + Math.floor(x / CHUNK))) continue;
+      const at = tileToScreen({ x, y });
+      const effect = layer.startsWith('roof-') ? 'roof' : house.design === 'log' ? 'logs' : 'wall';
+      playWreck(this.scene, effect, { x: at.x, y: at.y - lift * ART_SCALE }, ART_SCALE, depthOf(layer, at.y), Math.random() * COLLAPSE_MS);
+    }
+  }
+
   /** Shows a house that is not there yet, see-through and in the colour of whether it may stand there, or none. */
   showPlan(plan: { site: Site; allowed: boolean } | null): void {
     const key = JSON.stringify(plan);
@@ -142,13 +184,14 @@ export class MapView {
   /** Lets tall things in front of these figures fade, and all others return. `delta` is in milliseconds. */
   reveal(figures: (Point & { depth: number })[], delta: number): void {
     const step = delta / FADE_MS;
-    for (const { tall } of this.chunks.values()) {
-      for (const { image, left, right, top, bottom } of tall) {
+    for (const chunk of this.chunks.values()) {
+      for (const { image, left, right, top, bottom } of chunk.tall) {
         const hides = figures.some(({ x, y, depth }) => image.depth > depth
           && x + FIGURE.side > left && x - FIGURE.side < right && y > top && y - FIGURE.up < bottom);
-        const alpha = hides ? Math.max(HIDING_ALPHA, image.alpha - step) : Math.min(1, image.alpha + step);
+        const alpha = hides && chunk.fresh ? HIDING_ALPHA : hides ? Math.max(HIDING_ALPHA, image.alpha - step) : Math.min(1, image.alpha + step);
         if (alpha !== image.alpha) image.setAlpha(alpha);
       }
+      chunk.fresh = false;
     }
   }
 
@@ -165,7 +208,7 @@ export class MapView {
   private draw(left: number, top: number): Chunk {
     const { size, layers } = this.land.map;
     const atlas = this.scene.textures.get(ATLAS);
-    const chunk: Chunk = { images: [], covers: [], tall: [] };
+    const chunk: Chunk = { images: [], covers: [], tall: [], fresh: true };
     for (let y = top; y < Math.min(top + CHUNK, size); y++) {
       for (let x = left; x < Math.min(left + CHUNK, size); x++) {
         const at = tileToScreen({ x, y });
@@ -173,10 +216,19 @@ export class MapView {
           ?? layers.map(({ name, tiles, lift }) => ({ name, id: tiles[y * size + x]!, lift }));
         for (const { name, id, lift } of drawn) {
           if (id === 0 || !atlas.has(String(id))) continue;
+          const broken = name === 'things' && this.isBroken({ x, y });
+          if (broken) {
+            const thing = this.land.map.tiles.get(id)!;
+            const remains = thing.kind === 'tree' ? hasWrecks(this.scene) && this.addPicture(STUMP, at) : addRemains(this.scene, effectOf(thing), at, ART_SCALE);
+            if (remains) {
+              chunk.images.push(remains.setDepth(depthOf(name, at.y)));
+              continue;
+            }
+          }
           const image = this.scene.make.image({ key: ATLAS, frame: id }, false)
             .setPosition(at.x, at.y - lift * ART_SCALE)
             .setDisplayOrigin(ANCHOR.x, ANCHOR.y)
-            .setScale(ART_SCALE);
+            .setScale(ART_SCALE).setAlpha(broken ? BROKEN_ALPHA : 1);
           chunk.images.push(image);
           if (name === 'ground' || name === 'detail') {
             this.flat.add(image.setDepth(at.y + (name === 'detail' ? OVER_GROUND : 0)));
@@ -197,7 +249,7 @@ export class MapView {
           const building = roof || name === 'walls-front' ? this.land.buildingAt({ x, y }) : null;
           if (building) chunk.covers.push({ image, roof, building });
           const { x: cutLeft, y: cutTop, cutWidth, cutHeight } = image.frame;
-          if (name === 'things' && cutHeight * ART_SCALE > FIGURE.up) {
+          if (name === 'things' && !broken && cutHeight * ART_SCALE > FIGURE.up) {
             const left = image.x + (cutLeft - ANCHOR.x) * ART_SCALE;
             const top = image.y + (cutTop - ANCHOR.y) * ART_SCALE;
             chunk.tall.push({ image, left, top, right: left + cutWidth * ART_SCALE, bottom: top + cutHeight * ART_SCALE });

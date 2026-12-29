@@ -3,6 +3,7 @@ import { RECIPES, choicesFor, isCraftable, meeting, needsOf, recycled, repairCos
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
 import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
+import type { MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
@@ -38,13 +39,13 @@ const SPOILS: ItemKind[] = ['hide', 'wool', 'feather'];
 /** How often each thing was really done, by all bots together. */
 export type Tally = Record<
   'taken' | 'dropped' | 'stowed' | 'banked' | 'withdrawn' | 'gathered' | 'smelted' | 'crafted' | 'tinkered' | 'carved' | 'arrowsMade' | 'sewn' | 'repaired' | 'recycled' | 'bought' | 'sold' | 'traded'
-  | 'taught' | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered', number
+  | 'taught' | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered' | 'deerKilled' | 'toldOfHungryWolves', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
   return {
     taken: 0, dropped: 0, stowed: 0, banked: 0, withdrawn: 0, gathered: 0, smelted: 0, crafted: 0, tinkered: 0, carved: 0, arrowsMade: 0, sewn: 0, repaired: 0, recycled: 0, bought: 0, sold: 0, traded: 0, taught: 0, skinned: 0, foundBetter: 0, workedBetter: 0, dressed: 0, blocked: 0, parryingRose: 0,
-    struck: 0, shot: 0, killed: 0, looted: 0, healed: 0, died: 0, returned: 0, recovered: 0,
+    struck: 0, shot: 0, killed: 0, looted: 0, healed: 0, died: 0, returned: 0, recovered: 0, deerKilled: 0, toldOfHungryWolves: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
 }
@@ -124,7 +125,7 @@ export class Life {
   /** Where its belongings lie. */
   private remains: Point | null = null;
   private triesLeft = 0;
-  private readonly foes = new Map<number, Point>();
+  private readonly foes = new Map<number, Point & { monster?: MonsterKind }>();
   private target: number | null = null;
   private lastTarget = 0;
   /** The monster that struck it last, and for how long it minds. */
@@ -257,11 +258,17 @@ export class Life {
         this.angry = 5_000;
         break;
       case 'step':
-        if (message.id < 0) this.foes.set(message.id, message);
+        if (message.id < 0) this.foes.set(message.id, { x: message.x, y: message.y, monster: this.foes.get(message.id)?.monster });
         break;
       case 'leave':
-        if (message.died && message.id === this.lastTarget) tally.killed++;
+        if (message.died && message.id === this.lastTarget) {
+          tally.killed++;
+          if (this.foes.get(message.id)?.monster === 'deer') tally.deerKilled++;
+        }
         this.foes.delete(message.id);
+        break;
+      case 'wolves':
+        if (message.are === 'hungry') tally.toldOfHungryWolves++;
         break;
       case 'ghost':
         if (message.id !== this.id) break;

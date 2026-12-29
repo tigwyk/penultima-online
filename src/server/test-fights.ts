@@ -4,6 +4,7 @@ import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { maxHealth } from '../shared/skills.ts';
 import { TEMPLATES, gearOf, type Template } from '../shared/templates.ts';
 import { testMap } from '../shared/test-map.ts';
+import type { Ground } from '../shared/world-map.ts';
 import type { ItemRecord } from './items.ts';
 import type { ResourceRecord } from './resources.ts';
 import { Simulation, TICK_MS, type CharacterRecord, type Outgoing } from './simulation.ts';
@@ -22,19 +23,21 @@ export const item = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {
 export const lair = (x = 129, y = 128, monster: MonsterKind = 'skeleton', limit = 1) =>
   ({ monster, limit, x, y, width: limit, height: 1 });
 
-export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random = Math.random, map = {}, time = 0, resources = [] }: {
+export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random = Math.random, map = {}, ground = testMap({ spawnAreas: [lair()], ...map }), time = 0, resources = [] }: {
   items?: ItemRecord[];
   people?: string[];
   /** Makes the characters what the test needs. */
   change?: (records: CharacterRecord[]) => void;
   random?: () => number;
   map?: Parameters<typeof testMap>[0];
+  /** Instead of a map made for the test. */
+  ground?: Ground & { size: number };
   time?: number;
   resources?: ResourceRecord[];
 } = {}) {
   const characters = people.map((name, i) => character(i + 1, name));
   change?.(characters);
-  const sim = new Simulation({ random, characters, items, map: testMap({ spawnAreas: [lair()], ...map }), time, resources });
+  const sim = new Simulation({ random, characters, items, map: ground, time, resources });
   const known = new Map(items.map((record) => [record.id, record]));
   const saved = new Map(characters.map((record) => [record.id, record]));
   let gold = 0;

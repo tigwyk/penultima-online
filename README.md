@@ -44,7 +44,8 @@ The purchased art is not in Git; see `maps/README.md` for copying it in. Without
 - Where gold came from and went: `npm run gold`. It also says whether that agrees with the gold in the world.
 - Load test: `npm run loadtest`
 - Restart check with 300 bots: `node src/loadtest/restart.ts`
-- Repeated forced kills while bots trade, fight and die: `node src/loadtest/kills.ts`
+- Repeated forced kills while bots trade, hunt, fight and die: `node src/loadtest/kills.ts`
+- What hunters earn on the real map, and whether they survive hungry wolves: `node src/loadtest/hunters.ts`
 - Stop the database: `docker compose down`. Adding `-v` also **deletes the saved world**.
 
 ## Changing the database

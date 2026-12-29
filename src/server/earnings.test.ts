@@ -192,7 +192,7 @@ function craftPerHour(kind: Craftable, skill: number, hidesPerHour: number): num
 }
 
 test('no craft or gathering earns far more from the shopkeeper than another', () => {
-  const hides = 580; // what the archer below gets from deer
+  const hides = 370; // what a new archer gets on the real map from boars, or by moving on between woods (src/loadtest/hunters.ts)
   const report: Record<string, Record<string, number | string>> = {};
   for (const skill of [500, 750, 1_000]) {
     const raw = (kind: ItemKind) => { const { seconds, tools } = costOf(kind, skill, hides); return Math.round((offerFor({ kind })! - tools) / seconds * 3_600); };

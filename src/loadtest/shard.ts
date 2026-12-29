@@ -7,6 +7,7 @@ import { ChatLog } from '../server/chat-log.ts';
 import { ShardDatabase } from '../server/database.ts';
 import { GROUND_MS, type ItemRecord } from '../server/items.ts';
 import { loadMap } from '../server/load-map.ts';
+import { HERD, HERD_REGROW_MS, type ResourceRecord } from '../server/resources.ts';
 import { Saver } from '../server/saver.ts';
 import { startServer, type TickTiming } from '../server/server.ts';
 import { Simulation, type Outgoing } from '../server/simulation.ts';
@@ -61,7 +62,10 @@ if (items.length > 0) {
     }
   }
 }
-const simulation = new SlowSimulation({ random: Math.random, map, items });
+// So few deer are left that the hunters make the wolves hungry within a short test too.
+const resources = map.spawnAreas.flatMap(({ hunting }): ResourceRecord[] => (hunting && items.length > 0
+  ? [{ x: hunting.deer.x, y: hunting.deer.y, source: 'deer', full: HERD_REGROW_MS * (1 - 18 / HERD) }] : []));
+const simulation = new SlowSimulation({ random: Math.random, map, items, resources });
 const database = await ShardDatabase.open(process.argv[2]!);
 let saving = false;
 /** Stays set until the next tick, which is the one a slow snapshot would delay. */

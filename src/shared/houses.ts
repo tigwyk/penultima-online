@@ -20,6 +20,15 @@ export const MAX_FRIENDS = 10;
 /** How many items can be fixed in a house, counting a stack as one and what is inside bags. */
 export const FIXED_ITEMS: Record<HouseSize, number> = { small: 100, medium: 200 };
 
+/** Gold that a house costs each week. */
+export const UPKEEP: Record<HouseSize, number> = { small: 200, medium: 400 };
+export const DAY_MS = 24 * 60 * 60_000;
+export const WEEK_MS = 7 * DAY_MS;
+/** How far ahead upkeep can be paid. */
+export const MOST_WEEKS = 8;
+/** How long after its paid time has ended a house collapses. */
+export const NEGLECT_MS = 14 * DAY_MS;
+
 /** How far from its builder a house may go up, in tiles. */
 export const BUILD_REACH = 12;
 /** How many tiles stay free between a house and the town, and between a house and where something attacks. */
@@ -75,6 +84,8 @@ export interface House extends Site {
 /** The same as one player is told of it. */
 export interface HouseView extends House {
   yours: boolean;
+  /** How much longer its upkeep is paid, in milliseconds from when this was sent. Below 0 it is owed for that long. */
+  left: number;
   /** Whether the player's character is a friend. */
   friend: boolean;
   /** The names of all friends. Only its owner is told. */
@@ -317,6 +328,17 @@ export function landFor<House_ extends House>(land: Land<Ground, House_>, mayEnt
 /** Whether someone may enter a house: also when its corpse lies there with something in it, at `remains`. */
 export function isOpenTo(house: House & Pick<HouseView, 'yours' | 'friend'>, remains: Point | null = null): boolean {
   return house.open || house.yours || house.friend || (remains !== null && contains(areaOf(house), remains));
+}
+
+/** How close a house is to its collapse, by how much longer its upkeep is paid. */
+export function conditionOf(left: number): 'good' | 'worn' | 'rundown' | 'falling' {
+  const days = Math.floor(-left / DAY_MS);
+  return days < 1 ? 'good' : days < 5 ? 'worn' : days < 10 ? 'rundown' : 'falling';
+}
+
+/** For how many weeks someone can pay now. */
+export function weeksToPay(left: number): number {
+  return Math.max(0, Math.floor((MOST_WEEKS * WEEK_MS - left) / WEEK_MS));
 }
 
 /** Whether someone may put things into a bag that is fixed in a house, and take them out. */

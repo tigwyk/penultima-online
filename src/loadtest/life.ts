@@ -4,13 +4,13 @@ import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { ACCESS, BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
 import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
-import { DEEDS, type Site } from '../shared/houses.ts';
+import { DEEDS, areaOf, type Site } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
 import { LESSON_MOST, noSkills, type Skill } from '../shared/skills.ts';
 import type { Point } from '../shared/tiles.ts';
-import { sightOf, type WorldMap } from '../shared/world-map.ts';
+import { contains, sightOf, type WorldMap } from '../shared/world-map.ts';
 import { canReach, distance, distancesTo, hasLine, type Terrain } from '../shared/world.ts';
 
 /** How far from home a bot looks for a rock or tree of its own. */
@@ -65,6 +65,8 @@ export interface Work {
   site?: Site;
   /** In a house of its own or of a friend, it does nothing but put helms and gold into the bag there, take them out, and fix and release what lies there. */
   keeper?: Kept;
+  /** With a house that will collapse, it waits for that and then takes what it can from there. */
+  looter?: { site: Site; taken: number };
   /** Where it begins, as if it had just come there. */
   start?: 'home' | 'smithy' | 'shop' | 'bank';
 }
@@ -75,6 +77,8 @@ export interface Kept {
   released: number;
   putIn: number;
   takenOut: number;
+  /** Weeks of upkeep. */
+  paid: number;
 }
 
 export interface Place {
@@ -177,12 +181,16 @@ export class Life {
   private readonly partner: Work['partner'];
   private readonly site: Work['site'];
   private readonly keeper: Work['keeper'];
+  private readonly looter: Work['looter'];
+  private hasFallen = false;
+  /** Its own house or that of its friend. */
+  private lodging: number | null = null;
   /** The id of the one it has. */
   private house: number | null = null;
   readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, site, keeper, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, site, keeper, looter, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -194,15 +202,16 @@ export class Life {
     this.partner = partner;
     this.site = site;
     this.keeper = keeper;
+    this.looter = looter;
     this.at = start;
     this.role = role;
     this.favourite = favourite;
     this.sight = sightOf(map);
-    if (!partner && !site && !keeper && role === 'worker') this.dig = this.findDig(name);
+    if (!partner && !site && !keeper && !looter && role === 'worker') this.dig = this.findDig(name);
   }
 
   get standing(): boolean {
-    return this.partner !== undefined || this.site !== undefined || this.keeper !== undefined || this.trade !== null || this.still > 0 || this.at !== 'home';
+    return this.partner !== undefined || this.site !== undefined || this.keeper !== undefined || this.looter !== undefined || this.trade !== null || this.still > 0 || this.at !== 'home';
   }
 
   /** Lets time pass while the bot is not on its way somewhere. */
@@ -222,6 +231,7 @@ export class Life {
       if (this.house) this.send({ type: 'demolish' });
       else if (deed) this.send({ type: 'build', id: deed.id, x, y, design, door });
     } else if (this.keeper) this.keep(tile);
+    else if (this.looter) this.grab(tile, this.looter);
     else if (this.trade) this.bargain(this.trade);
     else if (this.partner) {
       this.wait = 200;
@@ -260,9 +270,11 @@ export class Life {
         break;
       case 'houses':
         this.house = message.houses.find(({ yours }) => yours)?.id ?? this.house;
+        this.lodging = message.houses.find(({ yours, friend }) => yours || friend)?.id ?? this.lodging;
         break;
       case 'houseGone':
         if (message.id === this.house) this.house = null;
+        if (message.collapsed) this.hasFallen = true;
         break;
       case 'health':
         if (message.id === this.id) ({ health: this.health, maximum: this.maximum } = message);
@@ -332,10 +344,10 @@ export class Life {
         break;
       case 'opened':
         if (message.id !== BANK_BOX && this.items.get(message.id)?.corpse?.of !== 'person') tally.looted++;
-        for (const item of message.id === BANK_BOX || this.keeper ? message.items : []) this.items.set(item.id, item);
+        for (const item of message.id === BANK_BOX || this.keeper || this.looter ? message.items : []) this.items.set(item.id, item);
         break;
       case 'closed':
-        if (this.keeper) for (const { id, place } of [...this.items.values()]) if (place.in === 'bag' && message.ids.includes(place.bag)) this.items.delete(id);
+        if (this.keeper || this.looter) for (const { id, place } of [...this.items.values()]) if (place.in === 'bag' && message.ids.includes(place.bag)) this.items.delete(id);
         // The server says no more about what is in the bank box.
         if (message.ids.includes(BANK_BOX)) for (const { id, place } of [...this.items.values()]) if (place.in === 'bank') this.items.delete(id);
         break;
@@ -345,6 +357,7 @@ export class Life {
         break;
       case 'items':
         for (const item of message.items) {
+          if (this.looter && item.place.in === 'pack' && !['pack', 'worn'].includes(this.items.get(item.id)?.place.in ?? 'pack')) this.looter.taken++;
           if (this.keeper) this.count(this.keeper, this.items.get(item.id), item);
           if (this.digging && item.place.in === 'pack' && (item.kind === 'ore' || item.kind === 'log')) tally[item.material ? 'foundBetter' : 'gathered']++;
           if (item.place.in === 'worn' && pieceOf(item.kind) && this.items.get(item.id)?.place.in === 'pack') tally.dressed++;
@@ -382,6 +395,9 @@ export class Life {
       case 'recycled':
         tally.recycled++;
         break;
+      case 'paid':
+        if (this.keeper) this.keeper.paid += message.weeks;
+        break;
       case 'taught':
       case 'bought':
       case 'sold':
@@ -405,6 +421,25 @@ export class Life {
     }
   }
 
+  /** Runs to what lies nearest, opens it if it is a bag, and takes one thing after the other. */
+  private grab(tile: Point, { site }: NonNullable<Work['looter']>): void {
+    this.pause(100, 200);
+    if (!this.hasFallen) return;
+    const all = [...this.items.values()];
+    const inside = all.find(({ place }) => place.in === 'bag');
+    if (inside) {
+      this.send({ type: 'move', id: inside.id, amount: inside.amount, to: { in: 'pack', at: null } });
+      if (Math.random() < 0.2) this.items.delete(inside.id); // someone was faster, or it is not at hand any more
+      return;
+    }
+    const lying = all.flatMap((item) => (item.place.in === 'ground' && contains(areaOf(site), item.place) ? [{ ...item, place: item.place }] : []))
+      .sort((a, b) => distance(tile, a.place) - distance(tile, b.place))[0];
+    if (!lying) return;
+    if (!canReach(this.map, tile, lying.place)) this.chase = lying.place;
+    else if (lying.kind === 'bag' && Math.random() < 0.8) this.send({ type: 'open', id: lying.id });
+    else this.send({ type: 'move', id: lying.id, amount: lying.amount, to: { in: 'pack', at: null } });
+  }
+
   private count(kept: Kept, before: ItemView | undefined, now: ItemView): void {
     if (!before) return;
     if (before.place.in === 'pack' && now.place.in === 'bag') kept.putIn++;
@@ -424,6 +459,7 @@ export class Life {
     const lying = pick(floor);
     const some = ({ amount }: ItemView) => 1 + Math.floor(Math.random() * amount);
     const chance = Math.random();
+    if (Math.random() < 0.01 && this.lodging) this.send({ type: 'upkeep', id: this.lodging, weeks: 1 });
     if (!bag) return;
     if (chance < 0.15) this.send({ type: 'open', id: bag.id });
     else if (chance < 0.4 && own) this.send({ type: 'move', id: own.id, amount: some(own), to: { in: 'bag', id: bag.id, at: null } });

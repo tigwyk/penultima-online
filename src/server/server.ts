@@ -238,7 +238,7 @@ export function startServer({
         else if (message.type === 'stop') simulation.stop(id);
         else if (message.type === 'attack' || message.type === 'takeAll' || message.type === 'bandage'
           || message.type === 'answer' || message.type === 'healer' || message.type === 'forester'
-          || message.type === 'build' || message.type === 'house' || message.type === 'evict' || message.type === 'fix' || message.type === 'demolish') simulation.command(id, message);
+          || message.type === 'build' || message.type === 'house' || message.type === 'evict' || message.type === 'upkeep' || message.type === 'fix' || message.type === 'demolish') simulation.command(id, message);
         else simulation.step(id, message.direction, message.run, message.epoch);
       }
     });

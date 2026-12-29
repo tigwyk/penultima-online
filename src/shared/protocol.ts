@@ -1,5 +1,5 @@
 import { RECIPES, choicesFor, type Craftable } from './crafting.ts';
-import { HOUSE_DESIGNS, MAX_HOUSE_NAME, type DoorSide, type HouseDesign, type HouseView, type Obstacle } from './houses.ts';
+import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MOST_WEEKS, NEGLECT_MS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle } from './houses.ts';
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
@@ -78,6 +78,8 @@ export type ClientMessage =
   | { type: 'house'; name?: string; open?: boolean; befriend?: string; unfriend?: string }
   /** Puts someone out of the sender's house. */
   | { type: 'evict'; id: number }
+  /** Pays the upkeep of any house, at its sign. */
+  | { type: 'upkeep'; id: number; weeks: number }
   /** Fixes an item where it lies in the sender's house, a bag for whom it says, or releases it. */
   | { type: 'fix'; id: number; access: Access | null }
   /** Takes the sender's house down for good. */
@@ -90,7 +92,7 @@ export type ClientMessage =
 /** Why something the player asked for did not happen. */
 export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted' | 'untaught' | 'unwilling' | 'capped'
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
-  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | Obstacle;
+  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead' | Obstacle;
 
 /** Why a character cannot be entered or made. */
 export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crowded';
@@ -119,7 +121,7 @@ export type ServerMessage =
   | ({ type: 'welcome'; id: number; name: string; looks: Looks; worn: Worn; direction: Direction } & Position)
   /** Houses anywhere in the world: all of them on arrival, if there are any, and each that is put up or changed later. */
   | { type: 'houses'; houses: HouseView[] }
-  | { type: 'houseGone'; id: number }
+  | { type: 'houseGone'; id: number; collapsed?: true }
   /** The receiver was in a house where it may no longer be, and now stands before the door. */
   | { type: 'putOut' }
   /** Monsters have negative ids, so they never equal those of characters. */
@@ -186,6 +188,8 @@ export type ServerMessage =
   | { type: 'bought' | 'sold'; kind: ItemKind; material?: Material; amount: number; gold: number }
   /** The receiver paid for a lesson. What it learned came before, as `learned`. */
   | { type: 'taught'; skill: Skill; gold: number }
+  /** The receiver paid the upkeep of a house. */
+  | { type: 'paid'; weeks: number; gold: number }
   /** The receiver's trade as it is now: sent when it is asked for, when it opens and after every change. */
   | {
     type: 'trade'; id: number; name: string; state: 'asking' | 'asked' | 'open';
@@ -382,6 +386,10 @@ export function parseClientMessage(text: string): ClientMessage | null {
       } : null;
   }
   if (message.type === 'evict') return isWhole(message.id, 1, MAX_ID) ? { type: 'evict', id: message.id } : null;
+  if (message.type === 'upkeep') {
+    const { id, weeks } = message;
+    return isWhole(id, 1, MAX_ID) && isWhole(weeks, 1, MOST_WEEKS + NEGLECT_MS / WEEK_MS) ? { type: 'upkeep', id, weeks } : null;
+  }
   if (message.type === 'fix') {
     const { id, access } = message;
     return isWhole(id, 1, MAX_ID) && (access === null || ACCESS.includes(access as Access)) ? { type: 'fix', id, access: access as Access | null } : null;

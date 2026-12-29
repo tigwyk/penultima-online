@@ -91,11 +91,11 @@ test('metals, what areas hold and what is in the bank are saved, and what is old
 test('houses are saved, changed and removed', async () => {
   const shard = await ShardDatabase.open(database.url);
   const nothing = { time: 0, characters: [], items: [], removedItems: [], resources: [], gold: [] };
-  const house = { id: 3, x: 60, y: 60, size: 'small' as const, design: 'log' as const, door: 'E' as const, name: 'Nook', builder: 'Ann', account: 1, open: false, friends: [2, 5] };
+  const house = { id: 3, x: 60, y: 60, size: 'small' as const, design: 'log' as const, door: 'E' as const, name: 'Nook', builder: 'Ann', account: 1, open: false, friends: [2, 5], paid: 1_000.5 };
   await shard.save({ ...nothing, houses: [house, { ...house, id: 4, y: 80, account: 2 }] });
-  await shard.save({ ...nothing, houses: [{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5] }], removedHouses: [4] });
+  await shard.save({ ...nothing, houses: [{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5], paid: 2_000 }], removedHouses: [4] });
   const loaded = await shard.load();
-  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5] }]);
+  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5], paid: 2_000 }]);
   const lying = { ...people(['Ann']).items[0]!, id: 950, owner: null, bag: null, slot: null, x: 61, y: 61 };
   await shard.save({ ...nothing, items: [{ ...lying, expires: null, fixed: 'friends' }] });
   expect((await shard.load()).items.find(({ id }) => id === 950)).toMatchObject({ fixed: 'friends', expires: null });

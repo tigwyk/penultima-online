@@ -1,6 +1,6 @@
 /**
- * Usage: npm run loadtest -- [minutes per scenario, 10 by default] [spread | crowd]
- * Runs both scenarios unless one is named.
+ * Usage: npm run loadtest -- [minutes per scenario, 10 by default] [spread | crowd | collapse]
+ * Runs all scenarios unless one is named.
  */
 import os from 'node:os';
 import { TICK_LIMIT_MS, runScenario } from './run.ts';
@@ -13,14 +13,15 @@ console.log(`${os.cpus()[0]!.model}, ${os.cpus().length} threads, `
 const scenarios = [
   { id: 'spread', name: 'Spread out', crowd: 0 },
   { id: 'crowd', name: '100 in one screen', crowd: 100 },
+  { id: 'collapse', name: '50 at a collapse', crowd: 50, collapse: true },
 ].filter(({ id }) => !process.argv[3] || id === process.argv[3]);
 if (scenarios.length === 0) throw new Error(`Unknown scenario ${process.argv[3]}`);
 
 let passed = true;
-for (const { name, crowd } of scenarios) {
+for (const { name, crowd, collapse } of scenarios) {
   console.log(`\n${name}: 300 bots and 20,000 items on the ground for ${minutes} minutes...`);
   const { heapMb, tally, ...result } = await runScenario({
-    name, crowd, bots: 300, items: 20_000, busy: true, seconds: minutes * 60,
+    name, crowd, collapse, bots: 300, items: 20_000, busy: true, seconds: minutes * 60,
   });
   console.table(Object.fromEntries(Object.entries(result).map(
     ([key, value]) => [key, typeof value === 'number' ? Number(value.toFixed(2)) : value],

@@ -20,7 +20,7 @@ import { attempt, learn, lesson, maxHealth, noLocks, noSkills, titleOf, type Att
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
-import { DEEDS, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, areaOf, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, ringOf, whyNotBuild, yardOf, type House, type HouseView } from '../shared/houses.ts';
+import { DEEDS, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, NEGLECT_MS, UPKEEP, WEEK_MS, areaOf, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, ringOf, weeksToPay, whyNotBuild, yardOf, type House, type HouseView } from '../shared/houses.ts';
 import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
@@ -50,6 +50,8 @@ const ASK_MS = 3_000;
 export const LINGER_MS = 120_000;
 /** After striking or being struck, a character lingers in the inn too. */
 export const FIGHT_MS = 30_000;
+/** For how long after a start no neglected house collapses. */
+export const COLLAPSE_GRACE_MS = 10 * 60_000;
 /** On one account. */
 export const MAX_CHARACTERS = 2;
 /** For how long only one character may open the corpse of a monster. */
@@ -89,6 +91,8 @@ export interface HouseRecord extends House {
   account: number | null;
   /** The ids of characters. */
   friends?: number[];
+  /** World time until which its upkeep is paid. */
+  paid: number;
 }
 
 /** The whole world, as loaded when the server starts. */
@@ -151,7 +155,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'fix' | 'demolish' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -288,12 +292,16 @@ export class Simulation {
   /** Add to the clock given to `tick` to get world time. */
   private timeOffset: number;
   private ticked = false;
+  /** When the first tick was. */
+  private startedAt = 0;
+  private readonly graceMs: number;
   private lastTradeVersion = 0;
 
-  constructor({ random, map, characters = [], items = [], resources = [], houses = [], time = 0, lastCharacter = 0 }: {
-    random: () => number; map: Ground;
+  constructor({ random, map, characters = [], items = [], resources = [], houses = [], time = 0, lastCharacter = 0, graceMs = COLLAPSE_GRACE_MS }: {
+    random: () => number; map: Ground; graceMs?: number;
   } & Partial<World>) {
     this.timeOffset = time;
+    this.graceMs = graceMs;
     this.items = new Items(items, (item, from, to) => this.announce(item, from, to));
     this.resources = new Resources(resources, random);
     this.random = random;
@@ -342,14 +350,29 @@ export class Simulation {
     for (const character of this.present.values()) this.send(character, { type: 'houses', houses: [this.viewHouse(house, character)] });
   }
 
-  /** Makes a house vanish. What and who was in it stays where it is, and nothing is fixed any more. */
-  tearDown(id: number): void {
+  /** A house falls because nobody paid for it, or because its owner is no more. */
+  collapse(id: number): void {
+    this.tearDown(id, true);
+  }
+
+  /** At most one in each tick, and none right after a start, when nobody could have come back to pay. */
+  private collapseNeglected(): void {
+    if (this.now < this.startedAt + this.graceMs) return;
+    for (const { id, paid } of this.map.houses.values()) {
+      if (this.time < paid + NEGLECT_MS) continue;
+      this.collapse(id);
+      return;
+    }
+  }
+
+  /** Makes a house vanish. Who was in it stays where it is, and what was in it lies there for an hour, for anyone. */
+  tearDown(id: number, collapsed = false): void {
     const house = this.map.remove(id);
     if (!house) return;
     this.rebuilt.add(id);
-    for (const item of this.fixedIn(house)) this.items.fix(item, null, this.time);
+    for (const item of this.lyingIn(house)) if (!item.corpse) this.items.fix(item, null, this.time);
     this.monsters.remap(areaOf(house));
-    for (const character of this.present.values()) this.send(character, { type: 'houseGone', id });
+    for (const character of this.present.values()) this.send(character, { type: 'houseGone', id, ...(collapsed && { collapsed }) });
   }
 
   /** The house of an account, which has one at most. */
@@ -377,7 +400,7 @@ export class Simulation {
     if (obstacle) return obstacle;
     for (const need of needs) this.spend(character, need);
     this.items.take(deed, 1, this.time);
-    this.putUp({ ...site, name: `House of ${character.name}`, builder: character.name, account: character.account, open: false });
+    this.putUp({ ...site, name: `House of ${character.name}`, builder: character.name, account: character.account, open: false, paid: this.time + WEEK_MS });
     this.sendLoad(character);
     return null;
   }
@@ -427,6 +450,21 @@ export class Simulation {
     return null;
   }
 
+  /** Gold and time change together, or this returns why neither does. Anyone may pay for any house. */
+  private payUpkeep(character: Character, { id, weeks }: Command & { type: 'upkeep' }): Refusal | null {
+    const house = this.map.houses.get(id);
+    if (!house) return 'gone';
+    if (!isAtHouse(house, character.tile)) return 'far';
+    if (weeks > weeksToPay(house.paid - this.time)) return 'paidAhead';
+    const gold = weeks * UPKEEP[house.size];
+    if (this.stacksOf(character, 'gold').reduce((sum, stack) => sum + stack.amount, 0) < gold) return 'poor';
+    this.spend(character, { kind: 'gold', amount: gold }, { who: character.id, reason: 'upkeep' });
+    this.setHouse({ ...house, paid: house.paid + weeks * WEEK_MS });
+    this.send(character, { type: 'paid', weeks, gold });
+    this.sendLoad(character);
+    return null;
+  }
+
   /** Fixes something in its owner's house, changes who may use it, or releases it. */
   private fix(character: Character, { id, access }: Command & { type: 'fix' }): Refusal | null {
     const item = this.items.get(id);
@@ -444,7 +482,11 @@ export class Simulation {
 
   /** What is fixed in a house, without what is inside that. */
   private fixedIn(house: HouseRecord): Item[] {
-    return tilesIn(areaOf(house)).flatMap((tile) => [...this.items.at(tile)].filter(({ fixed }) => fixed));
+    return this.lyingIn(house).filter(({ fixed }) => fixed);
+  }
+
+  private lyingIn(house: HouseRecord): Item[] {
+    return tilesIn(areaOf(house)).flatMap((tile) => [...this.items.at(tile)]);
   }
 
   /** What a house is to someone. */
@@ -467,9 +509,9 @@ export class Simulation {
 
   /** Says whose it is and who its friends are only to its owner. */
   private viewHouse(house: HouseRecord, character: Character): HouseView {
-    const { account: _, friends = [], ...view } = house;
+    const { account: _, friends = [], paid, ...view } = house;
     const standing = this.standing(house, character);
-    return { ...view, ...standing, ...(standing.yours && { friends: friends.flatMap((id) => [...this.roster.values()].find((one) => one.id === id)?.name ?? []) }) };
+    return { ...view, left: paid - this.time, ...standing, ...(standing.yours && { friends: friends.flatMap((id) => [...this.roster.values()].find((one) => one.id === id)?.name ?? []) }) };
   }
 
   private demolish(character: Character): Refusal | null {
@@ -753,7 +795,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing and houses. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'fix' | 'demolish' }): void {
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' }): void {
     this.queueAction(id, command);
   }
 
@@ -904,6 +946,7 @@ export class Simulation {
   /** Advances the world to `now` and returns everything players must be told. */
   tick(now: number): Outgoing[] {
     if (!this.ticked) this.timeOffset -= now; // the clock may have started long before the world
+    if (!this.ticked) this.startedAt = now;
     this.ticked = true;
     this.now = now;
     this.items.removeExpired(this.time);
@@ -917,6 +960,7 @@ export class Simulation {
         this.regain(character);
       }
     }
+    this.collapseNeglected();
     this.shutOut();
     this.stirWolves();
     this.monsters.tick();
@@ -974,9 +1018,10 @@ export class Simulation {
           const reason = command.type === 'buy' ? this.purchase(character, command)
             : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
           if (reason) this.refuse(character, reason);
-        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'fix' || command.type === 'demolish') {
+        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'demolish') {
           const reason = command.type === 'build' ? this.build(character, command)
             : command.type === 'house' ? this.changeHouse(character, command) : command.type === 'evict' ? this.evict(character, command)
+            : command.type === 'upkeep' ? this.payUpkeep(character, command)
             : command.type === 'fix' ? this.fix(character, command) : this.demolish(character);
           if (reason) this.refuse(character, reason);
         } else if (command.type === 'trade') this.askTrade(character, command.id);

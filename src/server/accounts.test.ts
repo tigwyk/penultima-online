@@ -282,7 +282,7 @@ test('for everyone but admins, their page does not exist', async () => {
 test('an admin bans, renames, invites and announces, and all of it is logged', async () => {
   await start();
   await createSessions(database.url, ['Ann', 'Bob']);
-  await look.query("INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open) VALUES (1, 60, 60, 'small', 'log', 'S', 'Nook', 'Ann', 2, true)");
+  await look.query("INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, paid) VALUES (1, 60, 60, 'small', 'log', 'S', 'Nook', 'Ann', 2, true, 1e12)");
   await shard!.stop();
   await start({ inviteOnly: true });
   await look.query('UPDATE accounts SET admin = true WHERE id = 1');
@@ -372,7 +372,7 @@ test('a deleted account leaves neither its address nor its characters, also afte
   ann.close();
   await ann.closed;
   await shard!.stop();
-  const settle = () => look.query("INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open) VALUES (1, 60, 60, 'small', 'log', 'S', 'Nook', 'Ann', 1, true)");
+  const settle = () => look.query("INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, paid) VALUES (1, 60, 60, 'small', 'log', 'S', 'Nook', 'Ann', 1, true, 1e12)");
   await settle();
   await start({ snapshotMs: 1e6 });
   expect((await leave('other@example.com')).status).toBe(400);

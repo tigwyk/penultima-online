@@ -13,9 +13,10 @@ import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
 import type { FirstStep } from '../shared/templates.ts';
-import { Land, MAX_FRIENDS, distanceToHouse, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site } from '../shared/houses.ts';
+import { dateOf } from './house-windows.ts';
+import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, distanceToHouse, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site } from '../shared/houses.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
-import { canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
+import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
 import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cssOf, cutPieces, drawPerson, type Places } from './figures.ts';
@@ -157,6 +158,7 @@ const REFUSALS: Record<Refusal, string> = {
   secured: 'That is fixed in place. The owner of the house must release it first.',
   forbidden: 'The owner of this house does not let you use that.',
   houseFull: 'Your house holds no more fixed things, counting what is inside bags.',
+  paidAhead: `Upkeep can be paid for ${MOST_WEEKS} weeks ahead at most.`,
   friendsFull: `You can name ${MAX_FRIENDS} friends at most.`,
   distant: 'That is too far from you. Go closer to where the house should stand.',
   grass: 'A house needs open grass: no trees, rocks, paths, water or other houses under it.',
@@ -238,6 +240,8 @@ export class WorldScene extends Phaser.Scene {
   private readonly open: Terrain;
   /** Where its own corpse lies with its belongings, if it does. */
   private remains: Point | null = null;
+  /** Until when the upkeep of each house is paid, on the clock of the page. */
+  private readonly paidUntil = new Map<number, number>();
   private readonly signs = new Map<number, Phaser.GameObjects.Image>();
   /** The region the player was last told about. */
   private region: string | null = null;
@@ -330,6 +334,10 @@ export class WorldScene extends Phaser.Scene {
           if (before && before.friend !== house.friend) {
             this.chat.notice(house.friend ? `You are now a friend of the house "${house.name}" and may enter it.` : `You are no longer a friend of the house "${house.name}".`);
           }
+          this.paidUntil.set(house.id, Date.now() + house.left);
+          if (!before && house.yours && house.left < 0) {
+            this.chat.notice(`The upkeep of your house "${house.name}" is owed. Unless someone pays at its sign, it collapses on ${dateOf(Date.now() + house.left + NEGLECT_MS)}.`);
+          }
           this.map.put(house);
           this.mapView.rebuild(house);
           this.signs.get(house.id)?.destroy();
@@ -341,7 +349,10 @@ export class WorldScene extends Phaser.Scene {
         const house = this.map.remove(message.id);
         this.signs.get(message.id)?.destroy();
         this.signs.delete(message.id);
-        if (house?.yours) this.chat.notice('Your house is gone. You have half of its logs and ingots back.');
+        this.paidUntil.delete(message.id);
+        if (house && message.collapsed && (house.yours || distance(this.walker.tile, doorstepOf(house)) <= VIEW_RANGE)) {
+          this.chat.notice(house.yours ? `Your house "${house.name}" has collapsed. What was in it lies there for an hour, for anyone to take.` : `The house "${house.name}" collapses.`);
+        } else if (house?.yours) this.chat.notice('Your house is gone. You have half of its logs and ingots back.');
         if (house) this.mapView.rebuild(house);
         break;
       }
@@ -494,6 +505,9 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'taught':
         this.chat.notice(`You pay ${itemLabel({ kind: 'gold', amount: message.gold })} for a lesson in ${SKILLS[message.skill].name}.`);
+        break;
+      case 'paid':
+        this.chat.notice(`You pay ${itemLabel({ kind: 'gold', amount: message.gold })} for the upkeep of ${message.weeks === 1 ? 'a week' : `${message.weeks} weeks`}.`);
         break;
       case 'trade':
         this.inventory.showTrade(message);
@@ -691,6 +705,7 @@ export class WorldScene extends Phaser.Scene {
         return !fixed || !house || mayUse(fixed, house);
       },
       whyNotBuild: (site) => this.whyNotBuild(site),
+      upkeepLeft: (house) => (this.paidUntil.get(house) ?? 0) - Date.now(),
       showPlan: (plan) => this.mapView.showPlan(plan),
       houseAtHand: (id) => {
         const { tile } = this.walker;

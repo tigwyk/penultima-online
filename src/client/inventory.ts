@@ -432,11 +432,13 @@ export class Inventory {
     this.forgetInside(id);
     let bag = this.bags.get(id);
     if (!bag) {
-      bag = this.addContainer(corpse ? `Corpse of ${corpse.name}` : id === BANK_BOX ? 'Bank box' : 'Bag', () => {
+      const item = this.items.get(id)?.item ?? this.ground.itemsAtHand().find((near) => near.id === id);
+      const { one, holds } = kindOf(item ?? { kind: 'bag' });
+      bag = this.addContainer(corpse ? `Corpse of ${corpse.name}` : id === BANK_BOX ? 'Bank box' : one[0]!.toUpperCase() + one.slice(1), () => {
         this.closed(id);
         this.send({ type: 'close', id });
       });
-      if (!corpse && id !== BANK_BOX) bag.element.classList.add('bag');
+      if (!corpse && !holds && id !== BANK_BOX) bag.element.classList.add('bag');
       const step = this.bags.size % 6;
       bag.moveTo(300 + step * 28, 130 + step * 28);
       this.bags.set(id, bag);
@@ -1184,7 +1186,8 @@ export class Inventory {
     const ways: Choices = kindOf(item).bag
       ? ACCESS.filter((access) => access !== fixed).map((access) => [`${fixed ? 'Change' : `Fix the ${name} here`}: ${FOR_WHOM[access]}`, fix(access)])
       : fixed ? [] : [[`Fix the ${name} here`, fix('owner')]];
-    return fixed ? [...ways, [`Release the ${name}`, fix(null)]] : ways;
+    if (fixed) return [...ways, [`Release the ${name}`, fix(null)]];
+    return kindOf(item).furniture ? [...ways, [`Turn the ${name}`, () => this.send({ type: 'turn', id })]] : ways;
   }
 
   private choicesWith(person: Person): Choices {
@@ -1388,13 +1391,14 @@ class SheetRow {
 /** Under which heading a recipe stands. */
 function groupOf(kind: ItemKind): string {
   const { suit, slot } = kindOf({ kind });
-  return suit ? SUITS[suit].name : WEAPONS[kind] ? 'Weapons' : slot ? 'Shields' : kind === 'arrow' ? 'Arrows' : ['cloth', 'bandage', 'bag'].includes(kind) ? 'Cloth' : 'Tools';
+  return suit ? SUITS[suit].name : WEAPONS[kind] ? 'Weapons' : slot ? 'Shields' : kind === 'arrow' ? 'Arrows' : ['cloth', 'bandage', 'bag'].includes(kind) ? 'Cloth' : kindOf({ kind }).furniture ? 'Furniture' : 'Tools';
 }
 
 /** All about an item, with lines of their own for what it does when worn. */
 function tipOf(item: ItemView): string {
   const fixed = item.fixed && (kindOf(item).bag ? `Fixed here, ${{ ...FOR_WHOM, owner: 'only for the owner' }[item.fixed]}` : 'Fixed here');
-  return [itemDetails(item), gearDetails(item), fixed].filter(Boolean).join('\n');
+  const { holds } = kindOf(item);
+  return [itemDetails(item), gearDetails(item), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
 }
 
 /** One thing to make or repair, with what it takes. */

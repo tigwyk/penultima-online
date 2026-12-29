@@ -164,14 +164,16 @@ for (const [i, { size }] of sites.entries()) {
 }
 for (const [i, { x, y }] of homesteads.entries()) {
   add('bag', 1, { x: x + 2, y: y + 3, expires: GROUND_MS });
+  add('crate', 1, { x: x + 1, y: y + 3, fixed: 'friends' });
+  add('chair', 1, { x: x + 1, y: y + 2, expires: GROUND_MS });
   for (let n = 0; n < HELMS; n++) add('platehelm', 1, { owner: ALL + BUILDERS + 2 * i + 1 + n % 2 });
   add('gold', LEASED, { vendor: KEEPERS / 2 + RUINS + 1 + i });
   for (const n of [1, 2]) add('gold', PURSE, { owner: ALL + BUILDERS + 2 * i + n });
 }
-/** The ids of what is in each: a bag, what is in it, an empty bag, and one that a vendor sells. No bot that comes by picks up bags. */
+/** The ids of what is in each: a crate, what is in it, an empty bag, and one that a vendor sells. No bot that comes by picks up bags. */
 const treasures = ruins.map(({ x, y }, i) => {
   add('gold', TILL, { vendor: KEEPERS / 2 + 1 + i });
-  const bag = add('bag', 1, { x: x + 2, y: y + 2, fixed: 'everyone' });
+  const bag = add('crate', 1, { x: x + 2, y: y + 2, fixed: 'everyone' });
   return [bag, add('mace', 1, { bag }), add('dagger', 1, { bag }), add('bag', 1, { x: x + 3, y: y + 2, fixed: 'owner' }), add('bag', 1, { vendor: KEEPERS / 2 + 1 + i, price: 5 })];
 });
 lay('gold', 5, 10_000);
@@ -187,8 +189,9 @@ const database = await createTestDatabase();
 const look = new pg.Client(database.url);
 const problems: string[] = [];
 const tally = newTally();
-const kept = { fixed: 0, released: 0, putIn: 0, takenOut: 0, paid: 0, stocked: 0, unstocked: 0, bought: 0, collected: 0, rented: 0, noticed: 0, rentCollected: 0 };
+const kept = { fixed: 0, released: 0, putIn: 0, takenOut: 0, paid: 0, stocked: 0, unstocked: 0, bought: 0, collected: 0, rented: 0, noticed: 0, rentCollected: 0, turned: 0, furnished: 0 };
 let rentDays = 0;
+let fullest = 0;
 let fees = 0;
 let fallen = 0;
 try {
@@ -257,13 +260,20 @@ try {
     recycledSteel = ingots;
     const [lost] = await query<{ count: number }>(`
       SELECT count(*)::int AS count FROM items i WHERE
-        (bag IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items b WHERE b.id = i.bag AND b.kind IN ('bag', 'corpse')))
+        (bag IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items b WHERE b.id = i.bag AND b.kind IN ('bag', 'corpse', 'crate', 'chest')))
         OR (owner IS NOT NULL AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.id = i.owner))
         OR (owner IS NOT NULL AND bag IS NOT NULL) OR (owner IS NULL AND bag IS NULL AND (expires IS NULL) <> (fixed IS NOT NULL OR vendor IS NOT NULL))
         OR (vendor IS NOT NULL AND (owner IS NOT NULL OR bag IS NOT NULL OR fixed IS NOT NULL OR (price IS NULL) <> (kind = 'gold')
           OR NOT EXISTS (SELECT 1 FROM houses h, jsonb_array_elements(h.vendors) v WHERE (v->>'id')::int = i.vendor)))
         OR (fixed IS NOT NULL AND (owner IS NOT NULL OR bag IS NOT NULL))
         OR amount < 1`);
+    const [furniture] = await query<{ carried: number; most: number; stacked: number }>(`
+      WITH RECURSIVE held AS (SELECT i.id, i.bag AS crate FROM items i JOIN items b ON b.id = i.bag WHERE b.kind = 'crate' UNION ALL SELECT i.id, held.crate FROM items i JOIN held ON i.bag = held.id)
+      SELECT (SELECT count(*) FROM items WHERE id IN (SELECT crate FROM held) AND (owner IS NOT NULL OR bag IS NOT NULL OR vendor IS NOT NULL))::int AS carried,
+        (SELECT coalesce(max(count), 0) FROM (SELECT count(*) FROM held GROUP BY crate) each)::int AS most,
+        (SELECT count(*) FROM (SELECT 1 FROM items WHERE fixed IS NOT NULL AND kind IN ('crate', 'chair') GROUP BY x, y HAVING count(*) > 1) twice)::int AS stacked`);
+    if (furniture!.carried || furniture!.stacked || furniture!.most > ITEM_KINDS.crate.holds) problems.push(`Kill ${kill}: ${JSON.stringify(furniture)} with furniture`);
+    fullest = Math.max(fullest, furniture!.most);
     const [equipped] = await query<{ count: number }>('SELECT count(*)::int AS count FROM items i JOIN characters c ON c.id = i.owner WHERE c.health = 0 AND NOT i.banked');
     const [boxes] = await query<{ most: number; all: number }>(`
       WITH RECURSIVE box AS (SELECT id, owner FROM items WHERE banked UNION ALL SELECT i.id, box.owner FROM items i JOIN box ON i.bag = box.id)
@@ -321,12 +331,13 @@ try {
     const houses = await query<Site & { account: number }>(`SELECT x, y, size, design, door, account FROM houses WHERE id > ${KEEPERS / 2 + RUINS} ORDER BY account`);
     check('houses', houses, houses.map(({ account }) => { const { x, y, size, design, door } = sites[account - ALL - 1]!; return { x, y, size, design, door, account }; }));
     standing += houses.length;
-    // Each house has its own helms: with the owner, with the friend, with the vendor, on the floor or in the bag there.
+    // Each house has its own helms: with the owner, with the friend, with the vendor, on the floor or in whatever lies there, however deep.
     const helms = await query<{ home: number; helms: number; ids: number }>(`
-      SELECT h.id - 1 AS home, count(*)::int AS helms, count(DISTINCT i.id)::int AS ids FROM houses h
-      JOIN items i ON i.kind = 'platehelm' LEFT JOIN items b ON b.id = i.bag
+      WITH RECURSIVE place AS (SELECT id, bag, owner, vendor, x, y FROM items WHERE kind = 'platehelm'
+        UNION ALL SELECT place.id, b.bag, b.owner, b.vendor, b.x, b.y FROM place JOIN items b ON b.id = place.bag)
+      SELECT h.id - 1 AS home, count(*)::int AS helms, count(DISTINCT i.id)::int AS ids FROM houses h JOIN place i ON i.bag IS NULL
       WHERE h.id <= ${KEEPERS / 2} AND (i.owner IN (h.account, h.account + 1) OR i.vendor IN (SELECT (v->>'id')::int FROM jsonb_array_elements(h.vendors) v)
-        OR (coalesce(b.x, i.x) BETWEEN h.x AND h.x + ${HOUSE_SIZES.medium - 1} AND coalesce(b.y, i.y) BETWEEN h.y AND h.y + ${HOUSE_SIZES.medium - 1} AND i.owner IS NULL AND i.vendor IS NULL AND (b.id IS NULL OR b.owner IS NULL)))
+        OR (i.x BETWEEN h.x AND h.x + ${HOUSE_SIZES.medium - 1} AND i.y BETWEEN h.y AND h.y + ${HOUSE_SIZES.medium - 1} AND i.owner IS NULL AND i.vendor IS NULL))
       GROUP BY h.id ORDER BY h.id`);
     check('helms in each house', helms, homesteads.map((_, home) => ({ home, helms: HELMS, ids: HELMS })));
     const paid = await query<{ id: number; paid: number }>(`SELECT id, paid FROM houses WHERE id <= ${KEEPERS / 2} ORDER BY id`);
@@ -369,6 +380,8 @@ try {
   console.log(`Killed by the last check of the herds: ${hunted.deer} deer, ${hunted.wolves} wolves`);
   console.log('In houses:', kept, `days of fees paid: ${fees}, and of rent: ${rentDays}`);
   if (kills > 5 && (kept.paid < 20 || [kept.fixed, kept.released, kept.putIn, kept.takenOut, kept.stocked, kept.unstocked, kept.bought, kept.collected].some((count) => count < 100))) problems.push('Too little was done in houses');
+  console.log(`Most things in a crate: ${fullest}`);
+  if (kills > 5 && (fullest < 5 || kept.turned < 20 || kept.furnished < 20)) problems.push('Too little was done with furniture');
   console.log(`Neglected houses that fell: ${fallen}`);
   if (kills > 5 && (rentDays < 5 || [kept.rented, kept.noticed, kept.rentCollected].some((count) => count < 10))) problems.push('Too few spots were rented');
   if (kills > 5 && fees < 10) problems.push('Too few vendors paid their fee');

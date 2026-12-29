@@ -4,7 +4,7 @@ import type { Looks } from './looks.ts';
 import { MONSTERS } from './monsters.ts';
 import type { Direction, Point } from './tiles.ts';
 import { contains, tilesIn, type Ground, type Rect } from './world-map.ts';
-import { EDGE, distance, type Terrain } from './world.ts';
+import { EDGE, canStep, distance, neighbour, type Terrain } from './world.ts';
 
 /** Tiles along each side. Even, because the roof needs that. */
 export const HOUSE_SIZES = { small: 6, medium: 8 } as const;
@@ -358,15 +358,39 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
   }
 }
 
-/** The land for someone who may enter only some houses: the doors of the others are closed, but whoever is inside can leave. */
-export function landFor<House_ extends House>(land: Land<Ground, House_>, mayEnter: (house: House_) => boolean): Terrain {
+/**
+ * The land for someone who may enter only some houses: the doors of the others are closed, but whoever is inside can leave.
+ * With `isFurnished` it is the land to walk on; without, that to reach across.
+ */
+export function landFor<House_ extends House>(land: Land<Ground, House_>, mayEnter: (house: House_) => boolean, isFurnished?: (tile: Point) => boolean): Terrain {
   return {
     isOpen: (tile) => {
       const house = land.houseAt(tile);
-      return land.isOpen(tile) && (!house || mayEnter(house));
+      return land.isOpen(tile) && (!house || (mayEnter(house) && !isFurnished?.(tile)));
     },
     wallsAt: (tile) => land.wallsAt(tile),
   };
+}
+
+/** Whether furniture can stand on one more tile of a house: from its door there must stay a way to every tile that is left. */
+export function leavesWay(land: Terrain, house: House, isFurnished: (tile: Point) => boolean, more: Point): boolean {
+  const area = areaOf(house);
+  const step = doorstepOf(house);
+  const entry = house.door === 'S' ? { x: step.x, y: step.y - 1 } : { x: step.x - 1, y: step.y };
+  const free = new Set(tilesIn(area).filter((tile) => keyOf(tile) !== keyOf(more) && !isFurnished(tile)).map(keyOf));
+  const room: Terrain = { isOpen: (tile) => free.has(keyOf(tile)) && land.isOpen(tile), wallsAt: (tile) => land.wallsAt(tile) };
+  if (!room.isOpen(entry)) return false;
+  const reached = new Set([keyOf(entry)]);
+  const queue = [entry];
+  for (const tile of queue) {
+    for (const direction of [0, 1, 2, 3, 4, 5, 6, 7] as const) {
+      const next = neighbour(tile, direction);
+      if (reached.has(keyOf(next)) || !canStep(room, tile, direction)) continue;
+      reached.add(keyOf(next));
+      queue.push(next);
+    }
+  }
+  return reached.size === free.size;
 }
 
 /** Whether someone may enter a house: also when its corpse lies there with something in it, at `remains`. */

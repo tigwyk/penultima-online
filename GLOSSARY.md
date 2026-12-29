@@ -44,6 +44,10 @@ _Avoid_: Guest, member, co-owner
 Of an item on the floor of a house: it does not vanish and nobody can take it until the owner releases it. A fixed bag says who may use it.
 _Avoid_: Locked down, secured, placed
 
+**Furniture**:
+Crates, chairs, tables and chests: things made by carpenters that can only be fixed in houses and that nobody can walk through while they are.
+_Avoid_: Decoration, props, add-ons
+
 **Upkeep**:
 The recurring gold payment that keeps a house standing.
 _Avoid_: Rent, tax

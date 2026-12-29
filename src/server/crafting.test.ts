@@ -402,6 +402,7 @@ test('recycling gives back half of the main material, however worn the thing is,
   const amounts = (Object.keys(RECIPES) as Craftable[]).filter((kind) => kindOf({ kind }).durability).map((kind) => [kind, recycled({ kind })!.amount]);
   for (const [kind, amount] of amounts) expect(amount, String(kind)).toBe(Math.floor(materialsOf(kind as Craftable)[0]![1] / 2));
   expect(amounts).toContainEqual(['leathercap', 1]);
+  expect((['crate', 'chair', 'table', 'chest'] as const).map((kind) => recycled({ kind }))).toEqual([4, 3, 5, 10].map((amount) => ({ kind: 'log', amount, material: undefined })));
   for (const kind of ['arrow', 'bandage', 'cloth', 'bag', 'ingot', 'gold'] as const) expect(recycled({ kind }), kind).toBeNull();
 
   const w = world([item(1, 'crossbow', 1, { material: 'yew', maker: 'Bob', durability: 1, maximum: 9 }), item(2, 'log', 5)], { tools: ['saw'], random: () => 0 });

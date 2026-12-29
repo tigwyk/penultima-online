@@ -23,6 +23,10 @@ interface KindOfItem {
   suit?: SuitKind;
   /** Can hold other items. */
   bag?: boolean;
+  /** How many items fit in, counting what is inside bags. It holds things only while it is fixed in a house, and cannot be moved before it is empty. */
+  holds?: number;
+  /** The picture on the floor, without the side it faces. While such a thing is fixed, nobody can walk over it. */
+  furniture?: string;
   /** Stays where it is, and nobody can put anything into it. */
   fixed?: boolean;
   /** How much use an ordinary new one can take. Things without it never wear out. */
@@ -89,6 +93,10 @@ export const ITEM_KINDS = {
   platetunic: { one: 'plate tunic', many: 'plate tunics', weight: 1400, durability: 200, slot: 'chest', suit: 'plate' },
   smalldeed: { one: 'deed for a small house', many: 'deeds for small houses', weight: 10 },
   mediumdeed: { one: 'deed for a medium house', many: 'deeds for medium houses', weight: 10 },
+  crate: { one: 'crate', many: 'crates', weight: 1600, bag: true, holds: 40, furniture: 'Misc B1' },
+  chair: { one: 'chair', many: 'chairs', weight: 1200, furniture: 'Misc B27' },
+  table: { one: 'table', many: 'tables', weight: 2000, furniture: 'Misc B28' },
+  chest: { one: 'chest', many: 'chests', weight: 4000, bag: true, holds: 80, furniture: 'Chest A1' },
   corpse: { one: 'corpse', many: 'corpses', weight: 0, bag: true, fixed: true },
 } as const satisfies Record<string, KindOfItem>;
 export type ItemKind = keyof typeof ITEM_KINDS;
@@ -172,6 +180,8 @@ export interface ItemView {
   corpse?: Corpse;
   /** Only while it is fixed on the ground in a house: nobody can take it, and it does not vanish. */
   fixed?: Access;
+  /** How many quarter turns a piece of furniture was given, from 1 to 3. Missing when none. */
+  turned?: number;
 }
 
 /** Where a player wants an item. A container without a spot means wherever there is room in it. */

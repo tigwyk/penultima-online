@@ -1887,7 +1887,8 @@ export class Simulation {
     return this.toolFor(character, item.kind as Craftable, item);
   }
 
-  private explain(job: Job, reason: Hindrance): { reason: Hindrance; tool?: ItemKind } {
+  private explain(job: Job, reason: Hindrance): { reason: Hindrance; tool?: ItemKind; at?: Point } {
+    if (reason === 'empty') return { reason, at: job.target };
     if (reason !== 'needed' || job.type === 'use') return { reason };
     const kind = job.type === 'craft' ? job.kind : this.items.get(job.item)!.kind as Craftable;
     return { reason, tool: recipeOf(kind).tool };
@@ -1918,7 +1919,7 @@ export class Simulation {
       if (!this.items.get(job.item)) this.rest(character, at === 'forge' ? { reason: 'materials' } : {});
       else {
         const after = this.whyNotWork(character, job);
-        if (after) this.rest(character, { reason: after });
+        if (after) this.rest(character, this.explain(job, after));
       }
     }
   }
@@ -2042,7 +2043,7 @@ export class Simulation {
     return this.contentsOf({ in: 'pack', owner: character.id }).filter((item) => item.kind === kind && !this.isLocked(character, item));
   }
 
-  private rest(character: Character, why: { reason?: Hindrance; tool?: ItemKind } = {}): void {
+  private rest(character: Character, why: { reason?: Hindrance; tool?: ItemKind; at?: Point } = {}): void {
     if (!character.work) return;
     character.work = null;
     this.announceWork(character, { type: 'rest', id: character.id }, { type: 'rest', id: character.id, ...why });

@@ -20,6 +20,7 @@ import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Te
 import { Bursts } from './bursts.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
+import { Emptied } from './emptied.ts';
 import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cssOf, cutPieces, drawPerson, type Places } from './figures.ts';
 import { GhostPanel, way } from './ghost-panel.ts';
 import { HealthBars } from './health.ts';
@@ -298,6 +299,7 @@ export class WorldScene extends Phaser.Scene {
   private ghostPanel!: GhostPanel;
   private lifeOffer: ItemWindow | null = null;
   private readonly closing = new AbortController();
+  private readonly emptied = new Emptied();
   /** Which way those who work are facing and what tool they use, by their id. */
   private readonly working = new Map<number, { direction: Direction; tool?: Worn[number]; hit?: boolean }>();
   private bursts!: Bursts;
@@ -439,6 +441,7 @@ export class WorldScene extends Phaser.Scene {
         this.dress(message.id);
         if (message.tool) this.chat.notice(`You need a ${ITEM_KINDS[message.tool].one} in your backpack.`);
         else if (message.reason) this.chat.notice(HINDRANCES[message.reason]);
+        if (message.at) this.emptied.add(message.at, performance.now());
         break;
       case 'health':
         if (message.id === this.id) {
@@ -785,11 +788,7 @@ export class WorldScene extends Phaser.Scene {
           return Math.abs(point.x - at.x) <= side && point.y >= at.y - up && point.y <= at.y + down;
         }) ?? null;
       },
-      workplaceAtHand: (kind) => {
-        const { x, y } = this.walker.tile;
-        const away = (tile: Point) => Math.hypot(tile.x - x, tile.y - y);
-        return this.workplacesAtHand(kind).sort((a, b) => away(a) - away(b))[0] ?? null;
-      },
+      workplaceAtHand: (kind) => this.emptied.nearest(this.workplacesAtHand(kind), this.walker.tile, performance.now()),
       residentUnder: (screen) => {
         const point = worldAt(screen);
         return (['shopkeeper', 'healer', 'banker', 'forester'] as const)

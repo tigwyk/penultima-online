@@ -4,7 +4,8 @@ import { WorldMap, contains, tilesIn, type Rect, type SpawnArea, type TiledMap }
 import { canWorkOn } from '../src/shared/gathering.ts';
 import { MONSTERS, type MonsterKind } from '../src/shared/monsters.ts';
 import { SHOP_REACH } from '../src/shared/shop.ts';
-import { VIEW_RANGE, canReach, distancesTo } from '../src/shared/world.ts';
+import type { Point } from '../src/shared/tiles.ts';
+import { VIEW_RANGE, canReach, distancesTo, type Terrain } from '../src/shared/world.ts';
 import { generate, makeTileset } from './generate.ts';
 
 test('a seed always gives the same map, and another seed a different one', () => {
@@ -128,6 +129,39 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
   expect(count).toEqual({ skeleton: 80, knight: 15, chicken: 12, sheep: 16, boar: 10, deer: 16, wolf: 20, bear: 12 });
   expect(nearest.knight).toBeGreaterThan(nearest.skeleton! + 20);
   for (const near of [nearest.chicken, nearest.sheep]) expect(near).toBeLessThan(20);
+});
+
+test('every region can be walked to and is told apart, and the bridge is the only way south', async () => {
+  const map = await loadMap();
+  const start = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
+  const all = tilesIn({ x: 0, y: 0, width: map.size, height: map.size });
+  const reachedFrom = (terrain: Terrain) => {
+    const distances = distancesTo(terrain, map.size, start);
+    const reached: Record<string, number> = {};
+    for (const tile of all) {
+      const region = map.regionAt(tile);
+      if (region && distances[tile.y * map.size + tile.x]! >= 0) reached[region] = (reached[region] ?? 0) + 1;
+    }
+    return reached;
+  };
+  const south = ['Hollow Mere', 'Old Varrow', 'The Withered Wood'];
+  const reached = reachedFrom(map);
+  expect(Object.keys(reached).sort()).toEqual(['Emberwood', 'Fallowmead', 'Greymantle Crags', 'Kingsrest', ...south, 'The Hushwood'].sort());
+  for (const [region, tiles] of Object.entries(reached)) expect(tiles, region).toBeGreaterThan(1_000);
+  const ground = map.layers.find(({ name }) => name === 'ground')!.tiles;
+  const isPlank = ({ x, y }: Point) => map.tiles.get(ground[y * map.size + x]!)?.kind === 'floor' && !map.buildingAt({ x, y });
+  const without = reachedFrom({ isOpen: (tile) => map.isOpen(tile) && !isPlank(tile), wallsAt: (tile) => map.wallsAt(tile) });
+  for (const region of south) expect(without[region], region).toBeUndefined();
+  expect(without.Fallowmead).toBeGreaterThan(1_000);
+  // The sea is all around, so nobody sees where the world ends.
+  expect(all.filter(({ x, y }) => (x === 0 || y === 0 || x === map.size - 1 || y === map.size - 1) && map.isOpen({ x, y }))).toEqual([]);
+});
+
+test('close to the border of a region one is in neither', async () => {
+  const map = await loadMap();
+  const names = Array.from({ length: 21 }, (_, i) => map.regionAt({ x: 128, y: 210 + i }));
+  const changes = names.filter((name, i) => i === 0 || name !== names[i - 1]);
+  expect(changes).toEqual([null, 'Old Varrow']);
 });
 
 test('the healer can be reached by a ghost at the door', async () => {

@@ -16,6 +16,10 @@ _Avoid_: Safe zone, Trammel, PvE area
 The part of the world where any player may attack any other, and where the better resources are found.
 _Avoid_: PvP zone, Felucca, wilderness (which describes terrain, not law)
 
+**Region**:
+A named part of the world with its own ground and creatures, such as Emberwood. It says nothing about law.
+_Avoid_: Zone, biome, area (which is any rectangle marked on the map)
+
 **Tile**:
 The unit of position in the world; a character always stands on exactly one.
 _Avoid_: Cell, square, grid space

@@ -7,6 +7,7 @@ import { createTestDatabase } from '../server/test-database.ts';
 import { createSessions } from '../server/test-sessions.ts';
 import { TICK_MS } from '../server/simulation.ts';
 import { MONSTERS } from '../shared/monsters.ts';
+import { Land, whyNotBuild, type Site } from '../shared/houses.ts';
 import type { Point } from '../shared/tiles.ts';
 import { tilesIn, type SpawnArea, type WorldMap } from '../shared/world-map.ts';
 import { distancesTo } from '../shared/world.ts';
@@ -29,16 +30,21 @@ export interface Scenario {
   items?: number;
   /** Whether the bots also gather, craft, shop and trade. */
   busy?: boolean;
+  /** Whether the crowd is in and around a house full of things that collapses, and takes them. */
+  collapse?: boolean;
   /** Delays every server tick, to prove that the test notices. */
   slowMs?: number;
 }
 
-export async function runScenario({ name, bots: count, crowd, seconds, items = 0, busy = false, slowMs = 0 }: Scenario) {
+export async function runScenario({ name, bots: count, crowd, seconds, items = 0, busy = false, collapse = false, slowMs = 0 }: Scenario) {
   const map = await loadMap();
   const square = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
-  const homes = [...Array<Point>(crowd).fill(square), ...spreadOut(map, square, count - crowd)];
+  const site = collapse ? siteFarFrom(map, square) : null;
+  const around = site ? tilesIn({ x: site.x - 3, y: site.y - 3, width: 14, height: 14 }).filter((tile) => map.isOpen(tile)) : [square];
+  const looter = site && { site, taken: 0 };
+  const homes = [...Array.from({ length: crowd }, (_, i) => around[i * 7 % around.length]!), ...spreadOut(map, square, count - crowd)];
   const database = await createTestDatabase();
-  const shard = fork(fileURLToPath(new URL('./shard.ts', import.meta.url)), [database.url, String(slowMs), String(items)], {
+  const shard = fork(fileURLToPath(new URL('./shard.ts', import.meta.url)), [database.url, String(slowMs), String(items), ...(site ? [JSON.stringify(site)] : [])], {
     execArgv: ['--expose-gc'],
   });
   let players: Players | undefined;
@@ -57,7 +63,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     const wood = huntingGrounds(map, square, count, (area) => map.spawnAreas.some(({ hunting }) => hunting?.deer === area));
     for (const [i, role] of roles.entries()) if (role === 'archer' && i % 24 === 9) homes[i] = wood[i]!;
     const arms = roles.map((role, i) => { const some = role === 'archer' ? RANGED : MELEE; return some[Math.floor(i / 6) % some.length]!; });
-    await players.join(port, homes, map, { work: work && ((i) => ({ ...work, role: roles[i]!, favourite: arms[i]! })) });
+    await players.join(port, homes, map, { work: work && ((i) => (looter && i < crowd ? { ...work, looter } : { ...work, role: roles[i]!, favourite: arms[i]! })) });
     const { bots } = players;
 
     players.lateMs = [];
@@ -78,6 +84,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     const late = report.ticks.map((tick) => tick.lateMs);
     const total = (key: 'steps' | 'corrections' | 'heard' | 'returns' | 'misplaced') =>
       bots.reduce((sum, bot, i) => sum + bot[key] - before[i]![key], 0);
+    const afterFall = report.fellAt === null ? [] : durations.slice(report.fellAt, report.fellAt + 50);
     const result = {
       name,
       seconds,
@@ -96,6 +103,10 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
       tickP95Ms: percentile(durations, 0.95),
       tickP99Ms: percentile(durations, 0.99),
       tickWorstMs: Math.max(...durations),
+      ...(looter && {
+        tickP95AfterCollapseMs: percentile(afterFall, 0.95), tickWorstAfterCollapseMs: Math.max(...afterFall),
+        taken: looter.taken, inWalls: bots.filter((bot) => !bot.isOnOpenGround).length,
+      }),
       snapshotTicks: duringSnapshots.length,
       snapshotTickP95Ms: percentile(duringSnapshots.map((tick) => tick.durationMs), 0.95),
       snapshotLateWorstMs: Math.max(0, ...duringSnapshots.map((tick) => tick.lateMs)),
@@ -115,13 +126,23 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
         && !(result.snapshotTickP95Ms >= TICK_LIMIT_MS) // not a number in runs too short for a snapshot
         && disconnected === 0 && result.misplaced === 0
         // A server is not tested by bots that fail to do what they should.
-        && (!tally || Object.values(tally).every((count) => typeof count !== 'number' || count > 0) && Object.values(tally.foughtWith).every((blows) => blows > 0)),
+        && (!looter || result.tickP95AfterCollapseMs! < TICK_LIMIT_MS && looter.taken > 0 && result.inWalls === 0 && result.corrections === 0)
+        && (!tally || collapse || Object.values(tally).every((count) => typeof count !== 'number' || count > 0) && Object.values(tally.foughtWith).every((blows) => blows > 0)),
     };
   } finally {
     players?.close();
     shard.kill();
     await database.drop();
   }
+}
+
+/** A place where a medium house could stand, far from a tile, so that it is in nobody's way. */
+function siteFarFrom(map: WorldMap, start: Point): Site {
+  const land = new Land(map);
+  const distances = distancesTo(map, map.size, start);
+  const away = ({ x, y }: Point) => distances[y * map.size + x]!;
+  const sites = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).sort((a, b) => away(b) - away(a)).map((tile): Site => ({ ...tile, size: 'medium', design: 'log', door: 'S' }));
+  return sites.find((site) => !whyNotBuild(land, site, site, [], () => false))!;
 }
 
 /** Bots that all play at once. */

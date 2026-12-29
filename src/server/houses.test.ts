@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { Walker } from '../client/walker.ts';
-import { DOORS, HOUSE_DESIGNS, HOUSE_SIZES, Land, TOWN_STYLES, areaOf, isOpenTo, landFor, piecesOf, type HouseView } from '../shared/houses.ts';
+import { DOORS, HOUSE_DESIGNS, HOUSE_SIZES, Land, TOWN_STYLES, areaOf, isOpenTo, landFor, piecesOf, WEEK_MS, type HouseView } from '../shared/houses.ts';
 import { looksFrom } from '../shared/looks.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { testMap } from '../shared/test-map.ts';
@@ -18,7 +18,7 @@ const EVERY_KIND = (['small', 'medium'] as const).flatMap((size) => (['log', 'st
   .flatMap((design) => (['S', 'E'] as const).map((door) => ({ size, design, door }))));
 const OPEN = { name: 'A house', builder: 'Ann', open: true };
 /** Of nobody here. */
-const FREE = { ...OPEN, account: null };
+const FREE = { ...OPEN, account: null, paid: WEEK_MS };
 const some = (n: number) => Math.floor(Math.random() * n);
 
 test('every picture of a building is in the tileset, with a wall exactly where the building has one', async () => {
@@ -135,9 +135,9 @@ test('many walk in and out while houses come and go, some of them private, over 
         fell++;
       } else {
         const plan = { ...EVERY_KIND[some(EVERY_KIND.length)]!, ...OPEN, open: some(4) > 0, x: 3 + 10 * some(4), y: 3 + 10 * some(4) };
-        const put = sim.putUp({ ...plan, account: 99 });
+        const put = sim.putUp({ ...plan, account: 99, paid: WEEK_MS });
         if (put !== null) {
-          standing.set(put, { ...plan, id: put, yours: false, friend: false });
+          standing.set(put, { ...plan, id: put, left: 0, yours: false, friend: false });
           built++;
         }
       }
@@ -154,7 +154,7 @@ test('many walk in and out while houses come and go, some of them private, over 
   const distances = distancesTo(land, SIZE, { x: 0, y: 0 });
   for (const { x, y } of sim.everyone()) expect(distances[y * SIZE + x]).toBeGreaterThanOrEqual(0);
   const late = sim.join('Late', { looks: looksFrom(5), template: 'warrior' });
-  const told = sim.tick(now).flatMap(({ to, message }) => (to === late && message.type === 'houses' ? message.houses : []));
+  const told = sim.tick(now).flatMap(({ to, message }) => (to === late && message.type === 'houses' ? message.houses.map((house) => ({ ...house, left: 0 })) : []));
   expect(told.sort((a, b) => a.id - b.id)).toEqual([...standing.values()].sort((a, b) => a.id - b.id));
 });
 

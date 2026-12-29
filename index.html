@@ -295,7 +295,7 @@
         width: 74px; padding: 6px;
       }
       .shop input:focus { outline: 2px solid #ffe28a; }
-      .house { width: 290px; display: grid; gap: 10px; }
+      .house { width: 290px; max-height: calc(100vh - 90px); overflow-y: auto; display: grid; gap: 10px; }
       .house form, .house label { display: grid; gap: 6px; }
       .house form { gap: 10px; }
       .house p { margin: 0; overflow-wrap: anywhere; }
@@ -426,6 +426,7 @@
       <dl>
         <dt>Build one</dt><dd>Buy a deed from the shopkeeper, gather logs and iron ingots, and use the deed on open grass away from town</dd>
         <dt>Name it, open it, let friends in or take it down</dt><dd>Click the sign next to the door, or <kbd>F</kbd></dd>
+        <dt>Keep it standing</dt><dd>Pay its upkeep at the sign, up to 8 weeks ahead. Anyone can pay for any house. Two weeks after the paid time ends it collapses, and what was in it is anyone's</dd>
         <dt>Keep something safe in it</dt><dd>Drop it on the floor, then right-click it, or <kbd>X</kbd>. Fixed things do not vanish, and nobody can take them. A fixed bag can be for you, for friends or for everyone</dd>
         <dt>Put someone out</dt><dd>Right-click them</dd>
       </dl>

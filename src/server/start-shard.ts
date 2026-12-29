@@ -16,19 +16,21 @@ export interface ShardOptions extends WebOptions, Pick<ApiOptions, 'sendLink' | 
   databaseUrl: string;
   map: Ground;
   snapshotMs?: number;
+  /** For how long after the start no neglected house collapses. */
+  graceMs?: number;
 }
 
 /** A server whose world outlives it. Waits until no other server is running the same shard. */
-export async function startShard({ databaseUrl, map, snapshotMs, heartbeatMs, onTick, maxPlayers, maxPerAddress, ...options }: ShardOptions) {
+export async function startShard({ databaseUrl, map, snapshotMs, graceMs, heartbeatMs, onTick, maxPlayers, maxPerAddress, ...options }: ShardOptions) {
   const web = await openWeb(options);
   let database: ShardDatabase | undefined;
   let accounts: Accounts | undefined;
   try {
     const world = database = await ShardDatabase.open(databaseUrl, () => { web.state = 'waiting'; });
     const people = accounts = new Accounts(databaseUrl);
-    const simulation = new Simulation({ random: Math.random, map, ...await world.load() });
+    const simulation = new Simulation({ random: Math.random, map, graceMs, ...await world.load() });
     for (const id of await world.orphans()) simulation.remove(id);
-    for (const id of await world.orphanedHouses()) simulation.tearDown(id);
+    for (const id of await world.orphanedHouses()) simulation.collapse(id);
     const chatLog = new ChatLog(people);
     const forget = () => people.forgetOld().catch((error: unknown) => console.error('Old records could not be deleted:', error));
     void forget();

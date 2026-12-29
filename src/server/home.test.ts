@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest';
-import { FIXED_ITEMS, doorstepOf, type Site } from '../shared/houses.ts';
+import { DAY_MS, FIXED_ITEMS, NEGLECT_MS, UPKEEP, WEEK_MS, conditionOf, doorstepOf, type Site } from '../shared/houses.ts';
 import type { Access } from '../shared/items.ts';
 import { parseClientMessage, type ClientMessage, type Refusal, type ServerMessage } from '../shared/protocol.ts';
 import { testMap } from '../shared/test-map.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import type { Ground } from '../shared/world-map.ts';
 import { GROUND_MS, type ItemRecord } from './items.ts';
-import { Simulation, TICK_MS, type HouseRecord } from './simulation.ts';
+import { COLLAPSE_GRACE_MS, Simulation, TICK_MS, type HouseRecord } from './simulation.ts';
 import { FOE, item, lair } from './test-fights.ts';
 import { character } from './test-people.ts';
 
@@ -17,26 +17,33 @@ const HERS = 7;
 const SITE = { x: 60, y: 60, size: 'small', design: 'log', door: 'S' } as const satisfies Site;
 const DOORSTEP = doorstepOf(SITE);
 const INSIDE = { x: DOORSTEP.x, y: DOORSTEP.y - 1 };
-const HOUSE: HouseRecord = { ...SITE, id: 5, name: 'Nook', builder: 'Ann', account: HERS, open: true, friends: [FAY, GUS] };
+const HOUSE: HouseRecord = { ...SITE, id: 5, name: 'Nook', builder: 'Ann', account: HERS, open: true, friends: [FAY, GUS], paid: WEEK_MS };
 const BAG = 100, GOLD = 101, SWORD = 102;
 const THINGS = [item(BAG, 'bag', { owner: null, ...INSIDE, expires: GROUND_MS }), item(GOLD, 'gold', { owner: null, bag: BAG, amount: 50 }), item(SWORD, 'sword', { owner: null, ...INSIDE, expires: GROUND_MS })];
 
-function home({ items = THINGS, house = {}, at = {}, health = {}, map = testMap(), here = [ANN, FAY, REX, SAM, GUS] }: {
-  items?: ItemRecord[]; house?: Partial<HouseRecord> | null; at?: Record<number, Point>; health?: Record<number, number>; map?: Ground; here?: number[];
+function home({ items = THINGS, house = {}, at = {}, health = {}, map = testMap(), graceMs, here = [ANN, FAY, REX, SAM, GUS] }: {
+  items?: ItemRecord[]; house?: Partial<HouseRecord> | null; at?: Record<number, Point>; health?: Record<number, number>; map?: Ground; graceMs?: number; here?: number[];
 } = {}) {
   const characters = NAMES.map((name, i) => {
     const id = i + 1;
     return { ...character(id, name), account: id === AMY ? HERS : id === ANN ? HERS : 20 + id, ...INSIDE, ...at[id], ...(id === GUS && { health: 0 }), ...(health[id] !== undefined && { health: health[id] }) };
   });
   const world = { characters, items, houses: house ? [{ ...HOUSE, ...house }] : [] };
-  const sim = new Simulation({ random: Math.random, map, ...world });
+  const sim = new Simulation({ random: Math.random, map, graceMs, ...world });
   const known = new Map(items.map((record) => [record.id, record]));
   const houses = new Map(world.houses.map((record) => [record.id, record]));
   let now = 0;
+  let gold = 0;
   const run = (ms = TICK_MS) => {
     const messages: { to: number; message: ServerMessage }[] = [];
     for (const end = now + ms; now < end;) messages.push(...sim.tick(now += TICK_MS));
+    return sync(messages);
+  };
+  /** Lets much time pass at once. */
+  const skip = (ms: number) => sync(sim.tick(now += ms));
+  const sync = (messages: { to: number; message: ServerMessage }[]) => {
     const changes = sim.takeChanges();
+    gold += changes.gold.reduce((sum, { amount }) => sum + amount, 0);
     for (const record of changes.items) known.set(record.id, record);
     for (const id of changes.removedItems) known.delete(id);
     for (const record of changes.houses!) houses.set(record.id, record);
@@ -51,15 +58,17 @@ function home({ items = THINGS, house = {}, at = {}, health = {}, map = testMap(
     return answer?.type === 'refused' ? answer.reason : null;
   };
   /** Why something was refused, or null when it worked. */
-  const ask = (id: number, message: ClientMessage & { type: 'house' | 'evict' | 'fix' | 'demolish' }) => (sim.command(id, message), refusal(id));
+  const ask = (id: number, message: ClientMessage & { type: 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' }) => (sim.command(id, message), refusal(id));
   const fix = (thing: number, access: Access | null, who: number = ANN) => ask(who, { type: 'fix', id: thing, access });
   const open = (id: number, bag = BAG) => (sim.open(id, bag), refusal(id));
   const take = (id: number, thing: number, amount = 1) => (sim.move(id, thing, amount, { in: 'pack', at: null }), refusal(id));
   const put = (id: number, thing: number, bag = BAG, amount = 1) => (sim.move(id, thing, amount, { in: 'bag', id: bag, at: null }), refusal(id));
   const placeOf = (id: number) => { const { x, y } = sim.everyone().find((one) => one.id === id)!; return { x, y }; };
   /** The same world, loaded again from what was saved. */
-  const restart = () => new Simulation({ random: Math.random, map: testMap(), characters, items: [...known.values()], houses: [...houses.values()], time: now });
-  return { sim, run, ask, fix, open, take, put, placeOf, known, houses, restart };
+  const restart = () => new Simulation({ random: Math.random, map: testMap(), characters, items: [...known.values()], houses: [...houses.values()], time: now - TICK_MS });
+  /** All gold that exists, and what was made of it or destroyed since the beginning. */
+  const money = () => [[...known.values()].reduce((sum, { kind, amount }) => sum + (kind === 'gold' ? amount : 0), 0), gold];
+  return { sim, run, skip, money, ask, fix, open, take, put, placeOf, now: () => now - TICK_MS, known, houses, restart };
 }
 
 test('a fixed bag is for whom its owner says, and nobody else can open it, put in or take out', () => {
@@ -248,10 +257,90 @@ test('fixed things outlast time and a restart, and lie there for an hour once th
   expect([w.known.has(BAG), w.known.has(GOLD)]).toEqual([false, false]);
 });
 
+const paying = (weeks: number) => ({ type: 'upkeep', id: 5, weeks }) as const;
+const purse = (owner: number, amount: number) => item(600 + owner, 'gold', { owner, amount });
+
+test('over ten weeks each condition comes on its day, paying sets it right, and in the end everything lies on the ground', () => {
+  const w = home({ items: [...THINGS, purse(FAY, 5_000)], here: [ANN, FAY] });
+  w.fix(BAG, 'friends');
+  const left = () => w.houses.get(5)!.paid - w.now();
+  const condition = () => conditionOf(left());
+  expect(w.ask(FAY, paying(7))).toBeNull(); // a friend helps: eight weeks in all
+  expect(w.houses.get(5)!.paid).toBe(8 * WEEK_MS);
+  const seen: string[] = [];
+  // Just after the beginning of each day, for nine weeks and six days.
+  for (let day = 1; day < 70; day++) {
+    w.skip(DAY_MS);
+    seen.push(condition());
+  }
+  expect(seen.map((one, i) => [one, i + 1 - 56] as const).filter(([one], i) => one !== seen[i - 1])).toEqual([['good', -55], ['worn', 1], ['rundown', 5], ['falling', 10]]);
+  expect([w.houses.has(5), w.known.get(BAG)!.fixed]).toEqual([true, 'friends']);
+  // Two weeks set it right, and it falls that much later.
+  expect(w.ask(FAY, paying(1))).toBeNull();
+  expect(condition()).toBe('rundown'); // six days are still owed
+  expect(w.ask(FAY, paying(1))).toBeNull();
+  expect(condition()).toBe('good');
+  for (let day = 0; day < 14; day++) w.skip(DAY_MS);
+  expect(w.houses.has(5)).toBe(true);
+  const told = w.skip(DAY_MS + TICK_MS);
+  expect(told.filter(({ message }) => message.type === 'houseGone')).toEqual([ANN, FAY].map((to) => ({ to, message: { type: 'houseGone', id: 5, collapsed: true } })));
+  expect([w.houses.has(5), w.sim.houseOf(HERS)]).toEqual([false, null]);
+  expect(w.known.get(BAG)).toMatchObject({ fixed: null, owner: null, expires: w.now() + GROUND_MS });
+  expect(w.known.get(GOLD)).toMatchObject({ bag: BAG, amount: 50 });
+  expect(w.known.get(601 + 2)!.amount).toBe(5_000 - 9 * UPKEEP.small);
+  w.run(GROUND_MS - 60_000);
+  expect(w.known.has(GOLD)).toBe(true);
+  w.run(120_000);
+  expect([w.known.has(BAG), w.known.has(GOLD)]).toEqual([false, false]);
+});
+
+test('whatever lies in a house that falls gets its full hour, and anyone may take it', () => {
+  const w = home({ house: { open: false, paid: 30 * 60_000 - NEGLECT_MS }, here: [ANN, SAM], at: { [SAM]: DOORSTEP }, items: [...THINGS, item(500, 'corpse', { owner: null, ...INSIDE, expires: 40 * 60_000, corpse: { of: 'person', name: 'Rex', direction: 0, owner: REX, heir: 'Rex', until: null } })] });
+  w.fix(BAG, 'owner');
+  w.skip(30 * 60_000);
+  expect([BAG, SWORD, 500].map((id) => w.known.get(id)!.expires)).toEqual([w.now() + GROUND_MS, w.now() + GROUND_MS, 40 * 60_000]);
+  expect([w.open(SAM), w.take(SAM, GOLD, 50), w.take(SAM, SWORD)]).toEqual([null, null, null]);
+});
+
+test('nothing collapses in the first ten minutes after a start, and time without a server does not count', () => {
+  const w = home({ house: { paid: 5_000 - NEGLECT_MS }, here: [ANN] });
+  w.run(COLLAPSE_GRACE_MS - TICK_MS);
+  expect(w.houses.has(5)).toBe(true);
+  w.run(2 * TICK_MS);
+  expect(w.houses.has(5)).toBe(false);
+  // The clock of a new process begins anywhere.
+  const next = home({ house: { paid: DAY_MS - NEGLECT_MS }, here: [ANN], graceMs: 0 });
+  next.skip(DAY_MS / 2);
+  const again = next.restart();
+  const start = 500 * DAY_MS;
+  again.tick(start);
+  again.tick(start + DAY_MS / 2 - TICK_MS);
+  expect(again.houseOf(HERS)).not.toBeNull();
+  again.tick(start + DAY_MS / 2 + TICK_MS);
+  expect(again.houseOf(HERS)).toBeNull();
+});
+
+test('two who pay at the same moment never pay too far ahead, and gold is only spent on time', () => {
+  const w = home({ items: [purse(ANN, 1_000), purse(SAM, 1_000), purse(REX, 199), purse(GUS, 1_000)], house: { open: true, paid: 4 * WEEK_MS }, here: [ANN, REX, SAM, GUS] });
+  const [before] = w.money() as [number, number];
+  w.sim.command(ANN, paying(4));
+  w.sim.command(SAM, paying(4));
+  const told = w.run().flatMap(({ to, message }) => (message.type === 'paid' || message.type === 'refused' ? [[to, message]] : []));
+  expect(told).toEqual([[ANN, { type: 'paid', weeks: 4, gold: 800 }], [SAM, { type: 'refused', reason: 'paidAhead' }]]);
+  expect([w.houses.get(5)!.paid, w.money()]).toEqual([8 * WEEK_MS, [before - 800, -800]]);
+  w.skip(WEEK_MS);
+  expect([w.ask(REX, paying(1)), w.ask(GUS, paying(1)), w.ask(SAM, { type: 'upkeep', id: 6, weeks: 1 }), w.ask(SAM, paying(1))]).toEqual(['poor', 'ghost', 'gone', null]);
+  const far = home({ items: [purse(SAM, 1_000)], at: { [SAM]: { x: DOORSTEP.x, y: DOORSTEP.y + 4 } }, here: [SAM] });
+  expect(far.ask(SAM, paying(1))).toBe('far');
+  const medium = home({ items: [purse(SAM, 1_000)], house: { size: 'medium' }, here: [SAM] });
+  expect([medium.ask(SAM, paying(2)), medium.money()]).toEqual([null, [200, -800]]);
+});
+
 test('messages about fixed things and friends are checked completely', () => {
   const read = (message: object) => parseClientMessage(JSON.stringify(message));
   for (const access of ['owner', 'friends', 'everyone', null]) expect(read({ type: 'fix', id: 3, access })).toEqual({ type: 'fix', id: 3, access });
   for (const change of [{ id: 0 }, { access: 'all' }, { access: undefined }, { access: ['owner'] }]) expect(read({ type: 'fix', id: 3, access: 'owner', ...change })).toBeNull();
+  expect([read(paying(10)), read(paying(11)), read(paying(0)), read(paying(1.5))]).toEqual([paying(10), null, null, null]);
   expect([read({ type: 'evict', id: 3 }), read({ type: 'evict', id: -3 })]).toEqual([{ type: 'evict', id: 3 }, null]);
   expect(read({ type: 'house', befriend: 'Fay' })).toEqual({ type: 'house', befriend: 'Fay' });
   expect([read({ type: 'house', befriend: '1' }), read({ type: 'house', unfriend: 3 })]).toEqual([null, null]);

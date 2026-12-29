@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { HOUSE_NEEDS, Land, areaOf, doorstepOf, whyNotBuild, type HouseView, type Obstacle, type Site } from '../shared/houses.ts';
+import { HOUSE_NEEDS, Land, areaOf, doorstepOf, whyNotBuild, WEEK_MS, type HouseView, type Obstacle, type Site } from '../shared/houses.ts';
 import type { ItemKind } from '../shared/items.ts';
 import { parseClientMessage, type ClientMessage, type ServerMessage } from '../shared/protocol.ts';
 import { testMap } from '../shared/test-map.ts';
@@ -22,7 +22,7 @@ const AT = { x: 62, y: 69 };
 const kit = (owner: number, first: number, deed: ItemKind = 'smalldeed') => [
   item(first, deed, { owner }), item(first + 1, 'log', { owner, amount: 90 }), item(first + 2, 'ingot', { owner, amount: 45 }),
 ];
-const PRIVATE: HouseRecord = { ...SITE, id: 5, name: 'Nook', builder: 'Ann', account: HERS, open: false };
+const PRIVATE: HouseRecord = { ...SITE, id: 5, name: 'Nook', builder: 'Ann', account: HERS, open: false, paid: WEEK_MS };
 
 function village({ items = [...kit(ANN, 1), ...kit(BOB, 11), ...kit(AMY, 21)], map = testMap(), houses, at = {}, health = {} }: {
   items?: ItemRecord[]; map?: Ground; houses?: HouseRecord[]; at?: Record<number, Point>; health?: Record<number, number>;
@@ -77,14 +77,14 @@ test('deed and materials go exactly when the house stands', () => {
   w.sim.command(ANN, { type: 'build', id: 1, x: SITE.x, y: SITE.y, design: 'log', door: 'S' });
   const told = w.run().flatMap(({ to, message }) => (message.type === 'houses' ? [[to, message.houses[0]]] : []));
   const house = { ...SITE, id: 1, name: 'House of Ann', builder: 'Ann', open: false };
-  expect(told).toEqual([[ANN, { ...house, yours: true, friend: false, friends: [] }], [BOB, { ...house, yours: false, friend: false }]]);
-  expect([...w.standing.values()]).toEqual([{ ...house, account: HERS }]);
+  expect(told).toEqual([[ANN, { ...house, left: WEEK_MS, yours: true, friend: false, friends: [] }], [BOB, { ...house, left: WEEK_MS, yours: false, friend: false }]]);
+  expect([...w.standing.values()]).toEqual([{ ...house, account: HERS, paid: expect.any(Number) }]);
   expect([w.has(ANN, 'smalldeed'), w.has(ANN, 'log'), w.has(ANN, 'ingot')]).toEqual([0, 40, 25]);
   // A late arrival hears the same, without learning whose account it is.
   w.sim.disconnect(ANN);
   w.run(200_000);
   w.sim.join('Amy');
-  expect(w.run().find(({ to, message }) => to === AMY && message.type === 'houses')!.message).toEqual({ type: 'houses', houses: [{ ...house, yours: true, friend: false, friends: [] }] });
+  expect(w.run().find(({ to, message }) => to === AMY && message.type === 'houses')!.message).toEqual({ type: 'houses', houses: [{ ...house, left: expect.any(Number), yours: true, friend: false, friends: [] }] });
 });
 
 test('nothing is lost when a house is refused', () => {
@@ -296,6 +296,6 @@ test('messages about houses are checked completely', () => {
   expect(read({ type: 'house', name: 'The Old Oak', account: 3 })).toEqual({ type: 'house', name: 'The Old Oak' });
   expect(read({ type: 'house', open: false })).toEqual({ type: 'house', open: false });
   for (const change of [{ name: '' }, { name: ' x' }, { name: 'a\nb' }, { name: 'x'.repeat(31) }, { name: 3 }, { open: 1 }]) expect(read({ type: 'house', ...change })).toBeNull();
-  const view: HouseView = { ...SITE, id: 1, name: 'x', builder: 'y', open: true, yours: false, friend: false };
+  const view: HouseView = { ...SITE, id: 1, name: 'x', builder: 'y', open: true, left: 0, yours: false, friend: false };
   expect(contains(areaOf(view), SITE)).toBe(true);
 });

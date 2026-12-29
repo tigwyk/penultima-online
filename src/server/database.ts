@@ -69,7 +69,7 @@ export class ShardDatabase {
       'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed FROM items',
     );
     const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full", holds, hungry FROM resources');
-    const houses = await this.client.query<HouseRecord>('SELECT id, x, y, size, design, door, name, builder, account, open, friends FROM houses ORDER BY id');
+    const houses = await this.client.query<HouseRecord>('SELECT id, x, y, size, design, door, name, builder, account, open, friends, paid FROM houses ORDER BY id');
     // Everyone begins with gold, so the log knows even those who were deleted.
     const last = await this.client.query<{ id: number | null }>(
       'SELECT greatest((SELECT max(id) FROM characters), (SELECT max(who) FROM gold_log)) AS id',
@@ -135,9 +135,9 @@ export class ShardDatabase {
         await this.client.query('DELETE FROM characters WHERE id = ANY($1)', [removedCharacters]);
         await this.client.query('DELETE FROM houses WHERE id = ANY($1)', [removedHouses]);
         await this.client.query(`
-          INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, friends)
-          SELECT id, x, y, size, design, door, name, builder, account, open, coalesce(friends, '{}') FROM jsonb_populate_recordset(NULL::houses, $1)
-          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, builder = EXCLUDED.builder, open = EXCLUDED.open, friends = EXCLUDED.friends
+          INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, friends, paid)
+          SELECT id, x, y, size, design, door, name, builder, account, open, coalesce(friends, '{}'), paid FROM jsonb_populate_recordset(NULL::houses, $1)
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, builder = EXCLUDED.builder, open = EXCLUDED.open, friends = EXCLUDED.friends, paid = EXCLUDED.paid
         `, [JSON.stringify(houses)]);
         await this.client.query(`
           INSERT INTO resources SELECT * FROM jsonb_populate_recordset(NULL::resources, $1)

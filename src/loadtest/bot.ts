@@ -9,7 +9,7 @@ import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
 import type { WorldMap } from '../shared/world-map.ts';
-import { canStep, neighbour } from '../shared/world.ts';
+import { distancesTo, canStep, neighbour } from '../shared/world.ts';
 
 const SPEECH_EVERY_MS = 10_000;
 const STAY_MS = 120_000;
@@ -77,6 +77,11 @@ export class Bot {
     this.land = new Land(map);
     this.size = map.size;
     this.goal = placeAt(map, home);
+    if (work?.looter) { // or the walls of the house would stop it on its way
+      const known = new Land(map);
+      known.put({ ...work.looter.site, id: 1, name: '', builder: '', open: true });
+      this.goal = { tile: home, route: distancesTo(known, map.size, home) };
+    }
     this.life = work ? new Life({ ...work, map, name, home, send: (message) => this.send(message) }) : null;
     this.target = home;
     this.socket = this.connect();
@@ -120,6 +125,10 @@ export class Bot {
   get state(): string {
     const { x, y } = this.walker?.tile ?? {};
     return `at ${x}, ${y}, home ${this.home.x}, ${this.home.y}, id ${this.id} ${this.ending}`;
+  }
+
+  get isOnOpenGround(): boolean {
+    return !this.walker || this.land.isOpen(this.walker.tile);
   }
 
   /** Whether it came back to life since it was made. */

@@ -48,6 +48,10 @@ _Avoid_: Locked down, secured, placed
 The recurring gold payment that keeps a house standing.
 _Avoid_: Rent, tax
 
+**Condition**:
+How close a house is to its collapse, from in good repair to about to collapse, as its sign tells everyone.
+_Avoid_: Durability (which items have), state, decay
+
 **Collapse**:
 The destruction of a house whose upkeep went unpaid past its warning period, which frees the land.
 _Avoid_: Decay (which applies to corpses), eviction

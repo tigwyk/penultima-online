@@ -1,5 +1,5 @@
 import {
-  DEEDS, FIXED_ITEMS, HOUSE_NEEDS, HOUSE_SIZES, MAX_FRIENDS, MAX_HOUSE_NAME, type DoorSide, type HouseDesign, type HouseSize, type HouseView, type Site,
+  DEEDS, FIXED_ITEMS, HOUSE_NEEDS, HOUSE_SIZES, MAX_FRIENDS, MAX_HOUSE_NAME, NEGLECT_MS, UPKEEP, conditionOf, weeksToPay, type DoorSide, type HouseDesign, type HouseSize, type HouseView, type Site,
 } from '../shared/houses.ts';
 import { countLabel, type ItemView } from '../shared/items.ts';
 import { cleanSpeech, isValidName, type ClientMessage } from '../shared/protocol.ts';
@@ -15,9 +15,14 @@ export interface HouseGround {
   showPlan(plan: { site: Site; allowed: boolean } | null): void;
   /** One as it is now, if it still stands and the character is at it. */
   houseAtHand(id?: number): HouseView | null;
+  /** How much longer the upkeep of a house is paid, in milliseconds. */
+  upkeepLeft(house: number): number;
   setTyping(typing: boolean): void;
   notice(text: string): void;
 }
+
+const CONDITIONS: Record<ReturnType<typeof conditionOf>, string> = { good: 'In good repair', worn: 'Worn', rundown: 'Run down', falling: 'About to collapse' };
+export const dateOf = (time: number) => new Date(time).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' });
 
 const DESIGNS: Record<HouseDesign, string> = { log: 'Logs', stone: 'Stone' };
 /** Named by where they are on the screen. */
@@ -38,6 +43,11 @@ export class HouseWindows {
   private readonly chosen: Pick<Site, 'design' | 'door'> = { design: 'log', door: 'S' };
   private readonly sign: ItemWindow;
   private readonly about = document.createElement('p');
+  private readonly condition = document.createElement('p');
+  private readonly payWeek = button('', () => this.pay(1));
+  private readonly payAll = button('', () => this.pay(this.weeks));
+  /** How many can be paid now. */
+  private weeks = 0;
   private readonly owner = document.createElement('form');
   private readonly name = document.createElement('input');
   private readonly friends = document.createElement('form');
@@ -93,7 +103,7 @@ export class HouseWindows {
       input.addEventListener('focus', () => ground.setTyping(true));
       input.addEventListener('blur', () => ground.setTyping(false));
     }
-    this.sign.content.append(this.about, this.friends, this.owner);
+    this.sign.content.append(this.about, this.condition, this.payWeek, this.payAll, this.friends, this.owner);
     this.sign.moveTo(12, 12);
     this.sign.element.hidden = true;
     this.dialog.querySelector('form')!.addEventListener('submit', (event) => {
@@ -155,6 +165,7 @@ export class HouseWindows {
     const now = this.ground.houseAtHand(this.read.id);
     if (!now) this.stopReading();
     else if (now !== this.read) this.show(now);
+    else this.showUpkeep(now);
   }
 
   open(house: HouseView): void {
@@ -175,6 +186,7 @@ export class HouseWindows {
     this.sign.rename(house.name);
     this.about.textContent = `Built by ${house.builder}. ${house.open ? 'Everyone may enter.' : house.yours ? 'Only you and your friends may enter.' : house.friend ? 'It is private, but you are a friend and may enter.' : 'It is private.'}${
       house.yours ? ` Right-click something on its floor, or press X next to it, to fix it there. It holds ${FIXED_ITEMS[house.size]} fixed things.` : ''}`;
+    this.showUpkeep(house);
     this.owner.hidden = this.friends.hidden = !house.yours;
     this.friendList.replaceChildren(...(house.friends ?? []).map((name) => {
       const row = document.createElement('li');
@@ -184,6 +196,26 @@ export class HouseWindows {
       return row;
     }));
     this.doorButton.textContent = house.open ? 'Close it to others' : 'Open it to everyone';
+  }
+
+  private showUpkeep({ id, size, yours }: HouseView): void {
+    const left = this.ground.upkeepLeft(id);
+    const condition = conditionOf(left);
+    const day = Date.now() + left;
+    this.weeks = weeksToPay(left);
+    const text = `${CONDITIONS[condition]}. ${left >= 0 ? `Its upkeep is paid until ${dateOf(day)}.` : `Its upkeep is owed since ${dateOf(day)}.`}${
+      left < 0 && (yours || condition === 'falling') ? ` Unless someone pays, it collapses on ${dateOf(day + NEGLECT_MS)}.` : ''}`;
+    if (this.condition.textContent === text && this.payWeek.hidden === (this.weeks < 1)) return;
+    this.condition.textContent = text;
+    this.condition.classList.toggle('lacking', left < 0);
+    this.payWeek.hidden = this.weeks < 1;
+    this.payAll.hidden = this.weeks < 2;
+    this.payWeek.textContent = `Pay a week (${UPKEEP[size]} gold)`;
+    this.payAll.textContent = `Pay ${this.weeks} weeks (${this.weeks * UPKEEP[size]} gold)`;
+  }
+
+  private pay(weeks: number): void {
+    if (this.read) this.send({ type: 'upkeep', id: this.read.id, weeks });
   }
 
   private stopReading(): void {

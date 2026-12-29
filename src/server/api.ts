@@ -50,7 +50,7 @@ export function accountRoutes({ web, accounts, simulation, game, sendLink, invit
       game.kick({ account: account.id }, CLOSE.signedOut, 'Your account was deleted');
       for (const { id } of simulation.charactersOf(account.id)) simulation.remove(id);
       const house = simulation.houseOf(account.id);
-      if (house) simulation.tearDown(house.id);
+      if (house) simulation.collapse(house.id);
       return [200, {}];
     },
   };

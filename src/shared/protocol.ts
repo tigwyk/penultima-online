@@ -177,8 +177,8 @@ export type ServerMessage =
   /** Someone in view, or the receiver, began to work, facing this way. Ore is smelted without a tool. */
   | { type: 'work'; id: number; direction: Direction; tool?: Worn[number] }
   /** And stopped, or could not begin. Only the worker is told why, unless it chose to. */
-  /** `tool` is what is missing when something is `needed`. */
-  | { type: 'rest'; id: number; reason?: Hindrance; tool?: ItemKind }
+  /** `tool` is what is missing when something is `needed`, and `at` the rock or tree that is `empty`. */
+  | { type: 'rest'; id: number; reason?: Hindrance; tool?: ItemKind; at?: Point }
   /** Where the receiver works there is something better, which it is not skilled enough to get out. */
   | { type: 'better'; material: Material; skill: Skill }
   /** The health of the receiver, or of what it is fighting. */

@@ -251,7 +251,7 @@ What an item is made of. Iron, plain wood and plain hide are its plain form and 
 _Avoid_: Ore type, quality, tier
 
 **Resource Area**:
-A small patch of land holding a limited amount of ore or wood that runs out and regrows.
+A small patch of land whose rocks, or whose trees, all hold the same material for a while. Each rock and tree has a limited supply of its own, which runs out and regrows.
 _Avoid_: Node, vein
 
 **Starting Template**:

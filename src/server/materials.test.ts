@@ -27,7 +27,7 @@ const store = (w: World, kind: string) => [...w.known.values()].filter((one) => 
   .reduce<Record<string, number>>((sums, { material, amount }) => ({ ...sums, [material ?? 'plain']: (sums[material ?? 'plain'] ?? 0) + amount }), {});
 const reasons = (w: World, ms = GATHER_MS + TICK_MS) => told(w.run(ms), ANN, 'rest').map(({ reason }) => reason);
 
-test.each(['rock', 'tree'] as const)('over the whole map, what each %s area holds has the shares it should, at first and after thousands of refills', async (source) => {
+test.each(['rock', 'tree'] as const)('over the whole map, what each %s area holds has the shares it should, at first and after hundreds of draws', async (source) => {
   const better = materialsFor(source === 'rock' ? 'ore' : 'log');
   const map = await loadMap();
   const areas = new Map<string, Point>();
@@ -44,7 +44,7 @@ test.each(['rock', 'tree'] as const)('over the whole map, what each %s area hold
       for (const tile of areas.values()) {
         const holds = new Set<string>();
         for (let took; (took = resources.take(source, tile, round * 2 * REGROW_MS));) holds.add(took.holds ?? 'plain');
-        expect(holds.size).toBe(1); // the same until it is empty
+        expect(holds.size).toBe(1); // the same for an hour
         found[[...holds][0]!] = (found[[...holds][0]!] ?? 0) + 1 / rounds / areas.size;
       }
     }
@@ -60,23 +60,19 @@ test.each(['rock', 'tree'] as const)('over the whole map, what each %s area hold
   for (const metal of better) expect(Math.abs(later[metal]! - propertiesOf(metal).found!.share)).toBeLessThan(0.01);
 });
 
-test('what an area holds stays through a restart until it is empty, and one from before the metals draws', () => {
-  const tile = { x: 5, y: 5 };
+test('all rocks of an area hold the same for an hour, also through a restart, and then it is drawn anew', () => {
+  const here = { x: 5, y: 5 }, beside = { x: 6, y: 5 }, elsewhere = { x: 5 + AREA_SIZE, y: 5 };
   const before = new Resources([], () => 0.66);
-  expect(before.take('rock', tile, 0)).toMatchObject({ holds: 'steelstone' });
-  const saved = before.takeChanges();
-  const after = new Resources(saved, () => 0);
-  const holds = [];
-  for (let took; (took = after.take('rock', tile, 0));) holds.push(took.holds);
-  expect(holds.length).toBeGreaterThanOrEqual(9);
-  expect(new Set(holds)).toEqual(new Set(['steelstone']));
-  expect(after.takeChanges()).toMatchObject([{ holds: null }]);
-  expect(after.take('rock', tile, REGROW_MS)).toMatchObject({ holds: null }); // drawn anew
-  const old: ResourceRecord = { x: 0, y: 0, source: 'rock', full: 100 };
-  expect(new Resources([old], () => 0.66).take('rock', tile, 0)).toMatchObject({ holds: 'steelstone' });
+  expect(before.take('rock', here, 0)).toMatchObject({ holds: 'steelstone' });
+  const after = new Resources(before.takeChanges(), () => 0);
+  while (after.take('rock', here, 0)); // emptying one changes nothing
+  expect(after.take('rock', beside, 0)).toMatchObject({ holds: 'steelstone' });
+  expect(after.take('rock', elsewhere, 0)).toMatchObject({ holds: null });
+  expect(after.take('rock', here, REGROW_MS - 1)).toMatchObject({ holds: 'steelstone' });
+  expect(after.take('rock', here, REGROW_MS)).toMatchObject({ holds: null });
 });
 
-const area = (holds: Material): ResourceRecord => ({ x: ROCK.x / AREA_SIZE | 0, y: ROCK.y / AREA_SIZE, source: 'rock', full: 0, holds });
+const area = (holds: Material): ResourceRecord => ({ x: ROCK.x / AREA_SIZE | 0, y: ROCK.y / AREA_SIZE, source: 'rock area', full: REGROW_MS, holds });
 
 test.each(materialsFor('log'))('%s is felled and worked only with the skill for it', (material) => {
   const { skill } = MATERIALS[material];
@@ -85,7 +81,7 @@ test.each(materialsFor('log'))('%s is felled and worked only with the skill for 
     ann.skills = { ...ann.skills, lumberjacking: points, carpentry: points };
     const sim = new Simulation({
       random: () => 0, map: testMap({ sources: [[ROCK.x, ROCK.y, 'tree'], [BENCH.x, BENCH.y, 'workbench']] }),
-      resources: [{ ...area(material), source: 'tree' }], items: [item(1, 'axe'), item(2, 'saw'), item(3, 'log', { amount: 7, material })], characters: [ann],
+      resources: [{ ...area(material), source: 'tree area' }], items: [item(1, 'axe'), item(2, 'saw'), item(3, 'log', { amount: 7, material })], characters: [ann],
     });
     let now = 0;
     const run = (ms: number) => { const all = []; for (const end = now + ms; now < end;) all.push(...sim.tick(now += TICK_MS)); return all; };
@@ -144,7 +140,7 @@ test('half of what comes out of a good area is the better metal, in a pile of it
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   let better = 0;
   let all = 0;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 180; i++) {
     const sim = new Simulation({
       random, map: testMap({ sources }), resources: [area('silver')], items: [item(1, 'pickaxe')],
       characters: [{ ...works().saved.get(ANN)!, skills: { ...works().saved.get(ANN)!.skills, mining: 1_000 } }],

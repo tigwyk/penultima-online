@@ -431,7 +431,7 @@ test('skills, attributes and gear survive a restart, and the choice is not offer
   expect(again.takeChanges()).toMatchObject({ characters: [], items: [] });
 });
 
-test('areas stay used and carry on regrowing after a restart, also when a write failed', async () => {
+test('rocks stay used and carry on regrowing after a restart, also when a write failed', async () => {
   const map = testMap({ sources: [[129, 128, 'rock']] });
   const first = await ShardDatabase.open(database.url);
   const sim = new Simulation({ random: () => 0, map, ...await first.load() });
@@ -455,9 +455,9 @@ test('areas stay used and carry on regrowing after a restart, also when a write 
   const second = await ShardDatabase.open(database.url);
   const world = await second.load();
   await second.close();
-  expect(world.resources).toMatchObject([{ x: 16, y: 16, source: 'rock' }]);
+  expect(world.resources).toMatchObject([{ x: 129, y: 128, source: 'rock' }, { x: 16, y: 16, source: 'rock area', holds: 'plain' }]);
   const { full } = world.resources[0]!;
-  expect(full).toBeGreaterThan(world.time + 18 * 60_000);
+  expect(full).toBeGreaterThan(world.time + 55 * 60_000);
   const again = new Simulation({ random: () => 0, map, ...world });
   expect(again.join('Ann')).toBe(ann);
   again.tick(9_000_000);
@@ -466,7 +466,7 @@ test('areas stay used and carry on regrowing after a restart, also when a write 
     return again.tick(time).find(({ message }) => message.type === 'rest' || message.type === 'work')?.message;
   };
   expect(why(9_000_100)).toMatchObject({ type: 'rest', reason: 'empty' });
-  expect(why(9_000_000 + 5 * 60_000)).toMatchObject({ type: 'work' });
+  expect(why(9_000_000 + 20 * 60_000)).toMatchObject({ type: 'work' });
 });
 
 test('after a crash the herds are as in the last snapshot, and deer killed since then are back in them', async () => {
@@ -599,6 +599,20 @@ test('gold from before the log is entered in it once', async () => {
   expect(await reportGold(other)).toEqual({
     reasons: [{ reason: 'before the log', created: 100, destroyed: 0 }], logged: 100, existing: 100,
   });
+});
+
+test('rocks and trees used before each had its own supply start full, and herds stay as they were', async () => {
+  const shard = await ShardDatabase.open(database.url);
+  const deer = { x: 1, y: 2, source: 'deer', full: 9_000, holds: null, hungry: true } as const;
+  const old = (['rock', 'tree'] as const).map((source) => ({ x: 16, y: 16, source, full: 9_000 }));
+  await shard.save({ time: 0, characters: [], items: [], removedItems: [], gold: [], resources: [deer, ...old] });
+  await shard.close();
+  // As if the server had last run before this change.
+  await other.query('DELETE FROM migrations WHERE name = $1', ['025-single-rocks.sql']);
+  const again = await ShardDatabase.open(database.url);
+  const { resources } = await again.load();
+  await again.close();
+  expect(resources).toEqual([deer]);
 });
 
 test('ghosts, corpses, what is in them, whose they are and how long they last survive a restart', async () => {

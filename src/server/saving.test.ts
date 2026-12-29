@@ -95,7 +95,15 @@ test('houses are saved, changed and removed', async () => {
   await shard.save({ ...nothing, houses: [house, { ...house, id: 4, y: 80, account: 2 }] });
   await shard.save({ ...nothing, houses: [{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5], paid: 2_000 }], removedHouses: [4] });
   const loaded = await shard.load();
-  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5], paid: 2_000 }]);
+  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5], paid: 2_000, vendors: [], departed: [] }]);
+  const vendor = { id: 7, name: 'Bea', looks: looksFrom(3), direction: 2 as const, x: 61, y: 62, idle: true, paid: 2.5, sales: [{ kind: 'log' as const, amount: 5, gold: 10 }] };
+  await shard.save({ ...nothing, houses: [{ ...house, vendors: [vendor], departed: ['Tom'] }] });
+  expect((await shard.load()).houses).toEqual([{ ...house, vendors: [vendor], departed: ['Tom'] }]);
+  const wares = { ...people(['Ann']).items[0]!, id: 951, owner: null, bag: null, slot: null, x: 0, y: 0, expires: null };
+  await shard.save({ ...nothing, items: [{ ...wares, vendor: 7, price: 60, each: true }] });
+  expect((await shard.load()).items.find(({ id }) => id === 951)).toMatchObject({ vendor: 7, price: 60, each: true });
+  await expect(shard.save({ ...nothing, items: [{ ...wares, vendor: 7, owner: 1 }] })).rejects.toThrow(); // in two places
+  await shard.save({ ...nothing, removedItems: [951], houses: [house] });
   const lying = { ...people(['Ann']).items[0]!, id: 950, owner: null, bag: null, slot: null, x: 61, y: 61 };
   await shard.save({ ...nothing, items: [{ ...lying, expires: null, fixed: 'friends' }] });
   expect((await shard.load()).items.find(({ id }) => id === 950)).toMatchObject({ fixed: 'friends', expires: null });
@@ -270,7 +278,7 @@ test('a character whose tile was built over is moved to the starting area', asyn
 });
 
 const savedItems = async () => (await other.query<ItemRecord>(
-  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed FROM items ORDER BY id',
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each FROM items ORDER BY id',
 )).rows;
 
 test('items stay where they were after a restart, and their time on the ground carries on', async () => {

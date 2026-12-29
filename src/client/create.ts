@@ -39,7 +39,7 @@ const SKILL_USES: Record<Skill, string> = {
 };
 
 /** What the choices are called on the screen. A colour is shown, and called by its own name. */
-const PART_NAMES = {
+export const PART_NAMES = {
   skin: ['Skin', LOOKS.skin],
   hair: ['Hair', { bald: 'Bald', short: 'Short', swept: 'Swept back', shoulder: 'Shoulder length', long: 'Long', wild: 'Wild' }],
   hairColour: ['Hair colour', LOOKS.hairColour],

@@ -1,5 +1,5 @@
 import {
-  DEEDS, FIXED_ITEMS, HOUSE_NEEDS, HOUSE_SIZES, MAX_FRIENDS, MAX_HOUSE_NAME, NEGLECT_MS, UPKEEP, conditionOf, weeksToPay, type DoorSide, type HouseDesign, type HouseSize, type HouseView, type Site,
+  DEEDS, FIXED_ITEMS, HOUSE_NEEDS, HOUSE_SIZES, MAX_FRIENDS, MAX_HOUSE_NAME, NEGLECT_MS, UPKEEP, VENDORS, conditionOf, weeksToPay, type DoorSide, type HouseDesign, type HouseSize, type HouseView, type Site,
 } from '../shared/houses.ts';
 import { countLabel, type ItemView } from '../shared/items.ts';
 import { cleanSpeech, isValidName, type ClientMessage } from '../shared/protocol.ts';
@@ -54,6 +54,8 @@ export class HouseWindows {
   private readonly friendList = document.createElement('ul');
   private readonly friend = document.createElement('input');
   private readonly doorButton = button('', () => this.send({ type: 'house', open: !this.read?.open }));
+  private readonly vendors = document.createElement('p');
+  private readonly hire = button('Place a vendor where you stand', () => this.send({ type: 'hire' }));
   private readonly dialog = document.querySelector<HTMLDialogElement>('#demolish')!;
   /** The house whose sign is shown, as it was last seen. */
   private read: HouseView | null = null;
@@ -103,7 +105,7 @@ export class HouseWindows {
       input.addEventListener('focus', () => ground.setTyping(true));
       input.addEventListener('blur', () => ground.setTyping(false));
     }
-    this.sign.content.append(this.about, this.condition, this.payWeek, this.payAll, this.friends, this.owner);
+    this.sign.content.append(this.about, this.vendors, this.hire, this.condition, this.payWeek, this.payAll, this.friends, this.owner);
     this.sign.moveTo(12, 12);
     this.sign.element.hidden = true;
     this.dialog.querySelector('form')!.addEventListener('submit', (event) => {
@@ -187,6 +189,10 @@ export class HouseWindows {
     this.about.textContent = `Built by ${house.builder}. ${house.open ? 'Everyone may enter.' : house.yours ? 'Only you and your friends may enter.' : house.friend ? 'It is private, but you are a friend and may enter.' : 'It is private.'}${
       house.yours ? ` Right-click something on its floor, or press X next to it, to fix it there. It holds ${FIXED_ITEMS[house.size]} fixed things.` : ''}`;
     this.showUpkeep(house);
+    const count = house.vendors?.length ?? 0;
+    this.vendors.textContent = house.yours ? `Vendors: ${count} of ${VENDORS[house.size]}. They sell your things while you are away. Go inside to place one.`
+      : count ? 'Vendors sell things inside.' : 'No vendors inside.';
+    this.hire.hidden = !house.yours || count >= VENDORS[house.size];
     this.owner.hidden = this.friends.hidden = !house.yours;
     this.friendList.replaceChildren(...(house.friends ?? []).map((name) => {
       const row = document.createElement('li');
@@ -266,13 +272,13 @@ export class HouseWindows {
 }
 
 /** Hiding a box does not always tell it that it lost the keyboard. */
-function hide({ element }: ItemWindow): void {
+export function hide({ element }: ItemWindow): void {
   if (element.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
   element.hidden = true;
 }
 
 /** Without something to do, it submits its form. */
-function button(text: string, onClick: (() => void) | null, look = ''): HTMLButtonElement {
+export function button(text: string, onClick: (() => void) | null, look = ''): HTMLButtonElement {
   const element = document.createElement('button');
   element.type = onClick ? 'button' : 'submit';
   element.className = look;

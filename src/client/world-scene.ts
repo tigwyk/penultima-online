@@ -14,7 +14,7 @@ import {
 } from '../shared/tiles.ts';
 import type { FirstStep } from '../shared/templates.ts';
 import { dateOf } from './house-windows.ts';
-import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, distanceToHouse, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site } from '../shared/houses.ts';
+import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, VENDOR_ITEMS, distanceToHouse, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site, type Vendor } from '../shared/houses.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
@@ -154,12 +154,21 @@ const REFUSALS: Record<Refusal, string> = {
   housed: 'You already have a house. Take it down before you build another.',
   homeless: 'You have no house.',
   materials: 'You do not have the logs and iron ingots for it in your backpack.',
-  outside: 'You can only fix what lies on the floor of your own house.',
+  outside: 'You can only do that inside your own house.',
   secured: 'That is fixed in place. The owner of the house must release it first.',
   forbidden: 'The owner of this house does not let you use that.',
   houseFull: 'Your house holds no more fixed things, counting what is inside bags.',
   paidAhead: `Upkeep can be paid for ${MOST_WEEKS} weeks ahead at most.`,
   friendsFull: `You can name ${MAX_FRIENDS} friends at most.`,
+  vendorsFull: 'Your house has no room for another vendor.',
+  occupied: 'A vendor stands here already. Go to another tile.',
+  stocked: 'It still has goods or gold. Take them back first.',
+  vendors: 'Vendors still stand in your house. Send them away first.',
+  filled: 'Take everything out of the bag first.',
+  vendorFull: `A vendor holds ${VENDOR_ITEMS} things at most.`,
+  sold: 'That is no longer for sale. You bought nothing.',
+  repriced: 'The price has just changed. You bought nothing. Look at the new price first.',
+  idle: 'This vendor does not sell at the moment, because its fee is not paid.',
   distant: 'That is too far from you. Go closer to where the house should stand.',
   grass: 'A house needs open grass: no trees, rocks, paths, water or other houses under it.',
   narrow: 'Something is right next to it. A house needs one free tile all around.',
@@ -243,6 +252,8 @@ export class WorldScene extends Phaser.Scene {
   /** Until when the upkeep of each house is paid, on the clock of the page. */
   private readonly paidUntil = new Map<number, number>();
   private readonly signs = new Map<number, Phaser.GameObjects.Image>();
+  /** The figures of the vendors in each house. */
+  private readonly vendors = new Map<number, Phaser.GameObjects.Sprite[]>();
   /** The region the player was last told about. */
   private region: string | null = null;
   private readonly chat: Chat;
@@ -338,8 +349,12 @@ export class WorldScene extends Phaser.Scene {
           if (!before && house.yours && house.left < 0) {
             this.chat.notice(`The upkeep of your house "${house.name}" is owed. Unless someone pays at its sign, it collapses on ${dateOf(Date.now() + house.left + NEGLECT_MS)}.`);
           }
+          if (before && house.yours && (house.vendors?.length ?? 0) > (before.vendors?.length ?? 0)) {
+            this.chat.notice('A vendor stands here now. Click it, or press F, to give it goods, a name and other looks.');
+          }
           this.map.put(house);
           this.mapView.rebuild(house);
+          this.placeVendors(house.id, house.vendors);
           this.signs.get(house.id)?.destroy();
           const at = tileToScreen(signOf(house));
           this.signs.set(house.id, this.add.image(at.x, at.y, 'sign').setOrigin(0.5, 1).setDepth(at.y - 0.2));
@@ -349,6 +364,7 @@ export class WorldScene extends Phaser.Scene {
         const house = this.map.remove(message.id);
         this.signs.get(message.id)?.destroy();
         this.signs.delete(message.id);
+        this.placeVendors(message.id);
         this.paidUntil.delete(message.id);
         if (house && message.collapsed && (house.yours || distance(this.walker.tile, doorstepOf(house)) <= VIEW_RANGE)) {
           this.chat.notice(house.yours ? `Your house "${house.name}" has collapsed. What was in it lies there for an hour, for anyone to take.` : `The house "${house.name}" collapses.`);
@@ -508,6 +524,12 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'paid':
         this.chat.notice(`You pay ${itemLabel({ kind: 'gold', amount: message.gold })} for the upkeep of ${message.weeks === 1 ? 'a week' : `${message.weeks} weeks`}.`);
+        break;
+      case 'ledger':
+        this.inventory.showLedger(message);
+        break;
+      case 'vendorsLeft':
+        this.chat.notice(`${message.names.join(' and ')} left your house, because the fee was not paid for a week. What ${message.names.length > 1 ? 'they' : 'it'} had was left on the floor for an hour, for anyone to take.`);
         break;
       case 'trade':
         this.inventory.showTrade(message);
@@ -736,6 +758,21 @@ export class WorldScene extends Phaser.Scene {
           .find((who) => this.residentAtHand(who) && isOnPerson(point, tileToScreen(this.map[who]!))) ?? null;
       },
       residentAtHand: (who) => this.residentAtHand(who),
+      vendorUnder: (screen) => {
+        const point = worldAt(screen);
+        const building = this.map.buildingAt(this.walker.tile);
+        // Those under another roof cannot be seen.
+        return this.vendorsAtHand().find((vendor) => this.map.buildingAt(vendor) === building && isOnPerson(point, tileToScreen(vendor))) ?? null;
+      },
+      vendorAtHand: () => this.vendorsAtHand().sort((a, b) => distance(a, this.walker.tile) - distance(b, this.walker.tile))[0] ?? null,
+      vendorOf: (id) => {
+        for (const { vendors = [], yours } of this.map.houses.values()) {
+          const vendor = vendors.find((one) => one.id === id);
+          if (vendor) return { vendor, yours };
+        }
+        return null;
+      },
+      drawLooks: (looks, canvas) => this.drawLooks(looks, [], canvas),
       isOwn: (screen) => isOnPerson(worldAt(screen), this.avatar),
       ownId: () => this.id,
       ownName: () => this.name,
@@ -773,6 +810,7 @@ export class WorldScene extends Phaser.Scene {
       notice: (text) => this.chat.notice(text),
     }, (message) => {
       if (message.type === 'move') this.maybeHeavy ||= this.mayOverload(message);
+      if (message.type === 'purchase' || message.type === 'unstock' || message.type === 'collectGold') this.maybeHeavy = true;
       if (message.type === 'buy') {
         this.maybeHeavy ||= this.burden.weight + message.amount * kindOf(message).weight > this.burden.limit;
       }
@@ -815,6 +853,20 @@ export class WorldScene extends Phaser.Scene {
 
   private figure(id: number): Phaser.GameObjects.Sprite | undefined {
     return id === this.id ? this.avatar : this.others.get(id)?.sprite;
+  }
+
+  private vendorsAtHand(): Vendor[] {
+    return [...this.map.houses.values()].flatMap(({ vendors = [] }) => vendors.filter((vendor) => canReach(this.open, this.walker.tile, vendor, SHOP_REACH)));
+  }
+
+  private placeVendors(house: number, vendors: Vendor[] = []): void {
+    for (const sprite of this.vendors.get(house) ?? []) sprite.destroy();
+    this.vendors.set(house, vendors.map((vendor) => {
+      const { x, y } = tileToScreen(vendor);
+      const sprite = this.addFigure('player', vendor.looks).setPosition(x, y).setDepth(y).setTint(this.plainColour(vendor.looks));
+      if (this.drawn.has('player')) sprite.play(`player-idle-${vendor.direction}`);
+      return sprite;
+    }));
   }
 
   private residentAtHand(who: Resident): boolean {
@@ -1063,6 +1115,11 @@ export class WorldScene extends Phaser.Scene {
   private drawFigure(id: number, canvas: HTMLCanvasElement): Worn | null {
     const { looks, worn = [] }: Pick<Other, 'looks' | 'worn'> = id === this.id ? { looks: this.looks, worn: this.worn } : this.others.get(id) ?? {};
     if (!looks) return null;
+    this.drawLooks(looks, worn, canvas);
+    return worn;
+  }
+
+  private drawLooks(looks: Looks, worn: Worn, canvas: HTMLCanvasElement): void {
     const context = canvas.getContext('2d')!;
     if (this.drawn.has('player')) {
       const picture = this.textures.get(PEOPLE).getSourceImage() as HTMLImageElement;
@@ -1071,7 +1128,6 @@ export class WorldScene extends Phaser.Scene {
       context.fillStyle = cssOf(LOOKS.dye[looks.topDye]);
       context.fillRect(0, 0, canvas.width, canvas.height);
     }
-    return worn;
   }
 
   /** The texture and frame that show a figure. */

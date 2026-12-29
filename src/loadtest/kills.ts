@@ -6,6 +6,7 @@
  * over: a trade saved half done would leave both with one of them. Each fighter carries a bow with its
  * own name on it, which shows whether a death was saved half done. No bot can mine, smith or sell steelstone, so
  * recycling must leave as much of it as before: as ingots or, twice as many, still in the rapiers.
+ * Some fighters hunt deer and hungry wolves. Corpses show when each animal died, so the herds can be worked out from them.
  */
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
@@ -16,6 +17,8 @@ import { ShardDatabase } from '../server/database.ts';
 import { reportGold } from '../server/gold.ts';
 import { CORPSE_MS, GROUND_MS, type ItemRecord } from '../server/items.ts';
 import { loadMap } from '../server/load-map.ts';
+import { HUNGRY_LEASH } from '../server/monsters.ts';
+import { HERD, HERD_REGROW_MS, Resources, type ResourceRecord } from '../server/resources.ts';
 import { createTestDatabase } from '../server/test-database.ts';
 import { character } from '../server/test-people.ts';
 import { createSessions } from '../server/test-sessions.ts';
@@ -32,6 +35,8 @@ const BOTS = 140;
 /** Besides those: warriors among skeletons, most of them about to die. The last are ghosts at the healer's. */
 const FIGHTERS = 80;
 const GHOSTS = 20;
+/** Of the fighters, those who hunt in the two woods with deer. */
+const HUNTERS = 20;
 const ALL = BOTS + FIGHTERS;
 /** Of steelstone, for each bot that works. */
 const RAPIERS = 3;
@@ -43,6 +48,7 @@ const PART_SECONDS = 0.03;
 const kills = Number(process.argv[2] ?? 20);
 const map = await loadMap();
 const open = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile));
+const hunting = map.spawnAreas.find((area) => area.hunting)!.hunting!.ground;
 const square = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
 const town = findTown(map);
 const STARTS = ['smithy', 'shop', 'home', 'bank'] as const;
@@ -51,11 +57,16 @@ const homes = [
   ...spreadOut(map, square, 100).filter((home) => map.spawnAreas.every((area) => tilesIn(area).every((tile) => distance(tile, home) > 25)))
     .slice(0, TRADERS / 2).flatMap((home) => [home, home]),
   ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square, town.bank.tile][i % 4]!),
-  ...huntingGrounds(map, square, FIGHTERS - GHOSTS),
+  ...huntingGrounds(map, square, FIGHTERS - GHOSTS - HUNTERS),
+  ...huntingGrounds(map, square, HUNTERS, ({ monster }) => monster === 'deer'),
   ...Array.from({ length: GHOSTS }, () => town.healer.tile),
 ];
 if (homes.length !== ALL) throw new Error('Too few places without monsters');
 const isGhost = (i: number) => i >= ALL - GHOSTS;
+const isHunter = (i: number) => i >= ALL - GHOSTS - HUNTERS && !isGhost(i);
+/** One begins with hungry wolves, the other almost full. */
+const herds = map.spawnAreas.filter(({ monster }) => monster === 'deer').map(({ x, y }, i): ResourceRecord =>
+  ({ x, y, source: 'deer', full: HERD_REGROW_MS * (1 - [12, 38][i]! / HERD), holds: null, hungry: i === 0 }));
 
 const items: ItemRecord[] = [];
 const add = (kind: ItemKind, amount: number, change: Partial<ItemRecord> = {}) => {
@@ -86,6 +97,7 @@ for (let i = BOTS; i < ALL; i++) {
   add('gold', 100, place);
   add('sword', 1, place);
   add('bandage', 100, place);
+  if (isHunter(i)) add('arrow', 200, place);
 }
 lay('gold', 5, 10_000);
 lay('bow', 1, 5_000);
@@ -93,7 +105,7 @@ lay('bow', 1, 5_000);
 /** Few can take more than a blow or two. All can bring others back from death. */
 function fighter(i: number) {
   const { skills } = character(i + 1, botName(i));
-  return { template: 'warrior' as const, health: isGhost(i) ? 0 : 5 + (i % 4) * 20, skills: { ...skills, swordsmanship: 500, healing: 1_000 } };
+  return { template: 'warrior' as const, health: isGhost(i) ? 0 : isHunter(i) ? 60 : 5 + (i % 4) * 20, skills: { ...skills, swordsmanship: 500, archery: 1_000, healing: 1_000 } };
 }
 
 const database = await createTestDatabase();
@@ -104,7 +116,7 @@ try {
   const seeding = await ShardDatabase.open(database.url);
   await createSessions(database.url, homes.map((_, i) => botName(i)));
   await seeding.save({
-    time: 0, items, removedItems: [], resources: [], gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS }],
+    time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS }],
     characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && fighter(i)) })),
   });
   await seeding.close();
@@ -120,6 +132,7 @@ try {
   let exchanged = 0;
   let recycledSteel = 0;
   let banked = 0;
+  let hunted = { deer: 0, wolves: 0 };
   const returned = new Set<number>(Array.from({ length: GHOSTS }, (_, i) => ALL - i));
   const died = new Set<number>();
 
@@ -132,7 +145,7 @@ try {
         restless: false, arrive: false,
         work: (i) => ({
           town, tally,
-          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : { role: 'warrior' as const }),
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
         }),
       });
       // Long enough, now and then, to get far on the way to the healer.
@@ -185,6 +198,29 @@ try {
       const right = bows === 1 && (owner === id || corpse === id) && (health === 0 ? corpse === id : owner === id || returned.has(id));
       check(`fighter ${id} with ${health} health, whose bow is with ${owner} or in the corpse of ${corpse}`, right, true);
     }
+    const animals = await query<{ of: string; x: number; y: number; died: number }>(`
+      SELECT corpse->>'of' AS of, x, y, expires - ${CORPSE_MS.monster} AS died FROM items WHERE corpse->>'of' IN ('deer', 'wolf') ORDER BY expires, id`);
+    const [{ time }] = await query<{ time: number }>('SELECT time FROM world') as [{ time: number }];
+    if (time < CORPSE_MS.monster) { // later the first corpses are gone
+      const replay = new Resources(herds, Math.random);
+      for (const { of, x, y, died } of animals) {
+        const herd = herds[y < 128 ? 0 : 1]!;
+        const hungry = replay.isHungry(herd, died) && herd === herds[0];
+        if (of === 'deer') replay.cull(herd, died);
+        else if (hungry && hunting.x - HUNGRY_LEASH <= x && x < hunting.x + hunting.width + HUNGRY_LEASH && y < 128) replay.spare(herd, died);
+        replay.isHungry(herd, died);
+      }
+      const saved = await query<{ y: number; full: number; hungry: boolean | null }>("SELECT y, \"full\", hungry FROM resources WHERE source = 'deer' ORDER BY y");
+      saved.forEach(({ full, hungry }, i) => {
+        const herd = herds[i]!;
+        const expected = replay.herd(herd, time);
+        const found = new Resources([{ ...herd, full, hungry }], Math.random).herd(herd, time);
+        check(`herd ${i + 1}, which is ${found} and should be ${expected}`, Math.abs(found - expected) < 0.001, true);
+        if (i === 0) check('hungry wolves', hungry, replay.isHungry(herd, time));
+      });
+      check('herds', saved.length, herds.length);
+      hunted = { deer: animals.filter(({ of }) => of === 'deer').length, wolves: animals.filter(({ of }) => of === 'wolf').length };
+    }
     const armour = await query<{ id: number; owner: number }>("SELECT id, owner FROM items WHERE kind = 'platetunic' ORDER BY id");
     const owners = armour.map(({ owner }) => owner);
     for (let i = 0; i < TRADERS; i += 2) {
@@ -199,6 +235,8 @@ try {
   if (kills > 5 && exchanged < kills / 4) problems.push(`Saved armour changed hands between only ${exchanged} kills`);
   console.log(`Ingots from recycled rapiers in the end: ${recycledSteel}`);
   console.log(`Items in bank boxes in the end: ${banked}`);
+  console.log(`Killed by the last check of the herds: ${hunted.deer} deer, ${hunted.wolves} wolves`);
+  if (kills > 5 && hunted.deer < 10) problems.push(`Only ${hunted.deer} deer were killed`);
   if (kills > 5 && banked === 0) problems.push('Nothing was saved in a bank box');
   if (kills > 5 && recycledSteel === 0) problems.push('No recycling was saved');
   if (kills > 5 && died.size < 10) problems.push(`Only ${died.size} fighters died`);

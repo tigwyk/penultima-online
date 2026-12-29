@@ -13,6 +13,7 @@ import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
 import type { FirstStep } from '../shared/templates.ts';
+import { Land } from '../shared/houses.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { canReach, canStep, distance, hasLine, stepDuration } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
@@ -214,7 +215,7 @@ type Welcome = Extract<ServerMessage, { type: 'welcome' }>;
 
 export class WorldScene extends Phaser.Scene {
   private readonly connection: Connection;
-  private readonly map: WorldMap;
+  private readonly map: Land<WorldMap>;
   private readonly chat: Chat;
   private readonly id: number;
   private readonly name: string;
@@ -261,7 +262,7 @@ export class WorldScene extends Phaser.Scene {
     super('world');
     const { id, name, looks, worn, x, y, direction } = welcome;
     this.connection = connection;
-    this.map = map;
+    this.map = new Land(map);
     this.chat = chat;
     this.id = id;
     this.name = name;
@@ -269,7 +270,7 @@ export class WorldScene extends Phaser.Scene {
     this.worn = worn;
     this.walker = new Walker({ x, y }, direction, (step) => {
       connection.send({ type: 'step', direction: step.direction, run: step.run, epoch: this.epoch });
-    }, (tile, towards) => canStep(map, tile, towards));
+    }, (tile, towards) => canStep(this.map, tile, towards));
   }
 
   /** Takes a message from the server; those that arrive while loading wait their turn. */
@@ -291,6 +292,17 @@ export class WorldScene extends Phaser.Scene {
         if (message.working) this.working.set(id, message);
         this.dress(id);
         this.inventory.showFigure(id);
+        break;
+      }
+      case 'houses':
+        for (const house of message.houses) {
+          this.map.put(house);
+          this.mapView.rebuild(house);
+        }
+        break;
+      case 'houseGone': {
+        const house = this.map.remove(message.id);
+        if (house) this.mapView.rebuild(house);
         break;
       }
       case 'worn': {
@@ -527,7 +539,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   preload() {
-    loadTiles(this, this.map);
+    loadTiles(this, this.map.map);
     this.load.image('arrow-art', 'placeholder/arrow.png');
     this.load.image(PEOPLE, PIECES.picture);
     this.load.json(PEOPLE, PIECES.places);
@@ -543,7 +555,7 @@ export class WorldScene extends Phaser.Scene {
 
   create() {
     this.drawTextures();
-    buildAtlas(this, this.map);
+    buildAtlas(this, this.map.map);
     this.mapView = new MapView(this, this.map);
     this.createAnimations();
     this.avatar = this.addFigure('player', this.looks, this.worn);
@@ -613,7 +625,7 @@ export class WorldScene extends Phaser.Scene {
       itemAt: (screen) => this.itemAt(worldAt(screen)),
       tileAt: (screen) => {
         const { x, y } = screenToTile(worldAt(screen));
-        const within = (value: number) => Math.max(0, Math.min(this.map.size - 1, Math.round(value)));
+        const within = (value: number) => Math.max(0, Math.min(this.map.map.size - 1, Math.round(value)));
         return { x: within(x), y: within(y) };
       },
       canReach: reachable,

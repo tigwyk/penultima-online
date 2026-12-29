@@ -6,6 +6,7 @@
  */
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
+import { TOWN_STYLES, piecesOf, roofLift, type DoorSide } from '../src/shared/houses.ts';
 import type { TiledMap, TiledTileset } from '../src/shared/world-map.ts';
 
 const SIZE = 256;
@@ -18,9 +19,6 @@ const TILE = { width: 128, height: 64 };
 const IMAGE = 256;
 /** Centre of the ground tile within each picture. */
 const ANCHOR = { x: 128, y: 209 };
-/** How high the first roof layer sits, and each further one above it. Found by trying. */
-const WALL_HEIGHT = 106;
-const ROOF_RISE = 66;
 const ROOF_LAYERS = 3;
 
 // ---- Tiles ----------------------------------------------------------------
@@ -74,6 +72,11 @@ const TILES: TileDefinition[] = [
   ].flatMap((name) => turned(name, { type: STATIONS[name] ?? 'prop', blocks: true })),
   ...['Misc B39', 'Misc B40'].flatMap((name) => turned(name, { type: 'rug' })),
   ...turned('Misc B60', { type: STATIONS['Misc B60']!, blocks: true }),
+  // Only for the houses of players, which are not part of the map
+  ...['Wall C1', 'Wall C4', 'Wall F9', 'Wall F16'].flatMap(wall),
+  ...['Wall C2', 'Wall F10'].flatMap((name) => EDGES.map((edge) => ({ image: art(`${name}_${edge}`), type: 'wall', walls: CORNERS[edge] }))),
+  ...['Wall C6', 'Wall F6', 'Door A2'].flatMap((name) => turned(name, { type: 'doorway' })),
+  ...['Roof F1', 'Roof F6'].flatMap((name) => turned(name, { type: 'roof' })),
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));
@@ -229,39 +232,12 @@ export function generate(seed: number) {
   /** A house with a hipped roof. Width and height must be even, and the door is on the S or E side. */
   const building = (
     name: string, x0: number, y0: number, width: number, height: number,
-    door: { side: 'S' | 'E'; at: number }, roof: 'C' | 'D',
+    door: { side: DoorSide; at: number }, roof: keyof typeof TOWN_STYLES,
   ) => {
-    areas.push({ name, type: 'building', x: x0, y: y0, width, height });
-    const isDoor = (x: number, y: number, side: string) =>
-      door.side === side && (side === 'S' ? x : y) === door.at;
-    fill(x0, y0, x0 + width - 1, y0 + height - 1, (x, y) => {
-      clear(x, y);
-      put('ground', x, y, 'Ground F1_N');
-      const north = y - y0;
-      const west = x - x0;
-      const south = height - 1 - north;
-      const east = width - 1 - west;
-      const straight = (edge: string, place: number) =>
-        isDoor(x, y, edge) ? `Wall D6_${edge}` : `Wall ${place % 2 ? 'D16' : 'D9'}_${edge}`;
-
-      if (north === 0 && west === 0) put('walls-back', x, y, 'Wall D10_W');
-      else if (north === 0) put('walls-back', x, y, straight('N', west));
-      else if (west === 0) put('walls-back', x, y, straight('W', north));
-
-      if (south === 0 && east === 0) put('walls-front', x, y, 'Wall D10_E');
-      else if (south === 0) put('walls-front', x, y, straight('S', west));
-      else if (east === 0) put('walls-front', x, y, straight('E', north));
-
-      // Each ring of roof tiles sits one layer above the ring outside it.
-      const ring = Math.min(north, south, west, east);
-      const n = north === ring;
-      const s = south === ring;
-      const w = west === ring;
-      const e = east === ring;
-      const piece = n && e ? '6_N' : s && e ? '6_E' : s && w ? '6_S' : n && w ? '6_W'
-        : n ? '1_N' : e ? '1_E' : s ? '1_S' : '1_W';
-      put(`roof-${ring + 1}`, x, y, `Roof ${roof}${piece}`);
-    });
+    const area = { x: x0, y: y0, width, height };
+    areas.push({ name, type: 'building', ...area });
+    fill(x0, y0, x0 + width - 1, y0 + height - 1, clear);
+    for (const { x, y, layer, picture } of piecesOf(area, TOWN_STYLES[roof], door)) put(layer, x, y, picture);
   };
 
   // Town: a square with a well, and six buildings around it
@@ -352,7 +328,7 @@ export function generate(seed: number) {
     opacity: 1,
     visible: true,
     ...(name.startsWith('roof-') && {
-      offsety: -(WALL_HEIGHT + (Number(name.slice(5)) - 1) * ROOF_RISE),
+      offsety: -roofLift(Number(name.slice(5)) - 1),
     }),
     data,
   }));

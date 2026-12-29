@@ -3,6 +3,7 @@ import { Walker, type Step } from '../client/walker.ts';
 import { Life, placeAt, type Place, type Work } from './life.ts';
 import { WEAPONS } from '../shared/combat.ts';
 import { testCookie } from '../server/test-sessions.ts';
+import { Land } from '../shared/houses.ts';
 import { randomLooks } from '../shared/looks.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
@@ -54,6 +55,7 @@ export class Bot {
   private readonly home: Point;
   private readonly roam: number;
   private readonly map: WorldMap;
+  private land: Land;
   /** The way to where it goes in particular, first of all home; null once there. */
   private goal: Place | null;
   private readonly size: number;
@@ -72,6 +74,7 @@ export class Bot {
     this.home = home;
     this.roam = roam;
     this.map = map;
+    this.land = new Land(map);
     this.size = map.size;
     this.goal = placeAt(map, home);
     this.life = work ? new Life({ ...work, map, name, home, send: (message) => this.send(message) }) : null;
@@ -164,11 +167,18 @@ export class Bot {
         this.welcomed = true;
         this.epoch = 0;
         this.neighbours.clear();
+        this.land = new Land(this.map);
         this.walker = new Walker(message, message.direction, (step) => {
           this.steps++;
           if (this.detour > 0) this.detour--;
           this.send({ type: 'step', ...step, epoch: this.epoch });
-        }, (tile, direction) => canStep(this.map, tile, direction));
+        }, (tile, direction) => canStep(this.land, tile, direction));
+        break;
+      case 'houses':
+        for (const house of message.houses) this.land.put(house);
+        break;
+      case 'houseGone':
+        this.land.remove(message.id);
         break;
       case 'enter':
         this.see(message);
@@ -216,7 +226,7 @@ export class Bot {
       tileToScreen({ x: this.target.x - tile.x, y: this.target.y - tile.y }),
     );
     const direction = this.detour > 0 ? this.detourDirection : direct ?? 0;
-    if (canStep(this.map, tile, direction)) return { direction, run: this.run };
+    if (canStep(this.land, tile, direction)) return { direction, run: this.run };
 
     this.wander(); // the old target may be out of reach
     this.detour = 3;
@@ -235,7 +245,7 @@ export class Bot {
 
   /** Never empty: whoever walked in can walk out. */
   private openDirections(tile: Point): Direction[] {
-    return ([0, 1, 2, 3, 4, 5, 6, 7] as const).filter((d) => canStep(this.map, tile, d));
+    return ([0, 1, 2, 3, 4, 5, 6, 7] as const).filter((d) => canStep(this.land, tile, d));
   }
 
   private send(message: ClientMessage): void {

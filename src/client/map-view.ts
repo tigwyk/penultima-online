@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
 import { TILE_HEIGHT, TILE_WIDTH, screenToTile, tileToScreen, type Point } from '../shared/tiles.ts';
-import type { Area, WorldMap } from '../shared/world-map.ts';
+import { areaOf, type House, type Land } from '../shared/houses.ts';
+import type { WorldMap } from '../shared/world-map.ts';
 import { ANCHOR, ATLAS } from './tile-atlas.ts';
 
 /** Tiles along each side of a chunk. */
@@ -8,7 +9,7 @@ const CHUNK = 8;
 /** The art is drawn for tiles twice as large as ours. */
 const ART_SCALE = 0.5;
 /** How far art reaches outside its tile: trees and roofs stand well above the ground they are on. */
-const REACH = { side: 96, up: 230, down: 32 };
+const REACH = { side: 96, up: 260, down: 32 };
 /** Chunks stay until they are this much further away, so that pacing up and down does no work. */
 const KEEP = 128;
 /** Front walls would hide a character who stands close behind them. */
@@ -25,7 +26,7 @@ const ROOF_DEPTH = 12;
 interface Chunk {
   images: Phaser.GameObjects.Image[];
   /** Roofs and front walls, which give way when the player is inside. */
-  covers: { image: Phaser.GameObjects.Image; roof: boolean; building: Area }[];
+  covers: { image: Phaser.GameObjects.Image; roof: boolean; building: object }[];
   /** What is tall enough to hide a figure, with the box around its picture. */
   tall: { image: Phaser.GameObjects.Image; left: number; right: number; top: number; bottom: number }[];
 }
@@ -34,21 +35,24 @@ interface Chunk {
 export class MapView {
   readonly chunks = new Map<number, Chunk>();
   private readonly scene: Phaser.Scene;
-  private readonly map: WorldMap;
+  private readonly land: Land<WorldMap>;
+  /** The numbers of the tiles by the names of their pictures. */
+  private readonly numbers: Map<string, number>;
   private readonly flat: Phaser.GameObjects.Layer;
   private readonly across: number;
-  private inside: Area | null = null;
+  private inside: object | null = null;
 
-  constructor(scene: Phaser.Scene, map: WorldMap) {
+  constructor(scene: Phaser.Scene, land: Land<WorldMap>) {
     this.scene = scene;
-    this.map = map;
-    this.across = Math.ceil(map.size / CHUNK);
+    this.land = land;
+    this.numbers = new Map([...land.map.tiles].map(([id, { image }]) => [image.slice(image.lastIndexOf('/') + 1, -'.png'.length), id]));
+    this.across = Math.ceil(land.map.size / CHUNK);
     this.flat = scene.add.layer().setDepth(-4);
   }
 
   /** Keeps the view up to date with the visible size, in pixels of the map, and the player's place. */
   update(centre: Point, width: number, height: number, tile: Point): void {
-    const building = this.map.buildingAt(tile);
+    const building = this.land.buildingAt(tile);
     if (building !== this.inside) {
       this.inside = building;
       for (const chunk of this.chunks.values()) this.uncover(chunk);
@@ -56,8 +60,7 @@ export class MapView {
 
     for (const [index, chunk] of this.chunks) {
       if (this.isNear(index, centre, width + 2 * KEEP, height + 2 * KEEP)) continue;
-      for (const image of chunk.images) image.destroy();
-      this.chunks.delete(index);
+      this.erase(index, chunk);
     }
     // A square of tiles that surely contains the screen.
     const middle = screenToTile(centre);
@@ -74,6 +77,21 @@ export class MapView {
         }
       }
     }
+  }
+
+  /** A house was put up or is gone. What is around it is drawn again with the next update. */
+  rebuild(house: House): void {
+    const { x, y, width } = areaOf(house);
+    for (const [index, chunk] of this.chunks) {
+      const left = (index % this.across) * CHUNK;
+      const top = Math.floor(index / this.across) * CHUNK;
+      if (left < x + width && x < left + CHUNK && top < y + width && y < top + CHUNK) this.erase(index, chunk);
+    }
+  }
+
+  private erase(index: number, chunk: Chunk): void {
+    for (const image of chunk.images) image.destroy();
+    this.chunks.delete(index);
   }
 
   /** Lets tall things in front of these figures fade, and all others return. `delta` is in milliseconds. */
@@ -100,14 +118,15 @@ export class MapView {
   }
 
   private draw(left: number, top: number): Chunk {
-    const { size, layers } = this.map;
+    const { size, layers } = this.land.map;
     const atlas = this.scene.textures.get(ATLAS);
     const chunk: Chunk = { images: [], covers: [], tall: [] };
     for (let y = top; y < Math.min(top + CHUNK, size); y++) {
       for (let x = left; x < Math.min(left + CHUNK, size); x++) {
         const at = tileToScreen({ x, y });
-        for (const { name, tiles, lift } of layers) {
-          const id = tiles[y * size + x]!;
+        const drawn = this.land.piecesAt({ x, y })?.map(({ layer, picture, lift }) => ({ name: layer, id: this.numbers.get(picture) ?? 0, lift }))
+          ?? layers.map(({ name, tiles, lift }) => ({ name, id: tiles[y * size + x]!, lift }));
+        for (const { name, id, lift } of drawn) {
           if (id === 0 || !atlas.has(String(id))) continue;
           const image = this.scene.make.image({ key: ATLAS, frame: id }, false)
             .setPosition(at.x, at.y - lift * ART_SCALE)
@@ -122,7 +141,7 @@ export class MapView {
           this.scene.add.existing(image.setDepth(
             at.y + (roof ? ROOF_DEPTH + Number(name.slice(5)) : DEPTHS[name]!),
           ));
-          const building = roof || name === 'walls-front' ? this.map.buildingAt({ x, y }) : null;
+          const building = roof || name === 'walls-front' ? this.land.buildingAt({ x, y }) : null;
           if (building) chunk.covers.push({ image, roof, building });
           const { x: cutLeft, y: cutTop, cutWidth, cutHeight } = image.frame;
           if (name === 'things' && cutHeight * ART_SCALE > FIGURE.up) {

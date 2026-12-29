@@ -198,6 +198,14 @@ _Avoid_: Spawner, camp, mob zone
 How many deer a wood can still bring forth. Hunting lowers it, and it grows back by itself.
 _Avoid_: Population, stock, spawn count
 
+**Hungry**:
+What the wolves of a wood are from when less than a third of its herd is left until more than half is there again. They roam their hunting ground, and each one killed spares deer.
+_Avoid_: Angry, enraged, starving
+
+**Hunting Ground**:
+Where hungry wolves roam: their own spawn area and part of that of the deer.
+_Avoid_: Territory, aggro zone
+
 **Material**:
 What an item is made of. Iron, plain wood and plain hide are its plain form and are not named; copper, silver and steelstone, oak, ash and yew, and thick hide are better, each in its own way.
 _Avoid_: Ore type, quality, tier

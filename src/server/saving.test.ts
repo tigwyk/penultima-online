@@ -72,7 +72,7 @@ const saved = async () => (await other.query<CharacterRecord>(
 test('metals, what areas hold and what is in the bank are saved, and what is older than all these still loads', async () => {
   const shard = await ShardDatabase.open(database.url);
   const world = { time: 0, ...people(['Ann']), removedItems: [], gold: [] };
-  const resources = [{ x: 1, y: 2, source: 'rock' as const, full: 5, holds: 'silver' as const }];
+  const resources = [{ x: 1, y: 2, source: 'rock' as const, full: 5, holds: 'silver' as const, hungry: null }];
   await shard.save({ ...world, items: world.items.map((one) => ({ ...one, material: one.kind === 'sword' ? 'copper' as const : null })), resources });
   await other.query(`INSERT INTO resources (x, y, source, "full") VALUES (3, 4, 'rock', 6)`);
   await other.query(`INSERT INTO items (id, kind, amount, owner, x, y, z) VALUES (900, 'ore', 3, 1, 0, 0, 0)`);
@@ -81,7 +81,7 @@ test('metals, what areas hold and what is in the bank are saved, and what is old
   expect(loaded.items.filter(({ banked }) => banked).map(({ id, owner, slot }) => [id, owner, slot])).toEqual([[901, 1, null]]);
   expect(loaded.items.filter(({ material }) => material).map(({ kind, material }) => [kind, material])).toEqual([['sword', 'copper']]);
   expect(loaded.items.find(({ id }) => id === 900)).toMatchObject({ kind: 'ore', material: null });
-  expect(loaded.resources).toEqual(expect.arrayContaining([...resources, { x: 3, y: 4, source: 'rock', full: 6, holds: null }]));
+  expect(loaded.resources).toEqual(expect.arrayContaining([...resources, { x: 3, y: 4, source: 'rock', full: 6, holds: null, hungry: null }]));
   new Simulation({ random: Math.random, map: testMap(), ...loaded });
   await shard.save({ ...world, characters: [], items: [], resources: [{ ...resources[0]!, holds: null }] });
   expect((await shard.load()).resources).toContainEqual({ ...resources[0], holds: null });
@@ -452,6 +452,14 @@ test('after a crash the herds are as in the last snapshot, and deer killed since
   await second.close();
   const again = new Simulation({ random: () => 0, map, ...world });
   expect(again['resources'].herd(deer, world.time)).toBeCloseTo(HERD - 5);
+
+  const third = await ShardDatabase.open(database.url);
+  const herd = { x: 140, y: 100, source: 'deer' as const, full: world.time + 40 * 60_000, holds: null, hungry: true };
+  await third.save({ ...world, characters: [], items: [], removedItems: [], gold: [], resources: [herd] });
+  expect((await third.load()).resources).toEqual([herd]);
+  await third.save({ ...world, characters: [], items: [], removedItems: [], gold: [], resources: [{ ...herd, hungry: false }] });
+  expect((await third.load()).resources).toEqual([{ ...herd, hungry: false }]);
+  await third.close();
 });
 
 test('an exceptional item still names its maker after a restart', async () => {

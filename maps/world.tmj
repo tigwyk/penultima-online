@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 37,
+ "nextobjectid": 38,
  "tilesets": [
   {
    "firstgid": 1,
@@ -2734,6 +2734,29 @@
        "name": "limit",
        "type": "int",
        "value": 4
+      }
+     ]
+    },
+    {
+     "id": 37,
+     "name": "hungry wolves",
+     "type": "hunting-ground",
+     "rotation": 0,
+     "visible": true,
+     "x": 10304,
+     "y": 2560,
+     "width": 1792,
+     "height": 3520,
+     "properties": [
+      {
+       "name": "wolf",
+       "type": "object",
+       "value": 30
+      },
+      {
+       "name": "deer",
+       "type": "object",
+       "value": 28
       }
      ]
     }

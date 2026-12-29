@@ -150,7 +150,7 @@ export function generate(seed: number) {
     ...Array.from({ length: ROOF_LAYERS }, (_, i) => `roof-${i + 1}`),
   ];
   const layers = new Map(names.map((name) => [name, new Array<number>(SIZE * SIZE).fill(0)]));
-  const areas: { name: string; type: string; x: number; y: number; width: number; height: number; limit?: number }[] = [];
+  const areas: { name: string; type: string; x: number; y: number; width: number; height: number; limit?: number; hunts?: [wolf: number, deer: number] }[] = [];
 
   const put = (layer: string, x: number, y: number, name: string | null) => {
     layers.get(layer)![y * SIZE + x] = name === null ? 0 : tile(name);
@@ -338,6 +338,8 @@ export function generate(seed: number) {
     ['wolf', 8, 161, 40, 28, 28], ['wolf', 6, 200, 40, 24, 24], ['wolf', 6, 88, 232, 32, 22],
     ['bear', 4, 230, 48, 24, 24], ['bear', 4, 2, 152, 20, 18], ['bear', 4, 228, 176, 24, 24],
   ] as const) areas.push({ name, type: 'monsters', x, y, width, height, limit });
+  const idOf = (monster: string) => areas.findIndex(({ name }) => name === monster) + 1;
+  areas.push({ name: 'hungry wolves', type: 'hunting-ground', x: 161, y: 40, width: 28, height: 55, hunts: [idOf('wolf'), idOf('deer')] });
 
   const tileLayers = [...layers].map(([name, data], i) => ({
     type: 'tilelayer' as const,
@@ -376,7 +378,7 @@ export function generate(seed: number) {
       y: 0,
       opacity: 1,
       visible: true,
-      objects: areas.map(({ x, y, width, height, limit, ...area }, i) => ({
+      objects: areas.map(({ x, y, width, height, limit, hunts, ...area }, i) => ({
         id: i + 1,
         ...area,
         rotation: 0,
@@ -386,6 +388,7 @@ export function generate(seed: number) {
         width: width * TILE.height,
         height: height * TILE.height,
         ...(limit && { properties: [{ name: 'limit', type: 'int', value: limit }] }),
+        ...(hunts && { properties: [{ name: 'wolf', type: 'object', value: hunts[0] }, { name: 'deer', type: 'object', value: hunts[1] }] }),
       })),
     }],
   };

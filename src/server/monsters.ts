@@ -2,7 +2,7 @@ import type { ItemKind } from '../shared/items.ts';
 import type { Material } from '../shared/materials.ts';
 import { MONSTERS, kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
 import type { Direction, Point, Position } from '../shared/tiles.ts';
-import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
+import { contains, sightOf, tilesIn, type Ground, type Rect, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, type Terrain } from '../shared/world.ts';
 import { HERD } from './resources.ts';
 import type { Character } from './simulation.ts';
@@ -20,6 +20,9 @@ export const PACK_RANGE = 5;
 export const FRIGHT_MS = 6_000;
 /** How far from its area a monster goes. */
 export const LEASH = 20;
+/** The same two for hungry wolves. */
+export const HUNGRY_NOTICE_RANGE = 8;
+export const HUNGRY_LEASH = 5;
 /** Without getting near its target for so long, a monster gives up. */
 const PATIENCE_MS = 10_000;
 /** A monster that cannot find its way home in this time is put there. */
@@ -34,6 +37,8 @@ export interface Monster {
   readonly id: number;
   readonly kind: MonsterKind;
   readonly place: SpawnPlace;
+  /** Where it lives now. It only changes while nobody can see it. */
+  range: Range;
   home: Point;
   tile: Position;
   direction: Direction;
@@ -58,10 +63,21 @@ export interface Monster {
   trail: Point[];
 }
 
+interface Range {
+  area: Rect;
+  /** Where monsters can live. All connected. */
+  tiles: Point[];
+  notice: number;
+  leash: number;
+}
+
 interface SpawnPlace {
   area: SpawnArea;
-  /** Where its monsters can live. All connected. */
-  tiles: Point[];
+  /** Where its monsters live, and where they do while they are hungry. */
+  usual: Range;
+  hunting: Range | null;
+  /** The one of these that counts now. */
+  range: Range;
   /** When those that died are replaced, the first first. */
   refills: number[];
 }
@@ -100,13 +116,25 @@ export class Monsters {
   constructor(world: Surroundings) {
     this.world = world;
     this.sight = sightOf(world.map);
-    this.places = world.map.spawnAreas.map((area) => ({
-      area, tiles: largestPart(world.map, area), refills: new Array<number>(area.limit).fill(0),
-    }));
+    this.places = world.map.spawnAreas.map((area) => {
+      const usual = { area, tiles: largestPart(world.map, area), notice: NOTICE_RANGE, leash: LEASH };
+      const ground = area.hunting?.ground;
+      const hunting = ground ? { area: ground, tiles: largestPart(world.map, ground), notice: HUNGRY_NOTICE_RANGE, leash: HUNGRY_LEASH } : null;
+      return { area, usual, hunting, range: usual, refills: new Array<number>(area.limit).fill(0) };
+    });
   }
 
   get(id: number): Monster | undefined {
     return this.present.get(id);
+  }
+
+  /** Lets those of a spawn area roam their hunting ground, or go back. Returns whether that is new. */
+  setHungry(area: SpawnArea, hungry: boolean): boolean {
+    const place = this.places.find((one) => one.area === area)!;
+    const range = hungry && place.hunting ? place.hunting : place.usual;
+    const isNew = range !== place.range;
+    place.range = range;
+    return isNew;
   }
 
   tick(): void {
@@ -120,6 +148,7 @@ export class Monsters {
     }
     for (const monster of this.present.values()) {
       if (monster.known.size > 0) this.think(monster);
+      else if (monster.range !== monster.place.range) this.resettle(monster);
       else if (monster.target || monster.fears || monster.goingHome || monster.damage.size > 0) this.putHome(monster);
     }
   }
@@ -151,7 +180,7 @@ export class Monsters {
   private add(place: SpawnPlace, home: Point): void {
     const { random } = this.world;
     const monster: Monster = {
-      id: -++this.lastId, kind: place.area.monster, place, home, tile: { ...home, z: 0 },
+      id: -++this.lastId, kind: place.area.monster, place, range: place.range, home, tile: { ...home, z: 0 },
       direction: Math.floor(random() * 8) as Direction, busyUntil: 0, swingAt: 0, swungAt: -Infinity, health: 0, known: new Set(),
       target: null, fears: null, damage: new Map(), goingHome: false, since: 0, lookAt: 0, wanderAt: 0, trail: [],
     };
@@ -181,6 +210,15 @@ export class Monsters {
     monster.trail = [];
   }
 
+  /** Moves one that nobody sees to where its kind lives now, unless someone would see it there. */
+  private resettle(monster: Monster): void {
+    const home = this.freeTile(monster.place);
+    if (!home || this.world.near(home).size > 0) return;
+    monster.range = monster.place.range;
+    monster.home = home;
+    this.putHome(monster);
+  }
+
   private putHome(monster: Monster): void {
     this.leave(monster, false);
     const { home } = monster;
@@ -191,7 +229,7 @@ export class Monsters {
   }
 
   /** Out of everyone's sight if there is such a tile. */
-  private freeTile({ tiles }: SpawnPlace): Point | undefined {
+  private freeTile({ range: { tiles } }: SpawnPlace): Point | undefined {
     const free = tiles.filter((tile) => !this.taken.has(keyOf(tile)));
     const unseen = free.filter((tile) => this.world.near(tile).size === 0);
     const from = unseen.length > 0 ? unseen : free;
@@ -204,8 +242,9 @@ export class Monsters {
       if (distance(monster.tile, monster.home) <= 1) {
         this.refresh(monster);
         this.world.tellHealth(monster);
-      } else if (now - monster.since > HOMEWARD_MS) this.putHome(monster);
-      else this.walk(monster, monster.home);
+      } else if (now - monster.since <= HOMEWARD_MS) this.walk(monster, monster.home);
+      else if (monster.range === monster.place.hunting) this.refresh(monster); // someone sees it, so it tries again on foot
+      else this.putHome(monster);
       return;
     }
     if (kindOfMonster(monster.kind).nature === 'flees') {
@@ -215,10 +254,10 @@ export class Monsters {
     this.choose(monster);
     const { target } = monster;
     if (!target) {
-      if (monster.damage.size > 0 || !contains(monster.place.area, monster.tile)) this.goHome(monster);
+      if (monster.damage.size > 0 || !contains(monster.range.area, monster.tile)) this.goHome(monster);
       else this.wander(monster);
     } else if (canReach(map, monster.tile, target.tile, 1)) monster.since = now;
-    else if (now - monster.since > PATIENCE_MS || beyond(monster.place.area, monster.tile) >= LEASH) this.goHome(monster);
+    else if (now - monster.since > PATIENCE_MS || beyond(monster.range.area, monster.tile) >= monster.range.leash) this.goHome(monster);
     else this.walk(monster, target.tile);
   }
 
@@ -235,7 +274,7 @@ export class Monsters {
       monster.since = now;
       monster.trail = [];
     }
-    if (contains(monster.place.area, monster.tile)) this.wander(monster);
+    if (contains(monster.range.area, monster.tile)) this.wander(monster);
     else if (now - monster.since > HOMEWARD_MS) this.putHome(monster);
     else this.walk(monster, monster.home);
   }
@@ -252,7 +291,7 @@ export class Monsters {
     if (monster.target || kindOfMonster(monster.kind).nature !== 'hunts' || !this.world.isDue(monster.lookAt)) return;
     monster.lookAt = now + LOOK_MS;
     const seen = [...monster.known]
-      .filter((who) => canHunt(who) && distance(monster.tile, who.tile) <= NOTICE_RANGE)
+      .filter((who) => canHunt(who) && distance(monster.tile, who.tile) <= monster.range.notice)
       .sort((a, b) => away(monster.tile, a.tile) - away(monster.tile, b.tile))
       .find((who) => hasLine(this.sight, monster.tile, who.tile));
     if (!seen) return;
@@ -270,10 +309,15 @@ export class Monsters {
   }
 
   private goHome(monster: Monster): void {
+    if (monster.range === monster.place.hunting) monster.home = this.nearestTile(monster); // its home may be far across the ground
     monster.target = null;
     monster.goingHome = true;
     monster.since = this.world.now;
     monster.trail = [];
+  }
+
+  private nearestTile({ range, tile }: Monster): Point {
+    return range.tiles.reduce((best, one) => (away(one, tile) < away(best, tile) ? one : best));
   }
 
   private wander(monster: Monster): void {
@@ -282,7 +326,7 @@ export class Monsters {
     const { least, most } = WANDER_MS;
     if (monster.wanderAt > 0) {
       const direction = Math.floor(random() * 8) as Direction;
-      if (contains(monster.place.area, neighbour(monster.tile, direction)) && this.canGo(monster, direction)) {
+      if (contains(monster.range.area, neighbour(monster.tile, direction)) && this.canGo(monster, direction)) {
         this.step(monster, direction, false);
       }
     }
@@ -312,7 +356,7 @@ export class Monsters {
   private canGo(monster: Monster, direction: Direction): boolean {
     const next = neighbour(monster.tile, direction);
     return canStep(this.world.map, monster.tile, direction) && !this.world.map.buildingAt(next)
-      && !this.taken.has(keyOf(next)) && beyond(monster.place.area, next) <= LEASH;
+      && !this.taken.has(keyOf(next)) && beyond(monster.range.area, next) <= monster.range.leash;
   }
 
   private step(monster: Monster, direction: Direction, hurried: boolean): void {
@@ -365,7 +409,7 @@ export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
 }
 
 /** The open tiles of an area that belong together, without pockets that nothing could leave. */
-function largestPart(map: Ground, area: SpawnArea): Point[] {
+function largestPart(map: Ground, area: Rect): Point[] {
   const left = new Map(tilesIn(area).filter((tile) => map.isOpen(tile) && !map.buildingAt(tile))
     .map((tile) => [keyOf(tile), tile]));
   let largest: Point[] = [];
@@ -384,7 +428,7 @@ function largestPart(map: Ground, area: SpawnArea): Point[] {
 }
 
 /** How many tiles outside an area a tile is. */
-export function beyond({ x, y, width, height }: SpawnArea, tile: Point): number {
+export function beyond({ x, y, width, height }: Rect, tile: Point): number {
   return Math.max(0, x - tile.x, tile.x - (x + width - 1), y - tile.y, tile.y - (y + height - 1));
 }
 

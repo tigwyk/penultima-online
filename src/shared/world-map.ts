@@ -20,7 +20,7 @@ interface TiledObjectLayer {
   type: 'objectgroup';
   name: string;
   objects: {
-    name: string; type: string; x: number; y: number; width: number; height: number;
+    id: number; name: string; type: string; x: number; y: number; width: number; height: number;
     properties?: { name: string; value: unknown }[];
   }[];
 }
@@ -51,7 +51,7 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester` or `monsters`. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters` or `hunting-ground`. */
   kind: string;
   /** How many live there. Only for `monsters`, whose name is what lives there. */
   limit?: number;
@@ -61,6 +61,8 @@ export interface Area extends Rect {
 export interface SpawnArea extends Rect {
   monster: MonsterKind;
   limit: number;
+  /** For wolves that live off a herd: whose it is, and where they roam while it is small. */
+  hunting?: { ground: Rect; deer: SpawnArea };
 }
 
 /** The part of the map that the simulation needs. */
@@ -120,9 +122,11 @@ export class WorldMap implements Ground {
     this.walls = new Uint8Array(count);
     const layers: Layer[] = [];
     let areas: Area[] = [];
+    let objects: TiledObjectLayer['objects'] = [];
     for (const layer of map.layers) {
       if (layer.type === 'objectgroup') {
-        areas = layer.objects.map((object) => readArea(object));
+        objects = layer.objects;
+        areas = objects.map((object) => readArea(object));
         continue;
       }
       if (!FIXED_LAYERS.includes(layer.name) && !/^roof-\d$/.test(layer.name)) {
@@ -168,10 +172,22 @@ export class WorldMap implements Ground {
     for (const who of ['shopkeeper', 'healer', 'banker', 'forester'] as const) {
       if (this[who] && !this.isOpen(this[who])) throw new Error(`Something stands where the ${who} is`);
     }
-    this.spawnAreas = areas.filter((area) => area.kind === 'monsters').map(({ name, limit, x, y, width, height }) => {
+    const byId = new Map<unknown, SpawnArea>();
+    areas.forEach(({ name, kind, limit, x, y, width, height }, i) => {
+      if (kind !== 'monsters') return;
       if (!isMonsterKind(name)) throw new Error(`Unknown monster "${name}"`);
       if (!limit) throw new Error(`The area of "${name}" at (${x}, ${y}) needs a property "limit" above 0`);
-      return { monster: name, limit, x, y, width, height };
+      byId.set(objects[i]!.id, { monster: name, limit, x, y, width, height });
+    });
+    this.spawnAreas = [...byId.values()];
+    areas.forEach(({ kind, x, y, width, height }, i) => {
+      if (kind !== 'hunting-ground') return;
+      const [wolves, deer] = (['wolf', 'deer'] as const).map((monster) => {
+        const area = byId.get(objects[i]!.properties?.find(({ name }) => name === monster)?.value);
+        if (area?.monster !== monster) throw new Error(`The hunting ground at (${x}, ${y}) needs a property "${monster}" that names an area of "${monster}"`);
+        return area;
+      }) as [SpawnArea, SpawnArea];
+      wolves.hunting = { ground: { x, y, width, height }, deer };
     });
   }
 

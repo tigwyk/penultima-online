@@ -106,8 +106,8 @@ test('houses are saved, changed and removed', async () => {
   await expect(shard.save({ ...nothing, items: [{ ...wares, vendor: 7, owner: 1 }] })).rejects.toThrow(); // in two places
   await shard.save({ ...nothing, removedItems: [951], houses: [house] });
   const lying = { ...people(['Ann']).items[0]!, id: 950, owner: null, bag: null, slot: null, x: 61, y: 61 };
-  await shard.save({ ...nothing, items: [{ ...lying, expires: null, fixed: 'friends' }] });
-  expect((await shard.load()).items.find(({ id }) => id === 950)).toMatchObject({ fixed: 'friends', expires: null });
+  await shard.save({ ...nothing, items: [{ ...lying, expires: null, fixed: 'friends', turned: 3 }] });
+  expect((await shard.load()).items.find(({ id }) => id === 950)).toMatchObject({ fixed: 'friends', expires: null, turned: 3 });
   await shard.save({ ...nothing, items: [{ ...lying, expires: 5, fixed: null }] });
   expect((await shard.load()).items.find(({ id }) => id === 950)).toMatchObject({ fixed: null, expires: 5 });
   await expect(shard.save({ ...nothing, items: [{ ...lying, expires: null }] })).rejects.toThrow(); // neither fixed nor about to vanish
@@ -279,7 +279,7 @@ test('a character whose tile was built over is moved to the starting area', asyn
 });
 
 const savedItems = async () => (await other.query<ItemRecord>(
-  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each FROM items ORDER BY id',
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned FROM items ORDER BY id',
 )).rows;
 
 test('items stay where they were after a restart, and their time on the ground carries on', async () => {

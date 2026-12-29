@@ -88,6 +88,8 @@ export interface Kept {
   rented: number;
   noticed: number;
   rentCollected: number;
+  turned: number;
+  furnished: number;
 }
 
 export interface Place {
@@ -482,6 +484,8 @@ export class Life {
     if (before.place.in === 'pack' && now.place.in === 'vendor' && now.kind !== 'gold') kept.stocked++;
     if (this.lodge?.vendors?.some(({ id, yours }) => yours && before.place.in === 'vendor' && before.place.vendor === id) && now.place.in === 'pack' && now.kind !== 'gold') kept.unstocked++;
     if (this.house && !before.fixed && now.fixed) kept.fixed++;
+    if (this.house && !before.fixed && now.fixed && kindOf(now).furniture) kept.furnished++;
+    if (this.house && (before.turned ?? 0) !== (now.turned ?? 0)) kept.turned++;
     if (this.house && before.fixed && !now.fixed) kept.released++;
   }
 
@@ -490,7 +494,7 @@ export class Life {
     const pick = <T>(from: readonly T[]) => from[Math.floor(Math.random() * from.length)];
     const all = [...this.items.values()];
     const floor = all.filter(({ place }) => place.in === 'ground' && canReach(this.map, tile, place));
-    const bag = floor.find(({ kind }) => kind === 'bag');
+    const bag = pick(floor.filter((item) => kindOf(item).bag && !item.corpse));
     const inside = pick(all.filter(({ place }) => place.in === 'bag'));
     const own = pick(this.pack);
     const lying = pick(floor);
@@ -510,8 +514,12 @@ export class Life {
     if (chance < 0.15) this.send({ type: 'open', id: bag.id });
     else if (chance < 0.4 && own) this.send({ type: 'move', id: own.id, amount: some(own), to: { in: 'bag', id: bag.id, at: null } });
     else if (chance < 0.65 && inside) this.send({ type: 'move', id: inside.id, amount: some(inside), to: { in: 'pack', at: null } });
-    else if (chance < 0.72 && own) this.send({ type: 'move', id: own.id, amount: some(own), to: { in: 'ground', x: tile.x, y: tile.y } });
+    else if (chance < 0.72 && own) {
+      const at = { x: tile.x + pick([-1, 0, 1])!, y: tile.y + pick([-1, 0, 1])! };
+      this.send({ type: 'move', id: own.id, amount: some(own), to: { in: 'ground', ...(this.lodge && contains(areaOf(this.lodge), at) ? at : { x: tile.x, y: tile.y }) } });
+    }
     else if (chance < 0.8 && lying && lying !== bag) this.send({ type: 'move', id: lying.id, amount: lying.amount, to: { in: 'pack', at: null } });
+    else if (this.house && lying && !lying.fixed && kindOf(lying).furniture && Math.random() < 0.5) this.send({ type: 'turn', id: lying.id });
     else if (this.house && lying) this.send({ type: 'fix', id: lying.id, access: lying.fixed && Math.random() < 0.5 ? null : pick(ACCESS)! });
   }
 

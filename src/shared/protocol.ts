@@ -82,6 +82,8 @@ export type ClientMessage =
   | { type: 'upkeep'; id: number; weeks: number }
   /** Fixes an item where it lies in the sender's house, a bag for whom it says, or releases it. */
   | { type: 'fix'; id: number; access: Access | null }
+  /** Turns a piece of furniture that is not fixed by a quarter, on the floor of the sender's own house. */
+  | { type: 'turn'; id: number }
   /** Places a vendor where the sender stands in its own house. */
   | { type: 'hire' }
   /** At the sign of its own house: how many spots for vendors others can rent there, and for how much a day. Running agreements stay as they are. */
@@ -117,6 +119,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead'
   | 'vendorsFull' | 'occupied' | 'stocked' | 'vendors' | 'filled' | 'vendorFull' | 'sold' | 'repriced' | 'idle'
+  | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
   | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle;
 
 /** Why a character cannot be entered or made. */
@@ -440,7 +443,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
     if (message.type === 'purchase') return { type: 'purchase', item, amount, price, each };
     return isWhole(id, 1, MAX_ID) ? { type: 'stock', id, item, amount, price, each } : null;
   }
-  if (message.type === 'evict') return isWhole(message.id, 1, MAX_ID) ? { type: 'evict', id: message.id } : null;
+  if (message.type === 'evict' || message.type === 'turn') return isWhole(message.id, 1, MAX_ID) ? { type: message.type, id: message.id } : null;
   if (message.type === 'upkeep') {
     const { id, weeks } = message;
     return isWhole(id, 1, MAX_ID) && isWhole(weeks, 1, MOST_WEEKS + NEGLECT_MS / WEEK_MS) ? { type: 'upkeep', id, weeks } : null;

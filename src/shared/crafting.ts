@@ -60,6 +60,10 @@ export const RECIPES = {
   bow: { ...CARPENTRY, materials: { log: 7 }, task: { from: 30, sure: 80 } },
   crossbow: { ...CARPENTRY, materials: { log: 7, ingot: 2 }, task: { from: 60, sure: 100 } },
   woodenshield: { ...CARPENTRY, materials: { log: 9 }, task: { from: 20, sure: 70 } },
+  crate: { ...CARPENTRY, materials: { log: 8 }, task: { from: 10, sure: 60 }, plain: true },
+  chair: { ...CARPENTRY, materials: { log: 6 }, task: { from: 20, sure: 70 }, plain: true },
+  table: { ...CARPENTRY, materials: { log: 10 }, task: { from: 35, sure: 85 }, plain: true },
+  chest: { ...CARPENTRY, materials: { log: 20 }, task: { from: 74, sure: 100 }, plain: true },
   cloth: { ...SEWING, station: 'loom', materials: { wool: 1 }, task: { from: 0, sure: 50 }, makes: 2 },
   bandage: { ...SEWING, materials: { cloth: 1 }, task: { from: 0, sure: 50 }, makes: 4 },
   bag: { ...SEWING, materials: { cloth: 6 }, task: { from: 10, sure: 60 } },
@@ -166,7 +170,8 @@ export function whyNotRepair({ kind, durability, maximum }: ItemView): 'unrepair
 
 /** What recycling gives back: half of the main material, however worn the thing is. Null for what cannot be recycled or would give nothing. */
 export function recycled({ kind, material }: Pick<ItemView, 'kind' | 'material'>): Pick<ItemView, 'kind' | 'amount' | 'material'> | null {
-  if (!isCraftable(kind) || !kindOf({ kind }).durability) return null;
+  const { durability, furniture } = kindOf({ kind });
+  if (!isCraftable(kind) || (!durability && !furniture)) return null;
   const [main, used] = materialsOf(kind)[0]!;
   const amount = Math.floor(used / 2);
   return amount > 0 ? { kind: main, amount, material } : null;

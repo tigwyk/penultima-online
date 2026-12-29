@@ -21,7 +21,7 @@ import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
 import {
-  DAY_MS, DEEDS, FEE, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, NEGLECT_MS, NOTICE_MS, UPKEEP, VENDORS, VENDOR_ITEMS, VENDOR_STAYS_MS, WEEK_MS, areaOf, costOf, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, ringOf, weeksToPay, whyNotBuild, yardOf,
+  DAY_MS, DEEDS, FEE, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, NEGLECT_MS, NOTICE_MS, UPKEEP, VENDORS, VENDOR_ITEMS, VENDOR_STAYS_MS, WEEK_MS, areaOf, costOf, doorstepOf, isAtHouse, isOpenTo, landFor, leavesWay, mayUse, ringOf, weeksToPay, whyNotBuild, yardOf,
   type House, type HouseView, type Sale, type Vendor, type VendorView,
 } from '../shared/houses.ts';
 import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
@@ -184,7 +184,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'demolish' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -511,10 +511,45 @@ export class Simulation {
     const house = item.place.in === 'ground' ? this.map.houseAt(item.place) : null;
     if (!house || !this.standing(house, character).yours) return 'outside';
     if (kindOf(item).fixed) return 'fixed';
+    if (!access && this.isLaden(item)) return 'laden';
+    if (access && !item.fixed && kindOf(item).furniture) {
+      const obstacle = this.whyNotFurnish(house, item.place as Point);
+      if (obstacle) return obstacle;
+    }
     if (access && !item.fixed && this.items.count(this.fixedIn(house)) + this.items.count([item]) > FIXED_ITEMS[house.size]) return 'houseFull';
     if (access !== (item.fixed ?? null)) this.items.fix(item, access, this.time);
     this.shutOut();
     return null;
+  }
+
+  /** Why a piece of furniture cannot be fixed on a tile of a house. */
+  private whyNotFurnish(house: HouseRecord, { x, y }: Point): Refusal | null {
+    const isHere = (tile: Point) => tile.x === x && tile.y === y;
+    if ([...this.present.values()].some(({ tile }) => isHere(tile))) return 'standing';
+    if (this.isFurnished({ x, y }) || house.vendors?.some(isHere)) return 'furnished';
+    return leavesWay(this.map, house, (tile) => this.isFurnished(tile), { x, y }) ? null : 'blocking';
+  }
+
+  private isFurnished(tile: Point): boolean {
+    for (const item of this.items.at(tile)) if (item.fixed && kindOf(item).furniture) return true;
+    return false;
+  }
+
+  private turn(character: Character, id: number): Refusal | null {
+    const item = this.items.get(id);
+    if (!item || !kindOf(item).furniture) return 'gone';
+    const reason = this.whyNotTouch(character, item);
+    if (reason) return reason;
+    if (item.fixed) return 'secured';
+    const house = item.place.in === 'ground' ? this.map.houseAt(item.place) : null;
+    if (!house || !this.standing(house, character).yours) return 'outside';
+    this.items.turn(item);
+    return null;
+  }
+
+  /** Whether an item is a crate or the like with something in it. */
+  private isLaden(item: Item): boolean {
+    return kindOf(item).holds !== undefined && this.items.inBag(item.id).size > 0;
   }
 
   /** What is fixed in a house, without what is inside that. */
@@ -892,7 +927,12 @@ export class Simulation {
     this.send(character, { type: 'putOut' });
   }
 
-  /** The land as this character finds it, with the doors of private houses closed. */
+  /** The land on which this character walks. */
+  private wayOf(character: Character): Terrain {
+    return landFor(this.map, (house) => this.mayEnter(house, character), (tile) => this.isFurnished(tile));
+  }
+
+  /** The land as this character finds it, with the doors of private houses closed, to reach things there also across furniture. */
   private landOf(character: Character): Terrain {
     return landFor(this.map, (house) => this.mayEnter(house, character));
   }
@@ -1021,7 +1061,7 @@ export class Simulation {
       this.changed.add(character);
     }
     const house = this.map.houseAt(character.tile);
-    if (house && !this.mayEnter(house, character)) { // it was built or closed since the last visit
+    if (house && (!this.mayEnter(house, character) || this.isFurnished(character.tile))) { // it was built, closed or furnished since the last visit
       character.tile = { ...doorstepOf(house), z: 0 };
       this.changed.add(character);
     }
@@ -1148,7 +1188,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'demolish' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1372,11 +1412,11 @@ export class Simulation {
           const reason = command.type === 'buy' ? this.purchase(character, command)
             : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
           if (reason) this.refuse(character, reason);
-        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'demolish') {
+        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'turn' || command.type === 'demolish') {
           const reason = command.type === 'build' ? this.build(character, command)
             : command.type === 'house' ? this.changeHouse(character, command) : command.type === 'evict' ? this.evict(character, command)
             : command.type === 'upkeep' ? this.payUpkeep(character, command)
-            : command.type === 'fix' ? this.fix(character, command) : this.demolish(character);
+            : command.type === 'fix' ? this.fix(character, command) : command.type === 'turn' ? this.turn(character, command.id) : this.demolish(character);
           if (reason) this.refuse(character, reason);
         } else if (isForVendor(command)) {
           const reason = this.deal(character, command);
@@ -1403,7 +1443,7 @@ export class Simulation {
       if (!this.isDue(character.busyUntil)) return;
       character.queue.shift();
       const { direction, run } = command;
-      if (this.isOverloaded(character) || !canStep(this.landOf(character), character.tile, direction)) {
+      if (this.isOverloaded(character) || !canStep(this.wayOf(character), character.tile, direction)) {
         this.correct(character);
         return;
       }
@@ -2282,6 +2322,7 @@ export class Simulation {
   private tryMove(character: Character, item: Item, amount: number, to: Destination): Refusal | null {
     if (kindOf(item).fixed) return 'fixed';
     if (item.fixed) return 'secured';
+    if (this.isLaden(item)) return 'laden';
     if (this.isLocked(character, item)) return 'locked';
     const { place } = item;
     const fits = (other: Item) => other !== item && !other.fixed && stacksWith(other, item) && !this.isLocked(character, other)
@@ -2319,6 +2360,7 @@ export class Simulation {
       if (this.isLocked(character, bag)) return 'locked';
       const around = this.items.around(bag);
       if (around.includes(item)) return 'inside';
+      if (around.some((outer) => kindOf(outer).holds && !outer.fixed)) return 'loose';
       if (around.length + this.items.nesting(item) > MAX_NESTING) return 'deep';
       container = { in: 'bag', bag: bag.id };
     }
@@ -2331,6 +2373,9 @@ export class Simulation {
     if (this.isBanked(container) && (isPart(item, amount) || !this.isBanked(place))
       && this.items.count(this.items.inBank(character.id)) + (isPart(item, amount) ? 1 : this.items.count([item])) > BANK_ITEMS) return 'bankFull';
     const outer = container.in === 'bag' && this.items.around(this.items.get(container.bag)!).at(-1)!;
+    const { holds } = outer ? kindOf(outer) : {};
+    if (outer && holds && (isPart(item, amount) || this.items.around(item).at(-1) !== outer)
+      && this.items.count(this.items.inBag(outer.id)) + (isPart(item, amount) ? 1 : this.items.count([item])) > holds) return 'crateFull';
     const house = outer && outer.fixed && outer.place.in === 'ground' && this.map.houseAt(outer.place);
     if (house) {
       // What is moved about among the fixed things of a house was counted already.

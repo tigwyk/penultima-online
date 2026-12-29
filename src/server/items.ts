@@ -35,6 +35,7 @@ export interface ItemRecord {
   price?: number | null;
   /** Whether the price is that of one piece. */
   each?: boolean;
+  turned?: number;
 }
 
 export interface CorpseRecord extends Corpse {
@@ -99,7 +100,7 @@ export class Items {
   constructor(records: ItemRecord[], listener: Listener) {
     this.listener = listener;
     for (const record of records.toSorted((a, b) => (a.expires ?? 0) - (b.expires ?? 0))) {
-      const { id, kind, amount, expires, maker, durability, maximum, material, corpse, fixed } = record;
+      const { id, kind, amount, expires, maker, durability, maximum, material, corpse, fixed, turned } = record;
       if (!Object.hasOwn(ITEM_KINDS, kind)) throw new Error(`Item ${id} is of unknown kind "${kind}"`);
       if (material && !isMaterial(material)) throw new Error(`Item ${id} is of unknown material "${material}"`);
       const item: Item = {
@@ -108,6 +109,7 @@ export class Items {
         ...(durability !== null && { durability, maximum: maximum! }),
         ...(corpse && { corpse }),
         ...(fixed && { fixed }),
+        ...(turned && { turned }),
       };
       this.byId.set(id, item);
       this.index(item);
@@ -272,6 +274,13 @@ export class Items {
     if (access) item.fixed = access;
     else delete item.fixed;
     this.arrive(item, item.place, item.place, time);
+  }
+
+  /** Turns an item by a quarter. */
+  turn(item: Item): void {
+    item.turned = ((item.turned ?? 0) + 1) % 4;
+    this.changed.add(item.id);
+    this.listener(item, item.place, item.place);
   }
 
   removeExpired(time: number): void {
@@ -448,11 +457,11 @@ function quality(kind: ItemKind, { maker, material }: Make): Pick<Item, 'maker' 
   return { ...(maker && { maker }), ...(material && { material }), ...(durability && { durability, maximum: durability }) };
 }
 
-function record({ id, kind, amount, place, expires, maker, material, durability, maximum, corpse, fixed }: Item): ItemRecord {
+function record({ id, kind, amount, place, expires, maker, material, durability, maximum, corpse, fixed, turned }: Item): ItemRecord {
   return {
     id, kind, amount, expires, maker: maker ?? null, material: material ?? null,
     durability: durability ?? null, maximum: maximum ?? null, corpse: corpse ?? null,
-    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null, vendor: null, price: null, each: false,
+    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null, vendor: null, price: null, each: false, turned: turned ?? 0,
     ...withoutKind(place),
   };
 }

@@ -169,6 +169,12 @@ const REFUSALS: Record<Refusal, string> = {
   sold: 'That is no longer for sale. You bought nothing.',
   repriced: 'The price has just changed. You bought nothing. Look at the new price first.',
   idle: 'This vendor does not sell at the moment, because its fee is not paid.',
+  standing: 'Someone stands there. Step aside first.',
+  furnished: 'Furniture or a vendor stands there already.',
+  blocking: 'That would block the door or cut off a part of the house.',
+  loose: 'It only holds things while it is fixed in a house.',
+  laden: 'It is too heavy with things in it. Take everything out first.',
+  crateFull: 'It holds no more, counting what is inside bags.',
   rented: 'Someone rents a spot in your house. Give notice first, and wait until it has passed.',
   private: 'Only a house that is open to everyone can offer spots.',
   indoors: 'Go inside first, and stand where your vendor should be.',
@@ -228,6 +234,9 @@ const WORKPLACE_SIZES: Record<Workplace, { side: number; up: number; down: numbe
 /** Which first step it is to make or repair something. */
 const stepOf = (kind: ItemKind): FirstStep =>
   (!isCraftable(kind) ? 'smelt' : kind === 'cloth' ? 'weave' : ({ tinkering: 'tinker', carpentry: 'carve', tailoring: 'sew' } as const)[recipeOf(kind).skill as string] ?? 'smith');
+/** The same for furniture, and how high things lie on it. */
+const FURNITURE_SIZE = { side: 16, up: 24, down: 8 };
+const ON_TOP = 14;
 const CORPSE_SIZE = { side: 24, up: 18, down: 14 };
 type OnGround = Extract<Place, { in: 'ground' }>;
 interface GroundItem {
@@ -311,6 +320,7 @@ export class WorldScene extends Phaser.Scene {
     this.connection = connection;
     this.map = new Land(map);
     this.open = landFor(this.map, (house) => isOpenTo(house, this.remains));
+    const way = landFor(this.map, (house) => isOpenTo(house, this.remains), (tile) => this.furnitureAt(tile)?.fixed !== undefined);
     this.chat = chat;
     this.id = id;
     this.name = name;
@@ -318,7 +328,7 @@ export class WorldScene extends Phaser.Scene {
     this.worn = worn;
     this.walker = new Walker({ x, y }, direction, (step) => {
       connection.send({ type: 'step', direction: step.direction, run: step.run, epoch: this.epoch });
-    }, (tile, towards) => canStep(this.open, tile, towards));
+    }, (tile, towards) => canStep(way, tile, towards));
   }
 
   /** Takes a message from the server; those that arrive while loading wait their turn. */
@@ -1034,7 +1044,6 @@ export class WorldScene extends Phaser.Scene {
     }
     this.removeItem(item.id);
     const at = tileToScreen(place);
-    // Spread a little by id, so that several items on one tile can be told apart.
     const { corpse } = item;
     const look = corpse?.of === 'person' ? 'player' : corpse?.of;
     const image = corpse && look && this.drawn.has(look)
@@ -1042,11 +1051,31 @@ export class WorldScene extends Phaser.Scene {
         ? this.layDown(this.add.image(at.x, at.y, `${look}-lie`, corpse.direction * FRAMES_PER_ROW), look)
         : this.addFigure(look, corpse.looks, corpse.worn).setPosition(at.x, at.y).setTexture(...this.frameOf(look, 'die', (corpse.direction + 1) * FRAMES_PER_ROW - 1))
           .setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)).setDepth(at.y - 0.6)
-      : this.add.image(
-        at.x + ((item.id * 7) % 5 - 2) * 4, at.y + ((item.id * 3) % 5 - 2) * 2, this.textureOf(item),
-      ).setDepth(at.y - 0.5);
+      : this.furnitureImage(item, at) ?? this.add.image(0, 0, this.textureOf(item));
     if (look) this.showCorpse(image, look);
     this.items.set(item.id, { item: { ...item, place }, image });
+    this.layOut(place);
+  }
+
+  private furnitureImage({ kind, turned = 0 }: ItemView, at: Point): Phaser.GameObjects.Image | null {
+    const { furniture } = kindOf({ kind });
+    return furniture ? this.mapView.addPicture(`${furniture}_${'NESW'[turned]}`, at)?.setDepth(at.y) ?? null : null;
+  }
+
+  private furnitureAt({ x, y }: Point): ItemView | null {
+    for (const { item } of this.items.values()) if (item.place.x === x && item.place.y === y && kindOf(item).furniture) return item;
+    return null;
+  }
+
+  /** Puts the small things on a tile onto the floor there, or onto the furniture. */
+  private layOut(tile: Point): void {
+    const at = tileToScreen(tile);
+    const isRaised = this.furnitureAt(tile) !== null;
+    for (const { item, image } of this.items.values()) {
+      if (item.place.x !== tile.x || item.place.y !== tile.y || item.corpse || kindOf(item).furniture) continue;
+      // Spread a little by id, so that several items on one tile can be told apart.
+      image.setPosition(at.x + ((item.id * 7) % 5 - 2) * 4, at.y + ((item.id * 3) % 5 - 2) * 2 - (isRaised ? ON_TOP : 0)).setDepth(at.y + (isRaised ? 0.5 : -0.5));
+    }
   }
 
   /** The picture of an item, drawn when the first of its kind and material comes into view. */
@@ -1062,8 +1091,11 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private removeFromGround(id: number): void {
-    this.items.get(id)?.image.destroy();
+    const entry = this.items.get(id);
+    if (!entry) return;
+    entry.image.destroy();
     this.items.delete(id);
+    if (kindOf(entry.item).furniture) this.layOut(entry.item.place);
   }
 
   /** The item drawn at a point of the world, the frontmost first. Those under a roof cannot be seen. */
@@ -1072,7 +1104,7 @@ export class WorldScene extends Phaser.Scene {
     let found: GroundItem | null = null;
     for (const entry of this.items.values()) {
       const { item, image } = entry;
-      const { side, up, down } = item.corpse ? CORPSE_SIZE : { side: ART_SIZE / 2, up: ART_SIZE / 2, down: ART_SIZE / 2 };
+      const { side, up, down } = item.corpse ? CORPSE_SIZE : kindOf(item).furniture ? FURNITURE_SIZE : { side: ART_SIZE / 2, up: ART_SIZE / 2, down: ART_SIZE / 2 };
       if (Math.abs(image.x - x) > side || y < image.y - up || y > image.y + down) continue;
       const roof = this.map.buildingAt(item.place);
       if (roof && roof !== building) continue;

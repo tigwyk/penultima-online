@@ -120,6 +120,13 @@ export class MapView {
     this.plan = { key, images: [ground, ...pieces] };
   }
 
+  /** One picture of the tileset by its name, or null when it is not there. */
+  addPicture(name: string, at: Point): Phaser.GameObjects.Image | null {
+    const id = this.numbers.get(name);
+    if (id === undefined || !this.scene.textures.get(ATLAS).has(String(id))) return null;
+    return this.scene.add.image(at.x, at.y, ATLAS, id).setDisplayOrigin(ANCHOR.x, ANCHOR.y).setScale(ART_SCALE);
+  }
+
   private erase(index: number, chunk: Chunk): void {
     for (const image of chunk.images) image.destroy();
     this.chunks.delete(index);

@@ -5,7 +5,8 @@ import type { Direction, Point } from '../shared/tiles.ts';
 import { GEAR } from './gear.ts';
 
 /** The pieces that people are drawn from, gathered by scripts/copy-figures.ts. */
-export const PIECES = { picture: 'placeholder/player/pieces.png', places: 'placeholder/player/pieces.json' };
+const VERSION = import.meta.env.VITE_PIECES; // see vite.config.ts
+export const PIECES = { picture: `placeholder/player/pieces.png?v=${VERSION}`, places: `placeholder/player/pieces.json?v=${VERSION}` };
 /** For each piece and sheet, its frames: x, y, width and height in the picture, and left and top in a frame of 128 pixels. */
 export type Places = Record<string, Record<string, [x: number, y: number, width: number, height: number, left: number, top: number][]>>;
 export interface Layer {

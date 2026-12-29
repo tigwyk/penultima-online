@@ -17,6 +17,7 @@ import { dateOf } from './house-windows.ts';
 import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, VENDOR_ITEMS, distanceToHouse, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site, type Vendor } from '../shared/houses.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
+import { Bursts } from './bursts.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
 import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cssOf, cutPieces, drawPerson, type Places } from './figures.ts';
@@ -78,6 +79,8 @@ const FRAMES: Partial<Record<Action, [first: number, last: number]>> = { work: [
 const RECOVERY = { strike: 13, shoot: 14 } as const;
 const UNDEAD_RECOVERY = 10;
 const WORK_PAUSE_MS = 220;
+/** The frame of working, counted from 1, in which the tool lands. */
+const HIT_FRAME = 6;
 const ARROW_MS = 180;
 /** How far from its corpse a figure may still be drawn when it dies, in pixels of the world. */
 const FALL_RANGE = 140;
@@ -296,7 +299,8 @@ export class WorldScene extends Phaser.Scene {
   private lifeOffer: ItemWindow | null = null;
   private readonly closing = new AbortController();
   /** Which way those who work are facing and what tool they use, by their id. */
-  private readonly working = new Map<number, { direction: Direction; tool?: Worn[number] }>();
+  private readonly working = new Map<number, { direction: Direction; tool?: Worn[number]; hit?: boolean }>();
+  private bursts!: Bursts;
   /** What lies on the ground in view. */
   private readonly items = new Map<number, GroundItem>();
   private readonly looks: Looks;
@@ -670,6 +674,7 @@ export class WorldScene extends Phaser.Scene {
     this.drawTextures();
     buildAtlas(this, this.map.map);
     this.mapView = new MapView(this, this.map);
+    this.bursts = new Bursts(this, this.map);
     this.createAnimations();
     this.avatar = this.addFigure('player', this.looks, this.worn);
     this.addResident('shopkeeper');
@@ -1143,14 +1148,18 @@ export class WorldScene extends Phaser.Scene {
       }
       this.swings.delete(id);
     }
-    const facing = this.working.get(id)?.direction;
+    const work = this.working.get(id);
     let action: Action = 'idle';
     if (mover.moving) action = mover.running && 'run' in SHEETS[look] ? 'run' : 'walk';
-    else if (facing !== undefined) {
-      mover.direction = facing;
+    else if (work) {
+      mover.direction = work.direction;
       action = 'work';
     }
     sprite.play(`${look}-${action}-${mover.direction}`, true);
+    if (!work || action !== 'work') return;
+    const hit = sprite.anims.currentFrame!.index >= HIT_FRAME;
+    if (hit && !work.hit) this.bursts.strike(mover.tile, work.direction, work.tool?.kind);
+    work.hit = hit;
   }
 
   /** Shows what someone wears. Those who work hold their tool, if any, and nothing else. */
@@ -1260,7 +1269,9 @@ export class WorldScene extends Phaser.Scene {
     g.fillStyle(0xffffff).fillEllipse(TILE_WIDTH / 2, 22, 20, 44);
     g.generateTexture('stand-in', TILE_WIDTH, 44).clear();
     g.fillStyle(0xb98a52).fillRect(0, 1, 13, 1).fillStyle(0xd8dae0).fillRect(11, 0, 3, 3).fillStyle(0xefe6d2).fillRect(0, 0, 3, 3);
-    g.generateTexture('arrow', 14, 3);
+    g.generateTexture('arrow', 14, 3).clear();
+    g.fillStyle(0xffffff).fillRect(0, 0, 1, 1);
+    g.generateTexture('chip', 1, 1);
     this.textures.get('arrow').add('flight', 0, 0, 0, 14, 3);
     g.clear().fillStyle(0x4f2e17).fillRect(9, 8, 4, 20).fillStyle(0x7a4a26).fillRect(10, 8, 2, 20)
       .fillStyle(0x1c1410).fillRect(0, 1, 22, 13).fillStyle(0xb98a52).fillRect(1, 2, 20, 11).fillStyle(0xdcb27a).fillRect(1, 2, 20, 2)

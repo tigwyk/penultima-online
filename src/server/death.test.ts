@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { looksFrom } from '../shared/looks.ts';
-import { MAX_NESTING } from '../shared/items.ts';
+import { MAX_NESTING, type Worn } from '../shared/items.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { CORPSE_MS, type ItemRecord } from './items.ts';
 import { CLAIM_MS, TICK_MS } from './simulation.ts';
@@ -345,6 +345,8 @@ function randomWorld(seen: Record<'ghost' | 'healed' | 'opened' | 'corpses' | 's
   });
   const goldAtFirst = w.count('gold');
   const known = people.map(() => new Set<number>());
+  /** What each was told that the people in its view wear, itself too. */
+  const worn = people.map(() => new Map<number, Worn>());
   let logs = 0;
   for (let i = 0; i < 5_000; i++) {
     const id = 1 + some(people.length);
@@ -367,6 +369,10 @@ function randomWorld(seen: Record<'ghost' | 'healed' | 'opened' | 'corpses' | 's
     if (some(400) === 0) { w.sim.disconnect(id); w.sim.join(people[id - 1]!); epochs[id] = 0; }
     for (const { to, message } of w.run()) listen(to, message);
     if (i % 100) continue;
+    for (const [who, wears] of worn.flatMap((each) => [...each])) {
+      const really = [...w.known.values()].filter(({ owner, slot }) => owner === who && slot).map(({ kind }) => kind);
+      expect(wears.map(({ kind }) => kind).sort(), `worn by ${who}`).toEqual(really.sort());
+    }
     expect(w.gold + goldAtFirst).toBe(w.count('gold'));
     const records = new Map([...w.known.values()].map((record) => [record.id, record]));
     for (const { bag, owner, expires, id: which } of records.values()) {
@@ -378,7 +384,12 @@ function randomWorld(seen: Record<'ghost' | 'healed' | 'opened' | 'corpses' | 's
   }
   function listen(to: number, message: ServerMessage) {
     if (message.type === 'correct') epochs[to] = message.epoch;
-    if (message.type === 'welcome') known[to - 1]!.clear();
+    if (message.type === 'welcome') {
+      known[to - 1]!.clear();
+      worn[to - 1]!.clear();
+    }
+    if (message.type === 'welcome' || message.type === 'worn' || (message.type === 'enter' && message.worn)) worn[to - 1]!.set(message.id, message.worn!);
+    if (message.type === 'leave') worn[to - 1]!.delete(message.id);
     if (message.type === 'enter' && message.monster) known[to - 1]!.add(message.id);
     if (message.type === 'leave') known[to - 1]!.delete(message.id);
     if (message.type in seen) seen[message.type as keyof typeof seen]++;

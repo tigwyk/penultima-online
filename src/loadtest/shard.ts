@@ -1,8 +1,9 @@
 /**
  * The server under test, in its own process so that the bots cannot distort its timing.
  * Arguments: database address, milliseconds by which to slow every tick, items on the ground,
- * and a house that collapses during the measurement, as JSON, if there is one.
+ * and the village whose first house collapses during the measurement, as JSON, if there is one.
  */
+import pg from 'pg';
 import { Accounts } from '../server/accounts.ts';
 import { ChatLog } from '../server/chat-log.ts';
 import { ShardDatabase } from '../server/database.ts';
@@ -11,11 +12,13 @@ import { loadMap } from '../server/load-map.ts';
 import { HERD, HERD_REGROW_MS, type ResourceRecord } from '../server/resources.ts';
 import { Saver } from '../server/saver.ts';
 import { startServer, type TickTiming } from '../server/server.ts';
-import { Simulation, type HouseRecord, type Outgoing } from '../server/simulation.ts';
+import { Simulation, type Outgoing } from '../server/simulation.ts';
 import { openWeb } from '../server/web.ts';
-import { areaOf, type Site } from '../shared/houses.ts';
 import { tilesIn } from '../shared/world-map.ts';
-import { ARMS } from './life.ts';
+import { reportGold, type GoldReport } from '../server/gold.ts';
+import { ARMS, findTown } from './life.ts';
+import { botName } from './names.ts';
+import { fillVillage, isTaken, type Village } from './village.ts';
 
 export interface ShardReport {
   ticks: (TickTiming & { duringSnapshot: boolean })[];
@@ -25,6 +28,8 @@ export interface ShardReport {
   cpu: number;
   /** The number of the first tick after the collapse. */
   fellAt: number | null;
+  /** What the gold log says after a last snapshot, if there is a village. */
+  gold: GoldReport | null;
 }
 
 const HEAP_SAMPLE_MS = 30_000;
@@ -50,7 +55,8 @@ const sampleHeap = () => {
 };
 
 const map = await loadMap();
-const open = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile));
+const village = process.argv[5] ? JSON.parse(process.argv[5]) as Village : null;
+const open = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile) && !(village && isTaken(village, tile)));
 const items = Array.from({ length: Number(process.argv[4]) }, (_, i): ItemRecord => ({
   // Feathers, hides and wool for the bots who make things of them, because none of them hunts too.
   id: i + 1, kind: (['feather', 'hide', 'wool'] as const)[i % 10] ?? 'gold', amount: 5, owner: null, bag: null, slot: null,
@@ -70,27 +76,21 @@ if (items.length > 0) {
 // So few deer are left that the hunters make the wolves hungry within a short test too.
 const resources = map.spawnAreas.flatMap(({ hunting }): ResourceRecord[] => (hunting && items.length > 0
   ? [{ x: hunting.deer.x, y: hunting.deer.y, source: 'deer', full: HERD_REGROW_MS * (1 - 18 / HERD) }] : []));
-const site = process.argv[5] ? JSON.parse(process.argv[5]) as Site : null;
-const houses: HouseRecord[] = [];
-if (site) {
-  houses.push({ ...site, id: 1, name: 'Ruin', builder: 'Nobody', account: null, open: true, paid: 1e12 });
-  const { x, y, width, height } = areaOf(site);
-  const add = (change: Partial<ItemRecord>) => items.push({ ...items[0]!, id: items.length + 1, kind: 'dagger', amount: 1, expires: null, x: 0, y: 0, ...change });
-  const some = () => ({ x: x + 1 + Math.floor(Math.random() * (width - 2)), y: y + 1 + Math.floor(Math.random() * (height - 2)) });
-  // As many as may be fixed: 40 by themselves and 8 bags with 19 in each. And 100 that are not.
-  for (let i = 0; i < 40; i++) add({ ...some(), fixed: 'owner' });
-  for (let i = 0; i < 8; i++) {
-    const bag = add({ ...some(), kind: 'bag', fixed: 'friends' });
-    for (let n = 0; n < 19; n++) add({ bag });
-  }
-  for (let i = 0; i < 100; i++) add({ ...some(), expires: GROUND_MS });
-}
-const simulation = new SlowSimulation({ random: Math.random, map, items, resources, houses });
 const database = await ShardDatabase.open(process.argv[2]!);
+let world: ConstructorParameters<typeof Simulation>[0] = { random: Math.random, map, items, resources };
+if (village) {
+  // Through the database, so that everything is saved later as in the real world.
+  const filled = fillVillage(village, botName, findTown(map).smithy.tile, items.length + 1);
+  items.push(...filled.items);
+  const amount = items.reduce((sum, item) => sum + (item.kind === 'gold' ? item.amount : 0), 0);
+  await database.save({ time: 0, characters: filled.characters, houses: filled.houses, items, removedItems: [], resources, gold: [{ time: 0, who: null, reason: 'start', amount }] });
+  world = { random: Math.random, map, ...await database.load() };
+}
+const simulation = new SlowSimulation(world);
 let saving = false;
 /** Stays set until the next tick, which is the one a slow snapshot would delay. */
 let snapshotSinceTick = false;
-new Saver(simulation, {
+const saver = new Saver(simulation, {
   save: async (changes) => {
     saving = snapshotSinceTick = true;
     await database.save(changes).finally(() => { saving = false; });
@@ -124,7 +124,7 @@ process.on('message', (command) => {
     startedAt = performance.now();
     cpuAtStart = process.cpuUsage();
     measuring = true;
-    if (site) setTimeout(() => {
+    if (village) setTimeout(() => {
       simulation.collapse(1);
       fellAt = recorded / 4;
     }, FALLS_AFTER_MS);
@@ -140,9 +140,21 @@ process.on('message', (command) => {
         duringSnapshot: records[i + 3] === 1,
       });
     }
-    process.send!({ ticks, heapMb, cpu, fellAt } satisfies ShardReport, () => process.exit());
+    void finish({ ticks, heapMb, cpu, fellAt });
   }
 });
+/** Says whether the gold log agrees with the gold that there is after all that happened. */
+async function finish(report: Omit<ShardReport, 'gold'>): Promise<void> {
+  let gold: GoldReport | null = null;
+  if (village) {
+    if (!await saver.finish()) throw new Error('The last snapshot failed');
+    const client = new pg.Client(process.argv[2]);
+    await client.connect();
+    gold = await reportGold(client);
+    await client.end();
+  }
+  process.send!({ ...report, gold } satisfies ShardReport, () => process.exit());
+}
 process.on('disconnect', () => process.exit());
 web.state = 'running';
 process.send!(web.port);

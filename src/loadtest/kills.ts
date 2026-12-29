@@ -35,7 +35,7 @@ import { looksFrom } from '../shared/looks.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
-import { findTown, newTally } from './life.ts';
+import { findTown, newKept, newTally } from './life.ts';
 import { Players, botName, huntingGrounds, spreadOut } from './run.ts';
 
 const TRADERS = 20;
@@ -201,7 +201,7 @@ const database = await createTestDatabase();
 const look = new pg.Client(database.url);
 const problems: string[] = [];
 const tally = newTally();
-const kept = { fixed: 0, released: 0, putIn: 0, takenOut: 0, paid: 0, stocked: 0, unstocked: 0, bought: 0, collected: 0, rented: 0, noticed: 0, rentCollected: 0, turned: 0, furnished: 0 };
+const kept = newKept();
 let rentDays = 0;
 let fullest = 0;
 let mended = 0;

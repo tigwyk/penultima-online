@@ -242,11 +242,11 @@ export class Inventory {
     this.other = this.addWindow('Person', () => this.toggle(this.other));
     this.other.content.className = 'other';
     this.other.content.append(this.otherFigure, this.otherName);
-    this.other.moveTo(334, 12);
+    this.other.openAt(334, 12);
     this.other.element.hidden = true;
     this.skills = this.addWindow('Skills', () => this.toggle(this.skills));
     this.fillSkills();
-    this.skills.moveTo(334, 12); // beside the things to try
+    this.skills.openAt(334, 12); // beside the things to try
     this.skills.element.hidden = true;
     const steps = this.addWindow('Things to try', () => this.firstSteps.close());
     steps.moveTo(12, 12);
@@ -273,6 +273,7 @@ export class Inventory {
     }
     // Or the button would keep the keyboard, and Enter would press it again instead of opening the chat.
     panels.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
+    if (window.innerWidth <= 600) this.pack.element.hidden = this.worn.element.hidden = true; // they would cover the whole world
     this.trade = new TradeWindow(this.root, send, signal);
     this.houses = new HouseWindows(this.root, ground, send, signal);
     this.vendor = new VendorWindow(this.root, ground, () => [...this.items.values()].flatMap(({ item }) => (item.place.in === 'pack' && !this.isOffered(item.id) ? [item] : [])), send, signal);
@@ -443,7 +444,7 @@ export class Inventory {
       });
       if (!corpse && !holds && id !== BANK_BOX) bag.element.classList.add('bag');
       const step = this.bags.size % 6;
-      bag.moveTo(300 + step * 28, 130 + step * 28);
+      bag.openAt(300 + step * 28, 130 + step * 28);
       this.bags.set(id, bag);
       if (corpse) {
         const all = document.createElement('button');

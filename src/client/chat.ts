@@ -58,6 +58,10 @@ export class Chat {
       this.close();
       if (text) this.say(text);
     }, { signal });
+    // A phone has no Enter key until there is something to type in.
+    this.log.addEventListener('click', (event) => {
+      if ((event as PointerEvent).pointerType === 'touch') this.open();
+    }, { signal });
     this.showMuted([]);
     $('#show-muted').addEventListener('click', () => this.openDialog(this.muted), { signal });
     for (const dialog of [this.muted, this.report]) dialog.addEventListener('close', () => this.onTyping(false), { signal });

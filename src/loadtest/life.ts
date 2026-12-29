@@ -65,6 +65,8 @@ export interface Work {
   site?: Site;
   /** In a house of its own or of a friend, it does nothing but put helms and gold into the bag there, take them out, and fix and release what lies there. The owner also sells them at the vendor there, and the friend buys them. */
   keeper?: Kept;
+  /** How many times slower than usual keepers and builders are, who otherwise do far more in a second than any player. */
+  slower?: number;
   /** It does nothing but write repair contracts and repair worn swords with them at the anvil. */
   mender?: boolean;
   /** With a house that will collapse, it waits for that and then takes what it can from there. */
@@ -72,6 +74,8 @@ export interface Work {
   /** Where it begins, as if it had just come there. */
   start?: 'home' | 'smithy' | 'shop' | 'bank';
 }
+
+export const newKept = (): Kept => ({ fixed: 0, released: 0, putIn: 0, takenOut: 0, paid: 0, stocked: 0, unstocked: 0, bought: 0, collected: 0, rented: 0, noticed: 0, rentCollected: 0, turned: 0, furnished: 0 });
 
 /** What all keepers together did. */
 export interface Kept {
@@ -100,13 +104,15 @@ export interface Place {
   route: Int32Array;
 }
 
-const places = new Map<number, Place>();
+const places = new WeakMap<WorldMap, Map<number, Place>>();
 
-/** The way to a tile, worked out once for all bots. There is only one map. */
+/** The way to a tile, worked out once for all bots. */
 export function placeAt(map: WorldMap, tile: Point): Place {
   const key = tile.y * map.size + tile.x;
-  let place = places.get(key);
-  if (!place) places.set(key, place = { tile, route: distancesTo(map, map.size, tile) });
+  let known = places.get(map);
+  if (!known) places.set(map, known = new Map());
+  let place = known.get(key);
+  if (!place) known.set(key, place = { tile, route: distancesTo(map, map.size, tile) });
   return place;
 }
 
@@ -168,6 +174,7 @@ export class Life {
   private id = 0;
   private readonly items = new Map<number, ItemView>();
   private load = { weight: 0, limit: 1 };
+  private untilDrop = 0;
   private wait = Math.random() * 2_000;
   /** How long it still stands where it is. */
   private still = 0;
@@ -196,6 +203,7 @@ export class Life {
   private readonly keeper: Work['keeper'];
   private readonly looter: Work['looter'];
   private readonly mender: boolean;
+  private readonly slower: number;
   private hasFallen = false;
   /** Its own house or that of its friend. */
   private lodging: number | null = null;
@@ -208,7 +216,7 @@ export class Life {
   readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, site, keeper, looter, mender = false, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, site, keeper, looter, mender = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -222,11 +230,31 @@ export class Life {
     this.keeper = keeper;
     this.looter = looter;
     this.mender = mender;
+    this.slower = slower;
     this.at = start;
     this.role = role;
     this.favourite = favourite;
     this.sight = sightOf(map);
     if (!partner && !site && !keeper && !looter && !mender && role === 'worker') this.dig = this.findDig(name);
+  }
+
+  /** Whether furniture is in the way there. */
+  isFurnished(tile: Point): boolean {
+    for (const item of this.items.values()) if (item.fixed && kindOf(item).furniture && item.place.in === 'ground' && item.place.x === tile.x && item.place.y === tile.y) return true;
+    return false;
+  }
+
+  get isOverloaded(): boolean {
+    return this.load.weight > this.load.limit;
+  }
+
+  /** Drops something now and then, until it can walk. */
+  unload(delta: number, tile: Point): void {
+    this.untilDrop -= delta;
+    const item = pick(this.pack);
+    if (this.untilDrop > 0 || !item) return;
+    this.untilDrop = 500;
+    this.move(item, { in: 'ground', x: tile.x, y: tile.y }, 'dropped');
   }
 
   get standing(): boolean {
@@ -244,7 +272,7 @@ export class Life {
     this.chase = null;
     if (this.health === 0) this.seekLife(tile);
     else if (this.site) {
-      this.pause(20, 400);
+      this.pause(20 * this.slower, 400 * this.slower);
       const { x, y, design, door } = this.site;
       const deed = this.pack.find(({ kind }) => kind in DEEDS);
       if (this.house) this.send({ type: 'demolish' });
@@ -502,7 +530,7 @@ export class Life {
   }
 
   private keep(tile: Point): void {
-    this.pause(20, 100);
+    this.pause(20 * this.slower, 100 * this.slower);
     const pick = <T>(from: readonly T[]) => from[Math.floor(Math.random() * from.length)];
     const all = [...this.items.values()];
     const floor = all.filter(({ place }) => place.in === 'ground' && canReach(this.map, tile, place));

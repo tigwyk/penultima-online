@@ -30,6 +30,11 @@ export interface ItemRecord {
   banked?: boolean;
   /** Set while it is fixed on the ground in a house. */
   fixed?: Access | null;
+  vendor?: number | null;
+  /** Only for what a vendor sells. */
+  price?: number | null;
+  /** Whether the price is that of one piece. */
+  each?: boolean;
 }
 
 export interface CorpseRecord extends Corpse {
@@ -48,7 +53,7 @@ export type Make = Pick<ItemView, 'maker' | 'material'>;
 /** Why gold came to be or ceased to exist, and who did it, if anyone. */
 export interface Cause {
   who: number | null;
-  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot' | 'deleted' | 'lesson' | 'upkeep';
+  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot' | 'deleted' | 'lesson' | 'upkeep' | 'fee';
 }
 
 /** Gold that came to be, or ceased to exist when the amount is negative. */
@@ -81,6 +86,7 @@ export class Items {
   /** What is in bank boxes, apart from the rest, so that it weighs nothing and does not go into a corpse. */
   private readonly byBank = new Map<number, Contents>();
   private readonly byBag = new Map<number, Contents>();
+  private readonly byVendor = new Map<number, Contents>();
   /** Those on the ground that are not fixed, by how long they may lie there, the first to vanish first. New ones go last. */
   private readonly aging = new Map<number, Set<Item>>();
   /** Those that differ from what `takeChanges` last returned, including removed ones. */
@@ -133,6 +139,16 @@ export class Items {
 
   inBag(bag: number): ReadonlySet<Item> {
     return this.byBag.get(bag)?.items ?? NOTHING;
+  }
+
+  /** The goods and gold of a vendor. */
+  withVendor(vendor: number): ReadonlySet<Item> {
+    return this.byVendor.get(vendor)?.items ?? NOTHING;
+  }
+
+  /** The ids of all vendors that have something. */
+  get vendors(): Iterable<number> {
+    return this.byVendor.keys();
   }
 
   /** The weight of everything a character wears and carries. */
@@ -391,6 +407,7 @@ export class Items {
 
   private contentsOf(place: Exclude<Place, { in: 'ground' }>): [Map<number, Contents>, number] {
     if (place.in === 'bag') return [this.byBag, place.bag];
+    if (place.in === 'vendor') return [this.byVendor, place.vendor];
     return [place.in === 'bank' ? this.byBank : this.byOwner, place.owner];
   }
 
@@ -417,8 +434,9 @@ function tileKey({ x, y }: Point): number {
   return y * 2 ** 20 + x;
 }
 
-function placeOf({ owner, bag, slot, x, y, z, banked }: ItemRecord): Place {
+function placeOf({ owner, bag, slot, x, y, z, banked, vendor, price, each }: ItemRecord): Place {
   if (bag !== null) return { in: 'bag', bag, x, y };
+  if (vendor) return { in: 'vendor', vendor, price: price ?? null, each: each ?? false };
   if (owner === null) return { in: 'ground', x, y, z };
   if (banked) return { in: 'bank', owner, x, y };
   return slot === null ? { in: 'pack', owner, x, y } : { in: 'worn', owner, slot };
@@ -434,7 +452,7 @@ function record({ id, kind, amount, place, expires, maker, material, durability,
   return {
     id, kind, amount, expires, maker: maker ?? null, material: material ?? null,
     durability: durability ?? null, maximum: maximum ?? null, corpse: corpse ?? null,
-    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null,
+    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null, vendor: null, price: null, each: false,
     ...withoutKind(place),
   };
 }

@@ -9,8 +9,8 @@ import {
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
-import { DEEDS, type HouseView } from '../shared/houses.ts';
-import type { ClientMessage } from '../shared/protocol.ts';
+import { DEEDS, type HouseView, type Vendor } from '../shared/houses.ts';
+import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { LOTS, SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import {
   ATTRIBUTES, ATTRIBUTE_CAP, LESSON_MOST, LOCKS, SKILLS, SKILL_CAP, maxHealth, maxStamina, noSkills, titleOf, total, type Attribute, type Lock, type Sheet, type Skill,
@@ -21,7 +21,9 @@ import { HouseWindows, type HouseGround } from './house-windows.ts';
 import { FirstSteps } from './first-steps.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
+import { ShopRow } from './shop-row.ts';
 import { TradeWindow, type TradeView } from './trade-window.ts';
+import { VendorWindow, type VendorGround } from './vendor-window.ts';
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
@@ -43,7 +45,7 @@ export type Resident = 'shopkeeper' | 'healer' | 'banker' | 'forester';
 type Goal = Destination | { in: 'offer'; person?: Person };
 
 /** What the windows need from the world behind them. Places on the screen are in CSS pixels. */
-export interface Ground extends HouseGround {
+export interface Ground extends HouseGround, VendorGround {
   itemAt(screen: Point): ItemView | null;
   /** The nearest tile of the map. */
   tileAt(screen: Point): Point;
@@ -63,6 +65,10 @@ export interface Ground extends HouseGround {
   /** The one drawn at a point, if close enough to speak to. */
   residentUnder(screen: Point): Resident | null;
   residentAtHand(who: Resident): boolean;
+  /** The vendor drawn at a point, if it is within reach. */
+  vendorUnder(screen: Point): Vendor | null;
+  /** The nearest one. */
+  vendorAtHand(): Vendor | null;
   personUnder(screen: Point): Person | null;
   /** The same, however far away. */
   personInView(screen: Point): Person | null;
@@ -129,6 +135,7 @@ function figureCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
+type Ledger = Extract<ServerMessage, { type: 'ledger' }>;
 /** What a menu offers. */
 type Choices = [text: string, act: () => void][];
 const FOR_WHOM: Record<Access, string> = { owner: 'only for you', friends: 'for friends', everyone: 'for everyone' };
@@ -187,7 +194,7 @@ export class Inventory {
   private readonly saleList = document.createElement('ul');
   private readonly noSales = document.createElement('p');
   /** Whom a button was pressed on that is not yet let go. */
-  private hailing: Resident | null = null;
+  private hailing: Resident | Vendor | null = null;
   private readonly values = document.createElement('dl');
   /** One for each skill, attribute and other number, by its key. */
   private readonly rows = new Map<string, SheetRow>();
@@ -209,6 +216,7 @@ export class Inventory {
   private splitting: { item: ItemView; to: Goal } | null = null;
   private readonly trade: TradeWindow;
   readonly houses: HouseWindows;
+  private readonly vendor: VendorWindow;
   /** To be offered once the person it was dropped on agrees to trade. */
   private gift: { item: number; amount: number; person: number } | null = null;
   /** What can be done with a person who was clicked with the right button. */
@@ -264,6 +272,7 @@ export class Inventory {
     panels.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
     this.trade = new TradeWindow(this.root, send, signal);
     this.houses = new HouseWindows(this.root, ground, send, signal);
+    this.vendor = new VendorWindow(this.root, ground, () => [...this.items.values()].flatMap(({ item }) => (item.place.in === 'pack' && !this.isOffered(item.id) ? [item] : [])), send, signal);
     this.menu.className = 'menu';
     this.menu.hidden = true;
     this.root.append(this.menu);
@@ -289,7 +298,7 @@ export class Inventory {
         return;
       }
       const sign = event.button === 0 && this.signAtHand(at(event));
-      const resident = event.button === 0 && ground.residentUnder(at(event));
+      const resident = event.button === 0 && (ground.residentUnder(at(event)) ?? ground.vendorUnder(at(event)));
       const item = event.button === 0 && ground.itemAt(at(event));
       if (event.button === 0 && ground.monsterUnder(at(event))) {
         ground.setDragging(true); // or the first of two clicks would walk away
@@ -309,6 +318,7 @@ export class Inventory {
     canvas.addEventListener('click', () => {
       if (this.hailing === 'shopkeeper') this.openShop();
       else if (this.hailing === 'banker') this.send({ type: 'open', id: BANK_BOX });
+      else if (this.hailing && typeof this.hailing !== 'string') this.send({ type: 'open', id: -this.hailing.id });
       else if (this.hailing) this.send({ type: this.hailing });
       this.hailing = null;
     }, { signal });
@@ -353,6 +363,12 @@ export class Inventory {
   /** Shows an item as it is now, wherever that is in these windows. */
   show(item: ItemView): void {
     const { place } = item;
+    if (place.in === 'vendor') {
+      if (this.items.has(item.id)) this.remove(item.id);
+      this.vendor.show(item);
+      return;
+    }
+    this.vendor.remove(item.id);
     const parent = this.parentOf(item);
     if (!parent) {
       this.remove(item.id); // news from a bag that was just closed
@@ -389,6 +405,7 @@ export class Inventory {
 
   /** Forgets an item, if it was in one of the windows. */
   remove(id: number): void {
+    this.vendor.remove(id);
     const button = this.items.get(id)?.button;
     if (!button) return;
     this.items.delete(id);
@@ -408,6 +425,10 @@ export class Inventory {
 
   /** Shows the inside of a bag, of a corpse or of the bank box. */
   opened(id: number, items: ItemView[], corpse?: Corpse): void {
+    if (id < 0) {
+      this.vendor.open(-id, items);
+      return;
+    }
     this.forgetInside(id);
     let bag = this.bags.get(id);
     if (!bag) {
@@ -435,6 +456,7 @@ export class Inventory {
   }
 
   closed(id: number): void {
+    if (id < 0) this.vendor.closed(-id);
     const bag = this.bags.get(id);
     if (!bag) return;
     if (!bag.element.querySelector('.item')) this.emptied.add(id);
@@ -442,6 +464,10 @@ export class Inventory {
     this.bags.delete(id);
     bag.element.remove();
     this.tip.hidden = true;
+  }
+
+  showLedger(ledger: Ledger): void {
+    this.vendor.showLedger(ledger);
   }
 
   showLoad(weight: number, limit: number): void {
@@ -479,6 +505,7 @@ export class Inventory {
   hover(): void {
     const { pointer } = this;
     this.houses.update();
+    this.vendor.update();
     const item = pointer && !this.drag && pointer.target === this.canvas
       ? this.ground.itemAt(pointer.at) : null;
     if (this.station && this.station !== 'anywhere' && !this.ground.workplaceAtHand(this.station)) this.closeCraft();
@@ -486,10 +513,11 @@ export class Inventory {
     const monster = pointer?.target === this.canvas && !this.drag && this.ground.monsterUnder(pointer.at);
     const free = pointer?.target === this.canvas && !item && !monster;
     const resident = free && this.ground.residentUnder(pointer.at);
+    const vendor = free && !resident && this.ground.vendorUnder(pointer.at);
     const station = free && this.stationUnder(pointer.at);
-    const person = free && !this.drag && !resident && !station && this.ground.personUnder(pointer.at);
-    const seen = person || (free && !this.drag && !resident && !station && this.ground.personInView(pointer.at));
-    const sign = free && !this.drag && !resident && !seen && this.ground.signUnder(pointer.at);
+    const person = free && !this.drag && !resident && !vendor && !station && this.ground.personUnder(pointer.at);
+    const seen = person || (free && !this.drag && !resident && !vendor && !station && this.ground.personInView(pointer.at));
+    const sign = free && !this.drag && !resident && !vendor && !seen && this.ground.signUnder(pointer.at);
     if (pointer?.target === this.canvas) {
       this.setCursor(this.houses.planning ? cursor('aim') : this.aiming ? cursor(this.fits(this.aiming.at, pointer.at) ? USES[this.aiming.at] : 'aim')
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
@@ -498,7 +526,7 @@ export class Inventory {
         : this.ground.isGhost() ? this.wayCursor(pointer.at) // nothing else answers the dead
         : monster ? cursor(!this.shootingRange ? 'attack' : monster.away > this.shootingRange ? 'aim' : 'shoot')
         : item && this.ground.canReach(item) ? cursor(stays(item) ? 'look' : 'grab')
-        : station ? cursor(USES[station]) : resident ? cursor('shop') : person ? cursor('trade')
+        : station ? cursor(USES[station]) : resident || vendor ? cursor('shop') : person ? cursor('trade')
         : sign && this.ground.houseAtHand(sign.id) ? cursor('look')
         : this.wayCursor(pointer.at));
     }
@@ -510,6 +538,7 @@ export class Inventory {
     else if (resident === 'healer') this.showText('The healer. Click to be brought back to life.', pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);
+    else if (vendor) this.showText(`${vendor.name}, a vendor. ${vendor.idle ? 'It does not sell at the moment.' : 'Click to see what it sells.'}`, pointer!.at);
     else if (sign) this.showText(`${sign.name}, built by ${sign.builder}.${this.ground.houseAtHand(sign.id) ? ' Click to read the sign.' : ''}`, pointer!.at);
     else if (this.drag || pointer?.target === this.canvas) this.tip.hidden = true;
   }
@@ -898,6 +927,7 @@ export class Inventory {
   }
 
   private showShop(): void {
+    this.vendor.refresh();
     if (this.shop.element.hidden) return;
     const gold = this.held({ kind: 'gold' });
     this.gold.textContent = `You have ${itemLabel({ kind: 'gold', amount: gold })}`;
@@ -1243,7 +1273,7 @@ export class Inventory {
   }
 
   private press(event: KeyboardEvent): void {
-    const typing = event.target instanceof Element && event.target.closest('input, dialog');
+    const typing = event.target instanceof Element && event.target.closest('input, select, dialog');
     if (event.key === 'Escape') {
       if (!this.aiming && !this.drag && !typing && !this.houses.planning) this.send({ type: 'stop' });
       this.aiming = null;
@@ -1284,7 +1314,9 @@ export class Inventory {
         const item = chosen ?? this.ground.itemsAtHand().filter((near) => kindOf(near).bag && !this.bags.has(near.id) && this.ground.mayUse(near))
           .sort((a, b) => rank(a) - rank(b))[0];
         const house = this.ground.houseAtHand();
+        const vendor = this.ground.vendorAtHand();
         if (this.ground.isGhost() && this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
+        else if (!chosen && vendor && !this.vendor.shows(vendor.id)) this.send({ type: 'open', id: -vendor.id });
         else if (item) this.use(item, true);
         else if (station) this.openCraft(station);
         else if (this.ground.residentAtHand('shopkeeper')) this.openShop();
@@ -1292,7 +1324,7 @@ export class Inventory {
         else if (this.ground.residentAtHand('banker')) this.send({ type: 'open', id: BANK_BOX });
         else if (this.ground.residentAtHand('forester')) this.send({ type: 'forester' });
         else if (house) this.houses.open(house);
-        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the banker, the forester or the sign of a house.');
+        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the banker, the forester, a vendor or the sign of a house.');
         break;
       }
       case 'x': {
@@ -1408,73 +1440,6 @@ class CraftRow {
     this.odds.textContent = odds;
     this.odds.classList.toggle('lacking', !skilled);
     this.button.ariaDisabled = String(!enough || !skilled); // still answers, with the reason
-  }
-}
-
-/** One thing to buy or sell. What stacks has a box for how many. */
-class ShopRow {
-  readonly element = document.createElement('li');
-  readonly button = document.createElement('button');
-  private readonly title = document.createElement('p');
-  private readonly cost = document.createElement('p');
-  private readonly amount = document.createElement('input');
-  private readonly verb: 'Buy' | 'Sell';
-  private readonly stacks: boolean;
-  private priceOf = (_amount: number) => 0;
-  private lot = 1;
-  private gold = Infinity;
-
-  constructor(thing: Pick<ItemView, 'kind' | 'material'>, verb: 'Buy' | 'Sell', ground: Ground, onDeal: (amount: number) => void) {
-    this.verb = verb;
-    this.stacks = kindOf(thing).stacks === true;
-    const { amount, button } = this;
-    const text = document.createElement('div');
-    text.append(this.title, this.cost);
-    this.element.title = gearDetails(thing) ?? '';
-    button.type = 'button';
-    button.textContent = verb;
-    button.addEventListener('click', () => {
-      if (amount.reportValidity()) onDeal(amount.valueAsNumber);
-    });
-    amount.type = 'number';
-    amount.min = amount.value = '1';
-    amount.required = true;
-    amount.addEventListener('input', () => this.showCost());
-    amount.addEventListener('focus', () => ground.setTyping(true));
-    amount.addEventListener('blur', () => ground.setTyping(false));
-    amount.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.repeat) button.click();
-    });
-    this.element.append(drawItem(thing), text);
-    if (this.stacks) this.element.append(amount);
-    else button.style.gridColumn = '3 / 5';
-    this.element.append(button);
-  }
-
-  /** `gold` is what a customer has to spend, `lot` how many the price is given for. */
-  show(name: string, priceOf: (amount: number) => number, most: number, gold = Infinity, lot = 1): void {
-    const { amount } = this;
-    // Selling offers everything, until another amount is typed.
-    if (this.verb === 'Sell' && (amount.value === amount.max || !amount.max || amount.valueAsNumber > most)) {
-      amount.value = String(most);
-    }
-    amount.max = String(most);
-    this.title.textContent = name;
-    this.button.ariaLabel = `${this.verb} ${name}`;
-    amount.ariaLabel = `How many: ${name}`;
-    this.priceOf = priceOf;
-    this.lot = lot;
-    this.gold = gold;
-    this.showCost();
-  }
-
-  private showCost(): void {
-    const price = this.priceOf(this.lot);
-    const total = this.priceOf(this.amount.validity.valid ? this.amount.valueAsNumber : 1);
-    this.cost.textContent = `${price} gold`
-      + (this.stacks ? ` ${this.lot > 1 ? `for ${this.lot}` : 'each'}${total === price ? '' : `, ${total.toLocaleString('en')} gold in all`}` : '');
-    this.cost.classList.toggle('lacking', total > this.gold);
-    this.button.ariaDisabled = String(total > this.gold); // still answers, with the reason
   }
 }
 

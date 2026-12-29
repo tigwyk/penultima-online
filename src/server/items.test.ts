@@ -460,7 +460,7 @@ test('thousands of random moves lose, duplicate and misplace nothing, and every 
           : Math.max(Math.abs(item.x - x), Math.abs(item.y - y)) <= VIEW_RANGE));
       const byId = (a: unknown[], b: unknown[]) => Number(a[0]) - Number(b[0]);
       expect([...known.values()].map((v) => [
-        v.id, v.kind, v.amount, v.place.in === 'worn' ? v.place.slot : `${v.place.x} ${v.place.y}`,
+        v.id, v.kind, v.amount, v.place.in === 'worn' ? v.place.slot : 'x' in v.place && `${v.place.x} ${v.place.y}`,
       ]).sort(byId)).toEqual(visible.map((v) => [
         v.id, v.kind, v.amount, v.slot ?? `${v.x} ${v.y}`,
       ]).sort(byId));

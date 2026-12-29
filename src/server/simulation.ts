@@ -12,7 +12,7 @@ import {
   BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
   type Destination, type ItemKind, type ItemView, type Offer, type Place, type Worn,
 } from '../shared/items.ts';
-import { looksFrom, type Looks } from '../shared/looks.ts';
+import { looksFrom, randomLooks, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, strideOf } from '../shared/monsters.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
@@ -20,7 +20,10 @@ import { attempt, learn, lesson, maxHealth, noLocks, noSkills, titleOf, type Att
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
-import { DEEDS, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, NEGLECT_MS, UPKEEP, WEEK_MS, areaOf, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, ringOf, weeksToPay, whyNotBuild, yardOf, type House, type HouseView } from '../shared/houses.ts';
+import {
+  DAY_MS, DEEDS, FEE, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, NEGLECT_MS, UPKEEP, VENDORS, VENDOR_ITEMS, VENDOR_STAYS_MS, WEEK_MS, areaOf, costOf, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, ringOf, weeksToPay, whyNotBuild, yardOf,
+  type House, type HouseView, type Sale, type Vendor,
+} from '../shared/houses.ts';
 import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
@@ -93,6 +96,17 @@ export interface HouseRecord extends House {
   friends?: number[];
   /** World time until which its upkeep is paid. */
   paid: number;
+  vendors?: VendorRecord[];
+  /** The names of vendors that left while no character of its owner was in the world. */
+  departed?: string[];
+}
+
+/** A vendor as it is saved, with its house. Its goods and gold are items. */
+export interface VendorRecord extends Vendor {
+  /** World time until which its fee is paid. */
+  paid: number;
+  /** Since its owner last looked. */
+  sales: Sale[];
 }
 
 /** The whole world, as loaded when the server starts. */
@@ -123,6 +137,7 @@ type Job = { target: Point } & (
   | { type: 'craft'; kind: Craftable; material?: Material }
 );
 
+type VendorCommand = ClientMessage & { type: 'hire' | 'dress' | 'dismiss' | 'stock' | 'unstock' | 'leaveGold' | 'collectGold' | 'purchase' };
 type TradeCommand = ClientMessage & { type: 'trade' | 'offer' | 'accept' | 'cancel' };
 
 /**
@@ -147,6 +162,7 @@ interface Side {
 
 type Command =
   | TradeCommand
+  | VendorCommand
   | { type: 'step'; direction: Direction; run: boolean }
   | { type: 'move'; id: number; amount: number; to: Destination }
   | { type: 'open'; id: number }
@@ -197,7 +213,7 @@ export interface Character extends Sheet {
   speechUntil: number;
   /** When a lingering character vanishes; null while a player controls it. */
   lingerUntil: number | null;
-  /** The bags whose contents the player is told about, and `BANK_BOX` while its own is open. */
+  /** The bags whose contents the player is told about, vendors by their ids below 0, and `BANK_BOX` while its own is open. */
   open: Set<number>;
   /** What it is doing; the next attempt succeeds or fails at `due`. */
   work: { job: Job; due: number; tool?: Worn[number] } | null;
@@ -281,13 +297,14 @@ export class Simulation {
   private readonly random: () => number;
   private readonly map: Land<Ground, HouseRecord>;
   private lastHouse = 0;
+  private lastVendor = 0;
   /** The ids of houses that were built, changed or taken down since the last call of `takeChanges`. */
   private readonly rebuilt = new Set<number>();
   private readonly items: Items;
   private readonly resources: Resources;
   private readonly monsters: Monsters;
   private readonly sight: Terrain;
-  /** Who has each bag open: the same as every `Character.open`, seen from the other side. */
+  /** Who has each bag open, or each vendor, by its id below 0: the same as every `Character.open`, seen from the other side. */
   private readonly watching = new Map<number, Set<Character>>();
   /** Add to the clock given to `tick` to get world time. */
   private timeOffset: number;
@@ -310,7 +327,9 @@ export class Simulation {
       if (!this.map.isClear(ringOf(house))) throw new Error(`The map has something where the house "${house.name}" of ${house.builder} stands, at (${house.x}, ${house.y})`);
       this.map.put(house);
       this.lastHouse = Math.max(this.lastHouse, house.id);
+      for (const { id } of house.vendors ?? []) this.lastVendor = Math.max(this.lastVendor, id);
     }
+    for (const id of this.items.vendors) if (!this.vendor(id)) throw new Error(`Items are with vendor ${id}, who does not exist`);
     this.sight = sightOf(this.map);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.roster.set(rest.name.toLowerCase(), {
@@ -371,6 +390,7 @@ export class Simulation {
     if (!house) return;
     this.rebuilt.add(id);
     for (const item of this.lyingIn(house)) if (!item.corpse) this.items.fix(item, null, this.time);
+    for (const vendor of house.vendors ?? []) this.unload(vendor);
     this.monsters.remap(areaOf(house));
     for (const character of this.present.values()) this.send(character, { type: 'houseGone', id, ...(collapsed && { collapsed }) });
   }
@@ -509,17 +529,232 @@ export class Simulation {
 
   /** Says whose it is and who its friends are only to its owner. */
   private viewHouse(house: HouseRecord, character: Character): HouseView {
-    const { account: _, friends = [], paid, ...view } = house;
+    const { account: _, friends = [], paid, vendors = [], departed: __, ...view } = house;
     const standing = this.standing(house, character);
-    return { ...view, left: paid - this.time, ...standing, ...(standing.yours && { friends: friends.flatMap((id) => [...this.roster.values()].find((one) => one.id === id)?.name ?? []) }) };
+    return {
+      ...view, left: paid - this.time, ...standing, ...(vendors.length > 0 && { vendors: vendors.map(({ paid: ___, sales: ____, ...vendor }) => vendor) }),
+      ...(standing.yours && { friends: friends.flatMap((id) => [...this.roster.values()].find((one) => one.id === id)?.name ?? []) }),
+    };
   }
 
   private demolish(character: Character): Refusal | null {
     const house = this.houseAtHand(character);
     if (typeof house === 'string') return house;
+    if (house.vendors?.length) return 'vendors';
     this.tearDown(house.id);
     for (const { kind, amount } of HOUSE_NEEDS[house.size]) this.give(character, kind, amount / 2);
     return null;
+  }
+
+  private vendor(id: number): { house: HouseRecord; vendor: VendorRecord } | null {
+    for (const house of this.map.houses.values()) {
+      const vendor = house.vendors?.find((one) => one.id === id);
+      if (vendor) return { house, vendor };
+    }
+    return null;
+  }
+
+  /** Changes a vendor. Only what others can see of it is worth telling everyone. */
+  private setVendor(id: number, change: Partial<VendorRecord>, isSeen: boolean): void {
+    const { house } = this.vendor(id)!;
+    const changed = { ...house, vendors: house.vendors!.map((one) => (one.id === id ? { ...one, ...change } : one)) };
+    if (isSeen) this.setHouse(changed);
+    else {
+      this.map.put(changed);
+      this.rebuilt.add(house.id);
+    }
+    this.tellLedger(id);
+  }
+
+  /** Tells the owner of a vendor, while it is open, what nobody else may know. */
+  private tellLedger(id: number): void {
+    const { house, vendor } = this.vendor(id)!;
+    for (const viewer of this.watching.get(-id) ?? []) {
+      if (this.standing(house, viewer).yours) this.send(viewer, { type: 'ledger', id, left: vendor.paid - this.time, sales: vendor.sales });
+    }
+  }
+
+  /** All commands to vendors. Returns why nothing happened. */
+  private deal(character: Character, command: VendorCommand): Refusal | null {
+    if (command.type === 'hire') return this.hire(character);
+    if (command.type === 'purchase') return this.buyFrom(character, command);
+    const item = 'item' in command ? this.items.get(command.item) : undefined;
+    const id = command.type === 'unstock' ? (item?.place.in === 'vendor' ? item.place.vendor : 0) : command.id;
+    const found = this.vendor(id);
+    if (!found) return 'gone';
+    if (!character.open.has(-id)) return 'far';
+    if (!this.standing(found.house, character).yours) return 'forbidden';
+    switch (command.type) {
+      case 'dress':
+        this.setVendor(id, { name: command.name, looks: command.looks }, true);
+        return null;
+      case 'dismiss':
+        if (this.items.withVendor(id).size > 0) return 'stocked';
+        this.discharge(id);
+        return null;
+      case 'stock':
+        return this.stock(character, id, item, command);
+      case 'unstock':
+        if (command.amount > item!.amount) return 'gone';
+        if (!this.hasRoom(character, item!, command.amount, 0)) return 'full';
+        this.pocket(character, item!, command.amount);
+        return null;
+      case 'leaveGold': {
+        const purse = this.stacksOf(character, 'gold');
+        if (sumOf(purse) < command.amount) return 'poor';
+        this.payInto(id, purse, command.amount);
+        this.sendLoad(character);
+        return null;
+      }
+      case 'collectGold': {
+        let left = command.amount;
+        for (const stack of this.tillOf(id)) {
+          const amount = Math.min(left, stack.amount);
+          if (amount === 0) break;
+          if (!this.hasRoom(character, stack, amount, 0)) return 'full';
+          this.pocket(character, stack, amount);
+          left -= amount;
+        }
+        this.sendLoad(character); // also when there was none
+        return null;
+      }
+    }
+  }
+
+  /** The gold of a vendor. */
+  private tillOf(vendor: number): Item[] {
+    return [...this.items.withVendor(vendor)].filter(({ kind }) => kind === 'gold');
+  }
+
+  private hire(character: Character): Refusal | null {
+    const house = this.map.houseAt(character.tile);
+    if (!house || !this.standing(house, character).yours) return 'outside';
+    const { vendors = [] } = house;
+    if (vendors.length >= VENDORS[house.size]) return 'vendorsFull';
+    const { x, y } = character.tile;
+    if (vendors.some((other) => other.x === x && other.y === y)) return 'occupied';
+    this.setHouse({
+      ...house,
+      vendors: [...vendors, { id: ++this.lastVendor, name: 'Vendor', looks: randomLooks(this.random), direction: character.direction, x, y, idle: false, paid: this.time + DAY_MS, sales: [] }],
+    });
+    return null;
+  }
+
+  /** Takes something new for sale, or changes the price of what is there. */
+  private stock(character: Character, id: number, item: Item | undefined, { amount, price, each }: VendorCommand & { type: 'stock' }): Refusal | null {
+    const isThere = item?.place.in === 'vendor' && item.place.vendor === id;
+    if (!item || amount > item.amount || !(isThere || (this.carries(character, item) && this.sees(character, item.place)))) return 'gone';
+    if (item.kind === 'gold') return 'unwanted';
+    if (item.place.in === 'worn') return 'takeoff';
+    if (this.isLocked(character, item)) return 'locked';
+    if (this.items.inBag(item.id).size > 0) return 'filled';
+    const goods = [...this.items.withVendor(id)].filter(({ kind }) => kind !== 'gold');
+    const alike = each ? goods.filter(({ place }) => place.in === 'vendor' && place.each && place.price === price) : [];
+    const joins = alike.some((other) => other !== item && hasRoomFor(other, item, amount));
+    if (!joins && goods.length >= VENDOR_ITEMS && (!isThere || isPart(item, amount))) return 'vendorFull';
+    this.settle(item, amount, { in: 'vendor', vendor: id, price, each }, alike);
+    this.closeLost(character); // the bag, if it was one
+    this.sendLoad(character);
+    return null;
+  }
+
+  /** Gold and goods change hands together, for the price the buyer saw, or this returns why neither does. */
+  private buyFrom(character: Character, { item: id, amount, price, each }: VendorCommand & { type: 'purchase' }): Refusal | null {
+    const item = this.items.get(id);
+    if (item?.place.in !== 'vendor' || item.place.price === null) return 'sold';
+    const { place } = item;
+    if (!character.open.has(-place.vendor)) return 'far';
+    const { vendor } = this.vendor(place.vendor)!;
+    if (vendor.idle) return 'idle';
+    if (place.price !== price || place.each !== each || (!each && amount !== item.amount)) return 'repriced';
+    if (amount > item.amount) return 'sold';
+    const gold = costOf({ price, each }, amount);
+    const reason = this.whyNotPay(character, gold, item, amount);
+    if (reason) return reason;
+    const { kind, material } = item;
+    this.payInto(vendor.id, this.stacksOf(character, 'gold'), gold);
+    this.pocket(character, item, amount);
+    this.send(character, { type: 'bought', kind, material, amount, gold });
+    const before = vendor.sales.find((sale) => sale.kind === kind && sale.material === material);
+    const sale = { kind, ...(material && { material }), amount: amount + (before?.amount ?? 0), gold: gold + (before?.gold ?? 0) };
+    this.setVendor(vendor.id, { sales: [...vendor.sales.filter((other) => other !== before), sale] }, false);
+    return null;
+  }
+
+  /** Moves gold from a backpack, which must hold enough, to a vendor. */
+  private payInto(vendor: number, purse: Item[], amount: number): void {
+    let left = amount;
+    for (const stack of purse) {
+      const part = Math.min(left, stack.amount);
+      if (part > 0) this.settle(stack, part, { in: 'vendor', vendor, price: null, each: false }, this.tillOf(vendor));
+      left -= part;
+    }
+  }
+
+  /** Moves some or all of an item into a backpack that has room for it. */
+  private pocket(character: Character, item: Item, amount: number): void {
+    const pack: Container = { in: 'pack', owner: character.id };
+    this.settle(item, amount, this.spotIn(pack), this.contentsOf(pack));
+    this.sendLoad(character);
+  }
+
+  /** Moves some or all of an item to a place, or onto one of these stacks there if it has room. */
+  private settle(item: Item, amount: number, to: Place, stacks: Item[]): void {
+    const stack = stacks.find((other) => other !== item && hasRoomFor(other, item, amount));
+    if (stack) this.items.merge(item, amount, stack, this.time);
+    else this.items.move(item, amount, to, this.time);
+  }
+
+  /** Takes the fee of every day that has begun, as far as the gold goes. Whoever cannot pay does not sell, and leaves in the end. */
+  private takeFees(): void {
+    for (const { vendors = [] } of [...this.map.houses.values()]) {
+      for (const { id, idle, ...vendor } of vendors) {
+        if (vendor.paid > this.time) continue;
+        let { paid } = vendor;
+        while (paid <= this.time && sumOf(this.tillOf(id)) >= FEE) {
+          let left = FEE;
+          for (const stack of this.tillOf(id)) {
+            const part = Math.min(left, stack.amount);
+            if (part > 0) this.items.take(stack, part, this.time, { who: null, reason: 'fee' });
+            left -= part;
+          }
+          paid += DAY_MS;
+        }
+        const isIdle = paid <= this.time;
+        if (this.time >= paid + VENDOR_STAYS_MS) this.leaveUnpaid(id);
+        else if (paid !== vendor.paid || isIdle !== idle) this.setVendor(id, { paid, idle: isIdle }, isIdle !== idle);
+      }
+    }
+  }
+
+  /** What a vendor had lies where it stood for an hour. Its owner is told, now or on the next arrival. */
+  private leaveUnpaid(id: number): void {
+    const { house, vendor } = this.vendor(id)!;
+    this.unload(vendor);
+    this.discharge(id);
+    const owners = [...this.present.values()].filter(({ account, lingerUntil }) => account !== null && account === house.account && lingerUntil === null);
+    for (const owner of owners) this.send(owner, { type: 'vendorsLeft', names: [vendor.name] });
+    if (owners.length === 0) this.map.put({ ...this.map.houses.get(house.id)!, departed: [...house.departed ?? [], vendor.name] });
+  }
+
+  /** Makes a vendor vanish who has nothing. */
+  private discharge(id: number): void {
+    this.closeForAll(-id);
+    const { house } = this.vendor(id)!;
+    this.setHouse({ ...house, vendors: house.vendors!.filter((one) => one.id !== id) });
+  }
+
+  private unload({ id, x, y }: VendorRecord): void {
+    this.closeForAll(-id);
+    for (const item of [...this.items.withVendor(id)]) this.items.move(item, item.amount, { in: 'ground', x, y, z: 0 }, this.time);
+  }
+
+  private tellDeparted(character: Character): void {
+    const house = character.account === null ? null : this.houseOf(character.account);
+    if (!house?.departed?.length) return;
+    this.send(character, { type: 'vendorsLeft', names: house.departed });
+    this.map.put({ ...house, departed: [] });
+    this.rebuilt.add(house.id);
   }
 
   /** Moves someone from inside a house to its doorstep. Everyone who sees it is shown the jump, not a walk through the wall. */
@@ -794,8 +1029,8 @@ export class Simulation {
     this.queueAction(id, command);
   }
 
-  /** Queues anything that has to do with fighting, dying, healing and houses. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' }): void {
+  /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -961,6 +1196,7 @@ export class Simulation {
       }
     }
     this.collapseNeglected();
+    this.takeFees();
     this.shutOut();
     this.stirWolves();
     this.monsters.tick();
@@ -1023,6 +1259,9 @@ export class Simulation {
             : command.type === 'house' ? this.changeHouse(character, command) : command.type === 'evict' ? this.evict(character, command)
             : command.type === 'upkeep' ? this.payUpkeep(character, command)
             : command.type === 'fix' ? this.fix(character, command) : this.demolish(character);
+          if (reason) this.refuse(character, reason);
+        } else if (isForVendor(command)) {
+          const reason = this.deal(character, command);
           if (reason) this.refuse(character, reason);
         } else if (command.type === 'trade') this.askTrade(character, command.id);
         else if (command.type === 'offer') this.offer(character, command.id, command.amount);
@@ -1657,16 +1896,21 @@ export class Simulation {
   private purchase(character: Character, { kind, amount }: Command & { type: 'buy' }): Refusal | null {
     if (!this.atShop(character)) return 'far';
     const price = priceOf(kind, amount);
-    const purse = this.stacksOf(character, 'gold');
-    const gold = purse.reduce((sum, stack) => sum + stack.amount, 0);
-    if (gold < price) return 'poor';
-    let left = price;
-    const emptied = purse.filter((stack) => (left -= stack.amount) >= 0).length;
-    if (!this.hasRoom(character, kind, amount, emptied)) return 'full';
+    const reason = this.whyNotPay(character, price, { kind }, amount);
+    if (reason) return reason;
     this.spend(character, { kind: 'gold', amount: price }, { who: character.id, reason: 'purchase' });
     this.give(character, kind, amount);
     this.send(character, { type: 'bought', kind, amount, gold: price });
     return null;
+  }
+
+  /** Whether someone has the gold for something, and room for it once that gold is gone. */
+  private whyNotPay(character: Character, price: number, thing: Pick<ItemView, 'kind' | 'material'>, amount: number): Refusal | null {
+    const purse = this.stacksOf(character, 'gold');
+    if (sumOf(purse) < price) return 'poor';
+    let left = price;
+    const emptied = purse.filter((stack) => (left -= stack.amount) >= 0).length;
+    return this.hasRoom(character, thing, amount, emptied) ? null : 'full';
   }
 
   private sale(character: Character, { id, amount }: Command & { type: 'sell' }): Refusal | null {
@@ -1678,7 +1922,7 @@ export class Simulation {
     if (offer === null) return 'unwanted';
     if (this.isLocked(character, item)) return 'locked';
     const gold = offer * amount;
-    if (!this.hasRoom(character, 'gold', gold, isPart(item, amount) ? 0 : 1)) return 'full';
+    if (!this.hasRoom(character, { kind: 'gold' }, gold, isPart(item, amount) ? 0 : 1)) return 'full';
     this.items.take(item, amount, this.time);
     this.give(character, 'gold', gold, {}, { who: character.id, reason: 'sale' });
     this.send(character, { type: 'sold', kind: item.kind, material: item.material, amount, gold });
@@ -1712,9 +1956,9 @@ export class Simulation {
   }
 
   /** Whether `give` would find room in the backpack, once so many items have left it. */
-  private hasRoom(character: Character, kind: ItemKind, amount: number, leaving: number): boolean {
+  private hasRoom(character: Character, thing: Pick<ItemView, 'kind' | 'material'>, amount: number, leaving: number): boolean {
     const contents = this.contentsOf({ in: 'pack', owner: character.id });
-    return amount <= MAX_STACK && (contents.length - leaving < MAX_ITEMS || contents.some((item) => hasRoomFor(item, { kind }, amount)));
+    return amount <= MAX_STACK && (contents.length - leaving < MAX_ITEMS || contents.some((item) => hasRoomFor(item, thing, amount)));
   }
 
   /** Asks another character to trade, or says yes to one who asked. */
@@ -2029,6 +2273,16 @@ export class Simulation {
       this.send(character, { type: 'opened', id, items: [...this.items.inBank(character.id)].map(viewItem) });
       return;
     }
+    if (id < 0) {
+      if (!this.vendor(-id)) this.refuse(character, 'gone');
+      else if (!this.isAtVendor(character, -id)) this.refuse(character, 'far');
+      else {
+        this.watch(character, id);
+        this.send(character, { type: 'opened', id, items: [...this.items.withVendor(-id)].filter(({ place }) => this.sees(character, place)).map(viewItem) });
+        this.tellLedger(-id);
+      }
+      return;
+    }
     const bag = this.items.get(id);
     const reason = bag && kindOf(bag).bag ? this.whyNotTouch(character, bag) : 'gone';
     if (reason) {
@@ -2041,11 +2295,27 @@ export class Simulation {
       else this.refuse(character, 'claimed', Math.ceil((corpse.until - this.time) / 1_000));
       return;
     }
+    this.watch(character, id);
+    this.send(character, { type: 'opened', id, items: [...this.items.inBag(id)].map(viewItem) });
+  }
+
+  private watch(character: Character, id: number): void {
     character.open.add(id);
     const watchers = this.watching.get(id);
     if (watchers) watchers.add(character);
     else this.watching.set(id, new Set([character]));
-    this.send(character, { type: 'opened', id, items: [...this.items.inBag(id)].map(viewItem) });
+  }
+
+  private isAtVendor(character: Character, id: number): boolean {
+    const found = this.vendor(id);
+    return found !== null && canReach(this.landOf(character), character.tile, found.vendor, SHOP_REACH);
+  }
+
+  private closeForAll(id: number): void {
+    for (const viewer of this.watching.get(id) ?? []) {
+      this.lookAway(viewer, id);
+      this.send(viewer, { type: 'closed', ids: [id] });
+    }
   }
 
   /** Always answered, so that a player who opens and closes in quick succession ends up with the truth. */
@@ -2063,6 +2333,7 @@ export class Simulation {
     }
     const lost = [...character.open].filter((id) => {
       if (id === BANK_BOX) return false;
+      if (id < 0) return !this.isAtVendor(character, -id);
       const bag = this.items.get(id);
       return !bag || !this.isAtHand(character, bag) || !this.mayUse(character, bag);
     });
@@ -2076,10 +2347,13 @@ export class Simulation {
   }
 
   private lookAway(character: Character, id: number): void {
+    const visited = id < 0 && character.open.has(id) && this.vendor(-id);
     character.open.delete(id);
     const watchers = this.watching.get(id);
     watchers?.delete(character);
     if (watchers?.size === 0) this.watching.delete(id);
+    // Only now its owner has surely seen them.
+    if (visited && visited.vendor.sales.length > 0 && this.standing(visited.house, character).yours) this.setVendor(-id, { sales: [] }, false);
   }
 
   private isOverloaded(character: Character): boolean {
@@ -2115,6 +2389,7 @@ export class Simulation {
   private sees(character: Character, place: Place): boolean {
     if (place.in === 'ground') return inView(character.tile, place);
     if (place.in === 'bag') return character.open.has(place.bag);
+    if (place.in === 'vendor') return character.open.has(-place.vendor) && (place.price !== null || this.standing(this.vendor(place.vendor)!.house, character).yours);
     return place.owner === character.id && (place.in !== 'bank' || character.open.has(BANK_BOX));
   }
 
@@ -2129,10 +2404,7 @@ export class Simulation {
     if (from?.in !== to?.in) for (const place of [from, to]) if (place?.in === 'worn') this.redressed.add(place.owner);
     if (to) return;
     if (item.corpse?.of === 'person') this.tellRemainsTo(item.corpse.owner);
-    for (const viewer of this.watching.get(item.id) ?? []) {
-      this.lookAway(viewer, item.id);
-      this.send(viewer, { type: 'closed', ids: [item.id] });
-    }
+    this.closeForAll(item.id);
   }
 
   /** Its owner is told once a corpse is empty. */
@@ -2149,6 +2421,7 @@ export class Simulation {
   private viewers(place: Place | null): Set<Character> {
     if (place?.in === 'ground') return this.grid.near(place);
     if (place?.in === 'bag') return this.watching.get(place.bag) ?? new Set();
+    if (place?.in === 'vendor') return new Set([...this.watching.get(-place.vendor) ?? []].filter((viewer) => this.sees(viewer, place)));
     const owner = place && this.present.get(place.owner);
     return new Set(owner && this.sees(owner, place) ? [owner] : []);
   }
@@ -2163,6 +2436,7 @@ export class Simulation {
     this.tellHealth(character);
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
     if (items.length > 0) this.send(character, { type: 'items', items: items.map(viewItem) });
+    this.tellDeparted(character);
   }
 
   private itemsInView({ x, y }: Point): Item[] {
@@ -2292,6 +2566,14 @@ export class Simulation {
 
 function sidesOf({ sides: [one, other] }: Trade, character: Character): { mine: Side; theirs: Side } {
   return one.character === character ? { mine: one, theirs: other } : { mine: other, theirs: one };
+}
+
+function isForVendor(command: Command): command is VendorCommand {
+  return ['hire', 'dress', 'dismiss', 'stock', 'unstock', 'leaveGold', 'collectGold', 'purchase'].includes(command.type);
+}
+
+function sumOf(stacks: Item[]): number {
+  return stacks.reduce((sum, { amount }) => sum + amount, 0);
 }
 
 function isPart(item: Item, amount: number): boolean {

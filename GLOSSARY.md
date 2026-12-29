@@ -71,8 +71,12 @@ Turning a crafted item back into half of its main material, however worn it is.
 _Avoid_: Smelting (which makes ingots from ore), salvage, scrapping
 
 **Vendor**:
-A figure owned by a player that sells its owner's goods from a physical spot in the world.
+A figure owned by a player that sells its owner's goods from a physical spot in the world, also while the owner is away.
 _Avoid_: Auction house, shopkeeper, merchant
+
+**Fee**:
+What a vendor costs each day, taken from the gold it holds and out of the world. Without it the vendor stops selling, and leaves in the end.
+_Avoid_: Wage, rent, tax, commission
 
 **Shopkeeper**:
 A figure of the game itself that sells basic goods and buys materials and crafted goods at fixed prices, in a town.

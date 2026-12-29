@@ -1,7 +1,8 @@
 import type { Need } from './crafting.ts';
-import type { Access, ItemKind } from './items.ts';
+import type { Access, ItemKind, ItemView } from './items.ts';
+import type { Looks } from './looks.ts';
 import { MONSTERS } from './monsters.ts';
-import type { Point } from './tiles.ts';
+import type { Direction, Point } from './tiles.ts';
 import { contains, tilesIn, type Ground, type Rect } from './world-map.ts';
 import { EDGE, distance, type Terrain } from './world.ts';
 
@@ -28,6 +29,16 @@ export const WEEK_MS = 7 * DAY_MS;
 export const MOST_WEEKS = 8;
 /** How long after its paid time has ended a house collapses. */
 export const NEGLECT_MS = 14 * DAY_MS;
+
+/** How many vendors may stand in a house. */
+export const VENDORS: Record<HouseSize, number> = { small: 2, medium: 4 };
+/** How many things a vendor holds, counting a stack as one and without its gold. */
+export const VENDOR_ITEMS = 40;
+/** Gold that a vendor costs each day, whether it sells anything or not. */
+export const FEE = 10;
+/** How long after its paid time has ended a vendor leaves. */
+export const VENDOR_STAYS_MS = 7 * DAY_MS;
+export const MAX_PRICE = 1_000_000;
 
 /** How far from its builder a house may go up, in tiles. */
 export const BUILD_REACH = 12;
@@ -81,6 +92,21 @@ export interface House extends Site {
   open: boolean;
 }
 
+/** Someone in a house who sells things for its owner. */
+export interface Vendor extends Point {
+  id: number;
+  name: string;
+  looks: Looks;
+  direction: Direction;
+  /** Whether it does not sell, because its fee is not paid. */
+  idle: boolean;
+}
+
+/** What a vendor sold since its owner last looked, added up for each kind of thing. */
+export interface Sale extends Pick<ItemView, 'kind' | 'material' | 'amount'> {
+  gold: number;
+}
+
 /** The same as one player is told of it. */
 export interface HouseView extends House {
   yours: boolean;
@@ -88,6 +114,8 @@ export interface HouseView extends House {
   left: number;
   /** Whether the player's character is a friend. */
   friend: boolean;
+  /** Missing when there are none. */
+  vendors?: Vendor[];
   /** The names of all friends. Only its owner is told. */
   friends?: string[];
 }
@@ -339,6 +367,16 @@ export function conditionOf(left: number): 'good' | 'worn' | 'rundown' | 'fallin
 /** For how many weeks someone can pay now. */
 export function weeksToPay(left: number): number {
   return Math.max(0, Math.floor((MOST_WEEKS * WEEK_MS - left) / WEEK_MS));
+}
+
+/** What a vendor needs to sell again, or to go on when the present day is over. */
+export function feeOwed(left: number): number {
+  return FEE * (Math.floor(Math.max(0, -left) / DAY_MS) + 1);
+}
+
+/** What so many of a thing cost at a vendor. */
+export function costOf({ price, each }: { price: number; each: boolean }, amount: number): number {
+  return each ? price * amount : price;
 }
 
 /** Whether someone may put things into a bag that is fixed in a house, and take them out. */

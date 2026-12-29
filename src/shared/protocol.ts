@@ -1,10 +1,10 @@
 import { RECIPES, choicesFor, type Craftable } from './crafting.ts';
-import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MOST_WEEKS, NEGLECT_MS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle } from './houses.ts';
+import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MAX_PRICE, MOST_WEEKS, NEGLECT_MS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle, type Sale } from './houses.ts';
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import {
-  ACCESS, BANK_BOX, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
+  ACCESS, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
 import { ATTRIBUTES, LESSON_MOST, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
@@ -35,7 +35,7 @@ export type ClientMessage =
   | { type: 'report'; name: string; reason: string }
   /** Moves some or all of an item once the steps sent before have been taken. */
   | { type: 'move'; id: number; amount: number; to: Destination }
-  /** Asks to see into a bag, and to be told what changes in it until it is closed. */
+  /** Asks to see into a bag, and to be told what changes in it until it is closed. Below 0 it is the id of a vendor, whose goods are shown in the same way. */
   | { type: 'open'; id: number }
   | { type: 'close'; id: number }
   /** Works on a tile with a tool, again and again, until something ends it. Any step does. */
@@ -82,6 +82,21 @@ export type ClientMessage =
   | { type: 'upkeep'; id: number; weeks: number }
   /** Fixes an item where it lies in the sender's house, a bag for whom it says, or releases it. */
   | { type: 'fix'; id: number; access: Access | null }
+  /** Places a vendor where the sender stands in its own house. */
+  | { type: 'hire' }
+  /** What follows works only while the vendor is open. Of these, all but `purchase` are for its owner. */
+  | { type: 'dress'; id: number; name: string; looks: Looks }
+  /** Sends a vendor away that has nothing left. */
+  | { type: 'dismiss'; id: number }
+  /** Gives some or all of an item to a vendor, for a price, or changes the price of what it has. */
+  | { type: 'stock'; id: number; item: number; amount: number; price: number; each: boolean }
+  /** Takes some or all of a vendor's goods back. */
+  | { type: 'unstock'; item: number; amount: number }
+  /** Leaves gold with a vendor for its fee, or collects what it has. */
+  | { type: 'leaveGold'; id: number; amount: number }
+  | { type: 'collectGold'; id: number; amount: number }
+  /** Buys from a vendor, for the price that the sender saw or not at all. */
+  | { type: 'purchase'; item: number; amount: number; price: number; each: boolean }
   /** Takes the sender's house down for good. */
   | { type: 'demolish' }
   /** Sets whether a skill or attribute may rise, gives way at the cap, or stays as it is. */
@@ -92,7 +107,8 @@ export type ClientMessage =
 /** Why something the player asked for did not happen. */
 export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted' | 'untaught' | 'unwilling' | 'capped'
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
-  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead' | Obstacle;
+  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead'
+  | 'vendorsFull' | 'occupied' | 'stocked' | 'vendors' | 'filled' | 'vendorFull' | 'sold' | 'repriced' | 'idle' | Obstacle;
 
 /** Why a character cannot be entered or made. */
 export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crowded';
@@ -190,6 +206,10 @@ export type ServerMessage =
   | { type: 'taught'; skill: Skill; gold: number }
   /** The receiver paid the upkeep of a house. */
   | { type: 'paid'; weeks: number; gold: number }
+  /** What only its owner is told of a vendor that is open: for how much longer its fee is paid, below 0 when it is owed, and what it sold. */
+  | { type: 'ledger'; id: number; left: number; sales: Sale[] }
+  /** These vendors of the receiver left, because nobody paid their fee, and what they had lies on the floor for an hour. */
+  | { type: 'vendorsLeft'; names: string[] }
   /** The receiver's trade as it is now: sent when it is asked for, when it opens and after every change. */
   | {
     type: 'trade'; id: number; name: string; state: 'asking' | 'asked' | 'open';
@@ -327,7 +347,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
       ? { type: 'move', id, amount, to } : null;
   }
   if (message.type === 'open' || message.type === 'close' || message.type === 'takeAll' || message.type === 'bandage') {
-    const least = message.type === 'open' || message.type === 'close' ? BANK_BOX : 1;
+    const least = message.type === 'open' || message.type === 'close' ? -MAX_ID : 1;
     return isWhole(message.id, least, MAX_ID) ? { type: message.type, id: message.id } : null;
   }
   if (message.type === 'use' || message.type === 'repair' || message.type === 'recycle') {
@@ -370,7 +390,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
     return typeof what === 'string' && (Object.hasOwn(SKILLS, what) || Object.hasOwn(ATTRIBUTES, what)) && LOCKS.includes(lock as Lock)
       ? { type: 'lock', what: what as Skill | Attribute, lock: lock as Lock } : null;
   }
-  if (message.type === 'stop' || message.type === 'demolish') return { type: message.type };
+  if (message.type === 'stop' || message.type === 'demolish' || message.type === 'hire') return { type: message.type };
   if (message.type === 'build') {
     const { id, x, y, design, door } = message;
     return isWhole(id, 1, MAX_ID) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID) && typeof design === 'string' && Object.hasOwn(HOUSE_DESIGNS, design) && (door === 'S' || door === 'E')
@@ -384,6 +404,24 @@ export function parseClientMessage(text: string): ClientMessage | null {
         type: 'house', ...(name !== undefined && { name }), ...(open !== undefined && { open }),
         ...(befriend !== undefined && { befriend }), ...(unfriend !== undefined && { unfriend }),
       } : null;
+  }
+  if (message.type === 'dress') {
+    const { id, name } = message;
+    const looks = parseLooks(message.looks);
+    return isWhole(id, 1, MAX_ID) && isName(name) && looks ? { type: 'dress', id, name, looks } : null;
+  }
+  if (message.type === 'dismiss') return isWhole(message.id, 1, MAX_ID) ? { type: 'dismiss', id: message.id } : null;
+  if (message.type === 'leaveGold' || message.type === 'collectGold') {
+    const { id, amount } = message;
+    return isWhole(id, 1, MAX_ID) && isWhole(amount, 1, MAX_ID) ? { type: message.type, id, amount } : null;
+  }
+  if (message.type === 'stock' || message.type === 'purchase' || message.type === 'unstock') {
+    const { id, item, amount, price, each } = message;
+    if (!isWhole(item, 1, MAX_ID) || !isWhole(amount, 1, MAX_STACK)) return null;
+    if (message.type === 'unstock') return { type: 'unstock', item, amount };
+    if (!isWhole(price, 1, MAX_PRICE) || typeof each !== 'boolean') return null;
+    if (message.type === 'purchase') return { type: 'purchase', item, amount, price, each };
+    return isWhole(id, 1, MAX_ID) ? { type: 'stock', id, item, amount, price, each } : null;
   }
   if (message.type === 'evict') return isWhole(message.id, 1, MAX_ID) ? { type: 'evict', id: message.id } : null;
   if (message.type === 'upkeep') {

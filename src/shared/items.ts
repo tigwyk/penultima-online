@@ -135,6 +135,8 @@ export type Place =
   /** The bank box of a character. */
   | ({ in: 'bank'; owner: number } & Point)
   | ({ in: 'bag'; bag: number } & Point)
+  /** With a vendor, for this price, whole or for each piece. Without a price it is the vendor's gold. */
+  | { in: 'vendor'; vendor: number; price: number | null; each: boolean }
   | { in: 'worn'; owner: number; slot: Slot };
 
 /** What someone wears and holds, as far as others can see it. */

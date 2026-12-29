@@ -25,12 +25,12 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 | `things` | Trees, rocks, furniture. |
 | `walls-front` | Walls on the south and east edges, and their corner. |
 | `roof-1`, `roof-2`, `roof-3` | Rings of roof, from the eaves up. |
-| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker` or `monsters`. |
+| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester` or `monsters`. |
 
 - A picture's ending, `_N`, `_E`, `_S` or `_W`, is the edge a wall stands on. North is the upper right of the screen, east the lower right. For the corner `Wall D10`, `_N` covers north and east, `_E` south and east, `_S` south and west, `_W` north and west.
 - Every building needs an area of class `building` over all its tiles. The game uses it to hide the roof and, for `inn`, to know who is resting there.
 - New characters appear on the open tiles of the `spawn` area.
-- The shopkeeper stands on the first tile of the `shopkeeper` area, the healer on that of the `healer` area, and the banker on that of the `banker` area.
+- The shopkeeper stands on the first tile of the `shopkeeper` area, the healer on that of the `healer` area, the banker on that of the `banker` area, and the forester on that of the `forester` area.
 - An area of class `monsters` is named after what lives there, such as `skeleton`, `wolf` or `sheep` (the names in `src/shared/monsters.ts`), and has a number property `limit`: how many.
 - Do not flip or rotate tiles; choose another picture. Do not rename layers.
 - To add a picture, add it to the end of the tileset in Tiled, then run the copy script again.

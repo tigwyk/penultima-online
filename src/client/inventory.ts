@@ -35,7 +35,7 @@ export interface Person {
 }
 
 /** Those who are always there and answer a click. */
-export type Resident = 'shopkeeper' | 'healer' | 'banker';
+export type Resident = 'shopkeeper' | 'healer' | 'banker' | 'forester';
 
 /** Where a dragged item can go: also into a trade, with the person it was dropped on if that is how. */
 type Goal = Destination | { in: 'offer'; person?: Person };
@@ -262,7 +262,7 @@ export class Inventory {
     canvas.addEventListener('click', () => {
       if (this.hailing === 'shopkeeper') this.openShop();
       else if (this.hailing === 'banker') this.send({ type: 'open', id: BANK_BOX });
-      else if (this.hailing) this.send({ type: 'healer' });
+      else if (this.hailing) this.send({ type: this.hailing });
       this.hailing = null;
     }, { signal });
     canvas.addEventListener('contextmenu', (event) => {
@@ -438,6 +438,7 @@ export class Inventory {
       this.setCursor(this.aiming ? cursor(this.fits(this.aiming.at, pointer.at) ? USES[this.aiming.at] : 'aim')
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
         : resident === 'healer' ? cursor('heal')
+        : resident === 'forester' ? cursor('look')
         : this.ground.isGhost() ? this.wayCursor(pointer.at) // nothing else answers the dead
         : monster ? cursor(!this.shootingRange ? 'attack' : monster.away > this.shootingRange ? 'aim' : 'shoot')
         : item && this.ground.canReach(item) ? cursor(kindOf(item).fixed ? 'look' : 'grab')
@@ -451,6 +452,7 @@ export class Inventory {
     else if (seen) this.showText(`${seen.ghost ? 'The ghost of ' : ''}${nameWithTitle(seen)}${person && !person.ghost ? '. Right-click to trade.' : ''}`, pointer!.at);
     else if (resident === 'healer') this.showText('The healer. Click to be brought back to life.', pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
+    else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);
     else if (this.drag || pointer?.target === this.canvas) this.tip.hidden = true;
   }
 
@@ -1169,7 +1171,8 @@ export class Inventory {
         else if (this.ground.residentAtHand('shopkeeper')) this.openShop();
         else if (this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
         else if (this.ground.residentAtHand('banker')) this.send({ type: 'open', id: BANK_BOX });
-        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer or the banker.');
+        else if (this.ground.residentAtHand('forester')) this.send({ type: 'forester' });
+        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the banker or the forester.');
         break;
       }
       case 'r': {

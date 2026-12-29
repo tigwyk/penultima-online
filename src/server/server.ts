@@ -237,7 +237,7 @@ export function startServer({
         else if (message.type === 'lock') simulation.setLock(id, message.what, message.lock);
         else if (message.type === 'stop') simulation.stop(id);
         else if (message.type === 'attack' || message.type === 'takeAll' || message.type === 'bandage'
-          || message.type === 'answer' || message.type === 'healer') simulation.command(id, message);
+          || message.type === 'answer' || message.type === 'healer' || message.type === 'forester') simulation.command(id, message);
         else simulation.step(id, message.direction, message.run, message.epoch);
       }
     });

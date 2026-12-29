@@ -4,11 +4,14 @@ import { MONSTERS, kindOfMonster, type MonsterKind } from '../shared/monsters.ts
 import type { Direction, Point, Position } from '../shared/tiles.ts';
 import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, type Terrain } from '../shared/world.ts';
+import { HERD } from './resources.ts';
 import type { Character } from './simulation.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 
 /** From the death of a monster until another takes its place. */
 export const REFILL_MS = 3 * 60_000;
+/** The same for a deer whose herd is empty. */
+export const SLOWEST_REFILL_MS = 9 * 60_000;
 /** How far away a monster notices a character it can see. */
 export const NOTICE_RANGE = 5;
 /** How far away others of a pack are when they join in. */
@@ -132,10 +135,12 @@ export class Monsters {
   }
 
   /** Takes a dead one out of the world. Another comes later. */
-  remove(monster: Monster): void {
+  remove(monster: Monster, refillMs = REFILL_MS): void {
     this.leave(monster, true);
     this.present.delete(monster.id);
-    monster.place.refills.push(this.world.now + REFILL_MS);
+    const { refills } = monster.place;
+    refills.push(this.world.now + refillMs);
+    refills.sort((a, b) => a - b);
   }
 
   /** Whoever did the most damage; of equals, the one who struck first. */
@@ -315,6 +320,11 @@ export class Monsters {
     this.world.step(monster, direction, hurried);
     this.taken.add(keyOf(monster.tile));
   }
+}
+
+/** How long until a dead deer is replaced. Longer while its herd is less than half full, but one always comes. */
+export function refillOf(herd: number): number {
+  return REFILL_MS + (SLOWEST_REFILL_MS - REFILL_MS) * Math.max(0, 1 - herd / (HERD / 2));
 }
 
 export interface Loot {

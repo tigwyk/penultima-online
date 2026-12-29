@@ -44,7 +44,7 @@ export class GhostPanel {
   }
 }
 
-function way(from: Point, to: Point): string {
+export function way(from: Point, to: Point): string {
   const direction = directionToward(tileToScreen({ x: to.x - from.x, y: to.y - from.y }));
   const steps = distance(from, to);
   if (direction === null) return 'right here';

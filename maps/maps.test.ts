@@ -137,3 +137,13 @@ test('the shopkeeper stands in the shop and can be reached from its door', async
   expect(canReach(map, { x: 139, y: 135 }, map.shopkeeper!, SHOP_REACH)).toBe(true);
   expect(canReach(map, { x: 139, y: 131 }, map.shopkeeper!, SHOP_REACH)).toBe(false); // behind the back wall
 });
+
+test('the forester stands outdoors at the square, where everyone can walk up to them, and there are two woods to ask about', async () => {
+  const map = await loadMap();
+  expect(map.buildingAt(map.forester!)).toBeNull();
+  const start = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
+  const steps = distancesTo(map, map.size, start)[map.forester!.y * map.size + map.forester!.x]!;
+  expect(steps).toBeGreaterThanOrEqual(0);
+  expect(steps).toBeLessThan(15);
+  expect(map.spawnAreas.filter(({ monster }) => monster === 'deer')).toHaveLength(2);
+});

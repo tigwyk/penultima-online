@@ -62,6 +62,10 @@ _Avoid_: Vault, stash, storage
 A figure of the game itself, in a town, beside whom a character can open its bank box.
 _Avoid_: Teller, clerk
 
+**Forester**:
+A figure of the game itself, at the square, that tells how the herds are.
+_Avoid_: Ranger, hunter, quest giver
+
 **Lesson**:
 What the shopkeeper teaches for gold: one skill, up to 30.
 _Avoid_: Training, course
@@ -189,6 +193,10 @@ _Avoid_: Critter, beast, wildlife
 **Spawn Area**:
 A region that keeps a limited population of particular monsters or animals, refilling after they are killed.
 _Avoid_: Spawner, camp, mob zone
+
+**Herd**:
+How many deer a wood can still bring forth. Hunting lowers it, and it grows back by itself.
+_Avoid_: Population, stock, spawn count
 
 **Material**:
 What an item is made of. Iron, plain wood and plain hide are its plain form and are not named; copper, silver and steelstone, oak, ash and yew, and thick hide are better, each in its own way.

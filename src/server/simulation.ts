@@ -24,8 +24,8 @@ import { sightOf, type Ground } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
-import { Monsters, lootOf, type Monster } from './monsters.ts';
-import { Resources, type ResourceRecord } from './resources.ts';
+import { Monsters, lootOf, refillOf, type Monster } from './monsters.ts';
+import { Resources, stateOf, type ResourceRecord } from './resources.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 
 export const TICK_MS = 100;
@@ -138,11 +138,11 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
-const GHOST_COMMANDS: Command['type'][] = ['close', 'cancel', 'answer', 'healer', 'stop'];
+const GHOST_COMMANDS: Command['type'][] = ['close', 'cancel', 'answer', 'healer', 'forester', 'stop'];
 
 /** A bandage being put on someone. */
 interface Healing {
@@ -534,7 +534,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying and healing. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' }): void {
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' }): void {
     this.queueAction(id, command);
   }
 
@@ -738,6 +738,7 @@ export class Simulation {
         else if (command.type === 'bandage') this.bandage(character, command.id);
         else if (command.type === 'answer') this.answer(character, command.yes);
         else if (command.type === 'healer') this.askHealer(character);
+        else if (command.type === 'forester') this.askForester(character);
         else {
           this.rest(character);
           this.setTarget(character, null);
@@ -903,7 +904,11 @@ export class Simulation {
     this.tellHealth(monster);
     if (monster.health > 0) return;
     const heir = this.monsters.heirOf(monster);
-    this.monsters.remove(monster);
+    if (monster.kind === 'deer') {
+      const { area } = monster.place;
+      this.resources.cull(area, this.time);
+      this.monsters.remove(monster, refillOf(this.resources.herd(area, this.time)));
+    } else this.monsters.remove(monster);
     const corpse = this.items.createCorpse({
       of: monster.kind, name: MONSTERS[monster.kind].name, direction: monster.direction,
       owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
@@ -996,6 +1001,19 @@ export class Simulation {
     else {
       if (character.healer) this.endHealing(character.healer, 'left');
       this.resurrect(character, RETURN_HEALTH.healer);
+    }
+  }
+
+  private askForester(character: Character): void {
+    const { forester, spawnAreas } = this.map;
+    if (!forester || !canReach(this.map, character.tile, forester, SHOP_REACH)) this.refuse(character, 'far');
+    else {
+      this.send(character, {
+        type: 'woods',
+        woods: spawnAreas.filter(({ monster }) => monster === 'deer').map((area) => ({
+          x: area.x + Math.floor(area.width / 2), y: area.y + Math.floor(area.height / 2), herd: stateOf(this.resources.herd(area, this.time)),
+        })),
+      });
     }
   }
 

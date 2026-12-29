@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 36,
+ "nextobjectid": 37,
  "tilesets": [
   {
    "firstgid": 1,
@@ -2262,6 +2262,17 @@
      "visible": true,
      "x": 8448,
      "y": 7424,
+     "width": 64,
+     "height": 64
+    },
+    {
+     "id": 36,
+     "name": "forester",
+     "type": "forester",
+     "rotation": 0,
+     "visible": true,
+     "x": 8576,
+     "y": 7936,
      "width": 64,
      "height": 64
     },

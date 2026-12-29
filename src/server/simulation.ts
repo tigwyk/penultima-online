@@ -10,7 +10,7 @@ import {
 import { GATHER_MS, canWorkOn, useOf, type Source } from '../shared/gathering.ts';
 import {
   BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
-  type Destination, type ItemKind, type ItemView, type Offer, type Place,
+  type Destination, type ItemKind, type ItemView, type Offer, type Place, type Worn,
 } from '../shared/items.ts';
 import { looksFrom, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
@@ -247,6 +247,8 @@ export class Simulation {
   private readonly roster = new Map<string, Character>();
   /** Those who differ from what `takeChanges` last returned. */
   private readonly changed = new Set<Character>();
+  /** The ids of those who put something on or lost it since the last tick. */
+  private readonly redressed = new Set<number>();
   private readonly removed: number[] = [];
   private lines: ChatLine[] = [];
   private lastCharacter: number;
@@ -353,7 +355,7 @@ export class Simulation {
     this.changed.add(character);
     for (const other of character.known) {
       this.send(other, { type: 'leave', id });
-      this.send(other, arrival(character));
+      this.send(other, this.arrival(character));
     }
   }
 
@@ -403,8 +405,8 @@ export class Simulation {
     if (this.present.has(character.id)) {
       // Messages still waiting were meant for the connection this one replaces.
       this.outbox = this.outbox.filter(({ to }) => to !== character.id);
-      this.send(character, { type: 'welcome', ...describe(character) });
-      for (const other of [...character.known, ...character.monsters]) this.send(character, arrival(other));
+      this.send(character, { type: 'welcome', ...describe(character), worn: this.wornOn(character) });
+      for (const other of [...character.known, ...character.monsters]) this.send(character, this.arrival(other));
       this.introduce(character);
       return character.id;
     }
@@ -415,7 +417,7 @@ export class Simulation {
     character.regainAt = this.now + REGAIN_MS;
     this.present.set(character.id, character);
     this.grid.add(character);
-    this.send(character, { type: 'welcome', ...describe(character) });
+    this.send(character, { type: 'welcome', ...describe(character), worn: this.wornOn(character) });
     this.updateKnown(character);
     this.introduce(character);
     return character.id;
@@ -694,6 +696,13 @@ export class Simulation {
     }
     this.monsters.tick();
     for (const monster of this.monsters.present.values()) this.fight(monster);
+    for (const id of this.redressed) {
+      const character = this.present.get(id);
+      if (!character) continue;
+      const message: ServerMessage = { type: 'worn', id, worn: this.wornOn(character) };
+      for (const other of [character, ...character.known]) this.send(other, message);
+    }
+    this.redressed.clear();
     const messages = this.outbox;
     this.outbox = [];
     return messages;
@@ -883,6 +892,11 @@ export class Simulation {
     return [...this.items.ownedBy(character.id)].filter(({ place }) => place.in === 'worn');
   }
 
+  /** The same as others see it. */
+  private wornOn(character: Character): Worn {
+    return this.wornBy(character).map(({ kind, material }) => ({ kind, ...(material && { material }) }));
+  }
+
   private wound(monster: Monster, by: Character, damage: number): void {
     monster.health -= damage;
     this.monsters.wounded(monster, by, damage);
@@ -943,8 +957,9 @@ export class Simulation {
     if (open.size > 0) this.send(character, { type: 'closed', ids: [...open] });
     this.interrupt(character, 'died');
     if (character.healer) this.endHealing(character.healer, 'left');
+    this.tellGhost(character); // before there is a corpse, for whoever sees it fall
     const corpse = this.items.createCorpse(
-      { of: 'person', name, looks: looksOf(character), direction, owner: id, heir: name, until: null }, { in: 'ground', ...tile }, this.time,
+      { of: 'person', name, looks: looksOf(character), worn: this.wornOn(character), direction, owner: id, heir: name, until: null }, { in: 'ground', ...tile }, this.time,
     );
     const inside = { in: 'bag', bag: corpse.id } as const;
     const worn = this.wornBy(character);
@@ -952,7 +967,6 @@ export class Simulation {
       if (item.place.in === 'pack') this.items.move(item, item.amount, { ...inside, x: item.place.x, y: item.place.y }, this.time);
     }
     for (const item of worn) this.items.move(item, item.amount, this.spotIn(inside), this.time);
-    this.tellGhost(character);
     this.sendLoad(character);
     this.tellRemains(character);
     if (character.lingerUntil !== null) this.vanish(character);
@@ -1767,6 +1781,7 @@ export class Simulation {
       if (!after.has(viewer)) this.send(viewer, { type: 'gone', ids: [item.id] });
     }
     if (from?.in === 'bag') this.checkRemains(from.bag);
+    if (from?.in !== to?.in) for (const place of [from, to]) if (place?.in === 'worn') this.redressed.add(place.owner);
     if (to) return;
     if (item.corpse?.of === 'person') this.tellRemainsTo(item.corpse.owner);
     for (const viewer of this.watching.get(item.id) ?? []) {
@@ -1865,8 +1880,8 @@ export class Simulation {
       if (character.known.has(other)) continue;
       character.known.add(other);
       other.known.add(character);
-      this.send(character, arrival(other));
-      this.send(other, arrival(character));
+      this.send(character, this.arrival(other));
+      this.send(other, this.arrival(character));
     }
     const monsters = this.monsters.grid.near(character.tile);
     for (const monster of character.monsters) if (!monsters.has(monster)) this.lose(character, monster);
@@ -1889,7 +1904,7 @@ export class Simulation {
   private meet(character: Character, monster: Monster): void {
     character.monsters.add(monster);
     monster.known.add(character);
-    this.send(character, arrival(monster));
+    this.send(character, this.arrival(monster));
   }
 
   private lose(character: Character, monster: Monster, died = false): void {
@@ -1897,6 +1912,17 @@ export class Simulation {
     monster.known.delete(character);
     if (character.target === monster) this.setTarget(character, null);
     this.send(character, { type: 'leave', id: monster.id, ...(died && { died }) });
+  }
+
+  /** What everyone in view of a newcomer is told, and a newcomer about everyone in view. */
+  private arrival(who: Fighter): ServerMessage & { type: 'enter' } {
+    if (isMonster(who)) {
+      const { id, kind, direction, tile } = who;
+      return { type: 'enter', id, name: MONSTERS[kind].name, direction, working: false, monster: kind, ...tile };
+    }
+    return {
+      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.health === 0 && { ghost: true }), ...(who.title && { title: who.title }),
+    };
   }
 
   private spawnTile(): Position {
@@ -1942,15 +1968,6 @@ function isMonster(fighter: Fighter): fighter is Monster {
 
 function hasMuted(listener: Character, speaker: Character): boolean {
   return speaker.account !== null && listener.muted.has(speaker.account);
-}
-
-/** What everyone in view of a newcomer is told, and a newcomer about everyone in view. */
-function arrival(who: Fighter): ServerMessage & { type: 'enter' } {
-  if (isMonster(who)) {
-    const { id, kind, direction, tile } = who;
-    return { type: 'enter', id, name: MONSTERS[kind].name, direction, working: false, monster: kind, ...tile };
-  }
-  return { type: 'enter', ...describe(who), working: who.work !== null, ...(who.health === 0 && { ghost: true }), ...(who.title && { title: who.title }) };
 }
 
 /** The part of a character that is not saved, for one that does nothing. */

@@ -2,18 +2,18 @@ import { createReadStream } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createGunzip, deflateSync, inflateSync, crc32 } from 'node:zlib';
+import { GEAR } from '../src/client/gear.ts';
 
 /** The movements that the game shows. In the last one people shoot. */
 const SHEETS = ['Idle', 'Walk', 'Run', 'Attack1', 'Die', 'Attack3'];
-/** The pieces of the character creator that the game draws people with. */
-const PIECES = [
+/** The pieces of the character creator that the game draws people with, and what they wear and hold. */
+const PIECES = new Set([
   'Shadow', 'NakedBody', 'Shoes2', 'Legs1', 'Legs3', 'Chest9', 'Chest10', 'Chest13', 'Chest14', 'Head2', 'Head9', 'Head10', 'Head12', 'Head23', 'Head24',
-];
-/** What is in their hands: a bow to shoot with, otherwise a sword and a shield. */
-const HELD = { Shield1: SHEETS.slice(0, -1), Melee5: SHEETS.slice(0, -1), Ranged7: SHEETS.slice(-1) };
+  ...Object.values(GEAR).map(([piece]) => piece),
+]);
 const [FRAME, WIDTH, HEIGHT] = [128, 1920, 1024];
-/** Every browser can show a picture this high. */
-const ATLAS = { width: 2048, most: 4096 };
+/** Every browser can show a picture this large. */
+const ATLAS = { width: 4096, most: 4096 };
 const GAP = 1;
 /** The pack draws shadows almost black. */
 const SHADOW_ALPHA = 0.4;
@@ -114,7 +114,7 @@ function boxOf(pixels: Buffer, x0: number, y0: number) {
  * `pieces.json` says where each frame is: x, y, width and height there, and left and top in its frame of 128 pixels.
  */
 export async function copyFigures(unityPackage: string, target: string): Promise<void> {
-  const wanted = new Map([...PIECES.map((piece) => [piece, SHEETS] as const), ...Object.entries(HELD)].flatMap(([piece, sheets]) => sheets.map((sheet) => [`/spritesheets/${piece}/${sheet}.png`, { piece, sheet }] as const)));
+  const wanted = new Map([...PIECES].flatMap((piece) => SHEETS.map((sheet) => [`/spritesheets/${piece}/${sheet}.png`, { piece, sheet }] as const)));
   const frames: { piece: string; sheet: string; index: number; pixels: Buffer; box: ReturnType<typeof boxOf> }[] = [];
   let asset: Buffer | null = null;
   // In a package every file is a folder: first `asset`, its content, and later `pathname`.

@@ -3,7 +3,7 @@ import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import {
-  BANK_BOX, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Destination, type ItemKind, type ItemView, type Offer,
+  BANK_BOX, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
 import { ATTRIBUTES, LESSON_MOST, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
@@ -101,16 +101,19 @@ export type ServerMessage =
   | { type: 'denied'; reason: Denial; name?: string; seconds?: number }
   /** The login needs a choice, of a start too if `start`. `looks` are the present ones of a character who exists already. */
   | { type: 'choose'; looks: Looks | null; start: boolean }
-  | ({ type: 'welcome'; id: number; name: string; looks: Looks; direction: Direction } & Position)
+  | ({ type: 'welcome'; id: number; name: string; looks: Looks; worn: Worn; direction: Direction } & Position)
   /** Monsters have negative ids, so they never equal those of characters. */
   | ({
     type: 'enter'; id: number; name: string; direction: Direction; working: boolean;
     /** Missing for monsters. */
     looks?: Looks;
+    worn?: Worn;
     monster?: MonsterKind; ghost?: boolean;
     /** What its highest skill makes it, if that is high enough. */
     title?: string;
   } & Position)
+  /** Someone in view, or the receiver, now wears and holds this. */
+  | { type: 'worn'; id: number; worn: Worn }
   /** The title of someone in view changed. */
   | { type: 'title'; id: number; title: string | null }
   /** A monster that died leaves in its own way. */

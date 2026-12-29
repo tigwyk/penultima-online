@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
+import { kindOf, type Slot, type Worn } from '../shared/items.ts';
 import { LOOKS, type Looks } from '../shared/looks.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
+import { GEAR } from './gear.ts';
 
 /** The pieces that people are drawn from, gathered by scripts/copy-figures.ts. */
 export const PIECES = { picture: 'placeholder/player/pieces.png', places: 'placeholder/player/pieces.json' };
@@ -20,28 +22,31 @@ const FRAME = 128;
 const HAIR: Record<Looks['hair'], string | null> = { bald: null, short: 'Head10', swept: 'Head9', shoulder: 'Head23', long: 'Head12', wild: 'Head24' };
 const TOPS: Record<Looks['top'], string> = { tunic: 'Chest10', shirt: 'Chest9', coat: 'Chest13', robe: 'Chest14' };
 const LEGS: Record<Looks['legs'], string> = { trousers: 'Legs1', wide: 'Legs3' };
-const WEAPON = { piece: 'Melee5', colour: 0xb0a078 };
-const SHIELD = { piece: 'Shield1', colour: 0xa87858 };
-/** Only has frames for shooting, in which the other two have none. */
-const BOW = { piece: 'Ranged7', colour: 0x8a5a38 };
 /** The directions in which the shield is nearer to the viewer than the weapon. */
 const SHIELD_IN_FRONT: readonly Direction[] = [3, 4, 5, 6];
 
-/** What to draw for someone, from the back to the front, in the order that the pack was made for. */
-export function layersOf(looks: Looks, direction: Direction): Layer[] {
+/** What to draw for someone, from the back to the front, in the order that the pack was made for. Armour takes the place of clothes, and a helmet that of hair. */
+export function layersOf(looks: Looks, worn: Worn, direction: Direction): Layer[] {
+  const gear: Partial<Record<Slot, Layer>> = {};
+  for (const { kind, material } of worn) {
+    if (!GEAR[kind]) continue;
+    const [piece, paint] = GEAR[kind];
+    gear[kindOf({ kind }).slot!] = { piece, colour: paint[material ?? 'plain'] ?? paint.plain };
+  }
   const hairColour = LOOKS.hairColour[looks.hairColour];
   const hair = HAIR[looks.hair];
   return [
     { piece: 'Shadow', colour: 0xffffff },
     { piece: BODY, colour: LOOKS.skin[looks.skin] },
     { piece: 'Shoes2', colour: 0x9a6844 },
-    { piece: LEGS[looks.legs], colour: LOOKS.dye[looks.legsDye] },
-    { piece: TOPS[looks.top], colour: LOOKS.dye[looks.topDye] },
-    ...(SHIELD_IN_FRONT.includes(direction) ? [WEAPON, SHIELD] : [SHIELD, WEAPON]),
-    BOW,
+    gear.legs ?? { piece: LEGS[looks.legs], colour: LOOKS.dye[looks.legsDye] },
+    gear.chest ?? { piece: TOPS[looks.top], colour: LOOKS.dye[looks.topDye] },
+    gear.arms,
+    gear.hands,
+    ...(SHIELD_IN_FRONT.includes(direction) ? [gear.right, gear.left] : [gear.left, gear.right]),
     ...(looks.beard === 'full' ? [{ piece: 'Head2', colour: hairColour }] : []),
-    ...(hair ? [{ piece: hair, colour: hairColour }] : []),
-  ];
+    gear.head ?? (hair ? { piece: hair, colour: hairColour } : undefined),
+  ].filter((layer) => layer !== undefined);
 }
 
 /** Cuts the loaded picture into the frames of all pieces. */
@@ -62,12 +67,19 @@ const base = Phaser.GameObjects.Sprite.prototype as unknown as { renderWebGL: Dr
 
 /** A person. It is animated as its body, and draws its other layers in the same frame and at the same place. */
 export class PersonSprite extends Phaser.GameObjects.Sprite {
-  private readonly layers: Layer[][];
+  private readonly looks: Looks;
+  /** For each direction. */
+  private layers!: Layer[][];
 
-  constructor(scene: Phaser.Scene, looks: Looks) {
+  constructor(scene: Phaser.Scene, looks: Looks, worn: Worn) {
     super(scene, 0, 0, PEOPLE, `${BODY}/Idle/0`);
-    this.layers = Array.from({ length: 8 }, (_, direction) => layersOf(looks, direction as Direction));
+    this.looks = looks;
+    this.wear(worn);
     scene.add.existing(this);
+  }
+
+  wear(worn: Worn): void {
+    this.layers = Array.from({ length: 8 }, (_, direction) => layersOf(this.looks, worn, direction as Direction));
   }
 
   renderWebGL(...given: Parameters<Draw>): void {
@@ -98,7 +110,7 @@ function multiply(one: number, other: number): number {
   return channel(16) | channel(8) | channel(0);
 }
 
-/** Draws someone who stands still on a canvas, as the world does. `corner` is the point of the frame to begin at. */
+/** Draws someone who wears and holds nothing and stands still on a canvas, as the world does. `corner` is the point of the frame to begin at. */
 export function drawPerson(
   context: CanvasRenderingContext2D, picture: CanvasImageSource, places: Places, looks: Looks, direction: Direction, corner: Point,
 ): void {
@@ -106,7 +118,7 @@ export function drawPerson(
   const scratch = new OffscreenCanvas(width, height);
   const pen = scratch.getContext('2d')!;
   context.clearRect(0, 0, width, height);
-  for (const { piece, colour } of layersOf(looks, direction)) {
+  for (const { piece, colour } of layersOf(looks, [], direction)) {
     const place = places[piece]?.Idle?.[direction * FRAMES_PER_ROW];
     if (!place?.[2]) continue; // nothing of this piece is to be seen
     const [x, y, w, h, left, top] = place;

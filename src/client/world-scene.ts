@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { WEAPONS } from '../shared/combat.ts';
 import { isCraftable, makesOf, recipeOf, recycled } from '../shared/crafting.ts';
-import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place } from '../shared/items.ts';
+import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place, type Worn } from '../shared/items.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
 import { rankOf } from '../shared/materials.ts';
@@ -187,6 +187,7 @@ interface Other {
   look: Look;
   /** Missing for monsters. */
   looks?: Looks;
+  worn?: Worn;
   monster?: MonsterKind;
   ghost: boolean;
 }
@@ -219,6 +220,7 @@ export class WorldScene extends Phaser.Scene {
   /** What lies on the ground in view. */
   private readonly items = new Map<number, GroundItem>();
   private readonly looks: Looks;
+  private worn: Worn;
   private early: ServerMessage[] | null = [];
   private epoch = 0;
   private typing = false;
@@ -238,13 +240,14 @@ export class WorldScene extends Phaser.Scene {
 
   constructor(connection: Connection, map: WorldMap, chat: Chat, welcome: Welcome) {
     super('world');
-    const { id, name, looks, x, y, direction } = welcome;
+    const { id, name, looks, worn, x, y, direction } = welcome;
     this.connection = connection;
     this.map = map;
     this.chat = chat;
     this.id = id;
     this.name = name;
     this.looks = looks;
+    this.worn = worn;
     this.walker = new Walker({ x, y }, direction, (step) => {
       connection.send({ type: 'step', direction: step.direction, run: step.run, epoch: this.epoch });
     }, (tile, towards) => canStep(map, tile, towards));
@@ -258,15 +261,23 @@ export class WorldScene extends Phaser.Scene {
     }
     switch (message.type) {
       case 'enter': {
-        const { id, name, looks, monster, ghost = false, title = null } = message;
+        const { id, name, looks, worn, monster, ghost = false, title = null } = message;
         const look = monster ?? 'player';
         const other: Other = {
-          name, title, look, looks, monster, ghost,
-          mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look, looks),
+          name, title, look, looks, worn, monster, ghost,
+          mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look, looks, worn),
         };
         this.others.set(id, other);
         this.colour(id);
         if (message.working) this.working.set(id, message.direction);
+        break;
+      }
+      case 'worn': {
+        const other = this.others.get(message.id);
+        if (other) other.worn = message.worn;
+        else if (message.id === this.id) this.worn = message.worn;
+        const sprite = this.figure(message.id);
+        if (sprite instanceof PersonSprite) sprite.wear(message.worn);
         break;
       }
       case 'title': {
@@ -506,7 +517,7 @@ export class WorldScene extends Phaser.Scene {
     buildAtlas(this, this.map);
     this.mapView = new MapView(this, this.map);
     this.createAnimations();
-    this.avatar = this.addFigure('player', this.looks);
+    this.avatar = this.addFigure('player', this.looks, this.worn);
     this.addResident('shopkeeper');
     this.addResident('healer');
     this.addResident('banker');
@@ -732,7 +743,8 @@ export class WorldScene extends Phaser.Scene {
     const other = this.others.get(id);
     const [from, mover, look] = [this.figure(id), other?.mover ?? this.walker, other?.look ?? 'player'];
     if (!from || !this.drawn.has(look)) return;
-    const sprite = this.addFigure(look, other ? other.looks : this.looks).setPosition(from.x, from.y).setDepth(from.depth).setTint(from.tintTopLeft);
+    const { looks, worn } = other ?? { looks: this.looks, worn: this.worn };
+    const sprite = this.addFigure(look, looks, worn).setPosition(from.x, from.y).setDepth(from.depth).setTint(from.tintTopLeft);
     const fallen = { sprite, look, lies: () => {} };
     this.falling.add(fallen);
     // Not before the arrow that does it has arrived.
@@ -827,7 +839,7 @@ export class WorldScene extends Phaser.Scene {
     const image = corpse && look && this.drawn.has(look)
       ? (this.textures.exists(`${look}-lie`)
         ? this.layDown(this.add.image(at.x, at.y, `${look}-lie`, corpse.direction * FRAMES_PER_ROW), look)
-        : this.addFigure(look, corpse.looks).setPosition(at.x, at.y).setTexture(...this.frameOf(look, 'die', (corpse.direction + 1) * FRAMES_PER_ROW - 1))
+        : this.addFigure(look, corpse.looks, corpse.worn).setPosition(at.x, at.y).setTexture(...this.frameOf(look, 'die', (corpse.direction + 1) * FRAMES_PER_ROW - 1))
           .setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)).setDepth(at.y - 0.6)
       : this.add.image(
         at.x + ((item.id * 7) % 5 - 2) * 4, at.y + ((item.id * 3) % 5 - 2) * 2, this.textureOf(item),
@@ -909,9 +921,9 @@ export class WorldScene extends Phaser.Scene {
     return look === 'player' ? [PEOPLE, `${BODY}/${SHEETS.player[sheet as keyof typeof SHEETS.player]}/${frame}`] : [`${look}-${sheet}`, frame];
   }
 
-  private addFigure(look: Look, looks = looksFrom(0)): Phaser.GameObjects.Sprite {
+  private addFigure(look: Look, looks = looksFrom(0), worn: Worn = []): Phaser.GameObjects.Sprite {
     return this.drawn.has(look)
-      ? (look === 'player' ? new PersonSprite(this, looks) : this.add.sprite(0, 0, `${look}-idle`)).setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)
+      ? (look === 'player' ? new PersonSprite(this, looks, worn) : this.add.sprite(0, 0, `${look}-idle`)).setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)
       : this.add.sprite(0, 0, 'stand-in').setOrigin(0.5, 1).setScale(figureOf(look).up / PERSON.up);
   }
 

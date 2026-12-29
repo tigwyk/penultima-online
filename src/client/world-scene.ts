@@ -216,6 +216,8 @@ type Welcome = Extract<ServerMessage, { type: 'welcome' }>;
 export class WorldScene extends Phaser.Scene {
   private readonly connection: Connection;
   private readonly map: Land<WorldMap>;
+  /** The region the player was last told about. */
+  private region: string | null = null;
   private readonly chat: Chat;
   private readonly id: number;
   private readonly name: string;
@@ -605,6 +607,8 @@ export class WorldScene extends Phaser.Scene {
       this.show(sprite, mover, id, look);
     }
     this.ghostPanel.update(this.walker.tile, this.map.healer);
+    const region = this.map.map.regionAt(this.walker.tile);
+    if (region && region !== this.region) this.chat.notice(`${this.region = region}.`);
 
     this.mapView.update(this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM, this.walker.tile);
     const target = this.target !== null && this.others.get(this.target)?.sprite;

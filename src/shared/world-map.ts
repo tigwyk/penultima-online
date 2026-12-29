@@ -51,7 +51,7 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters` or `hunting-ground`. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `hunting-ground` or `region`. */
   kind: string;
   /** How many live there. Only for `monsters`, whose name is what lives there. */
   limit?: number;
@@ -90,6 +90,8 @@ export interface Layer {
 
 /** Height of a map tile in the editor, where the art is shown at its original size. */
 const EDITOR_TILE_HEIGHT = 64;
+/** How far inside a region one has to be to have entered it. */
+const REGION_BORDER = 3;
 /** From the ground up. Roofs are `roof-1`, `roof-2` and so on. */
 const FIXED_LAYERS = ['ground', 'detail', 'walls-back', 'things', 'walls-front'];
 
@@ -201,6 +203,13 @@ export class WorldMap implements Ground {
 
   workplaceAt({ x, y }: Point): Workplace | null {
     return x >= 0 && x < this.size ? this.workplaces.get(y * this.size + x) ?? null : null;
+  }
+
+  /** The region around a tile, or null close to its border, so that pacing along one does not change it all the time. */
+  regionAt({ x, y }: Point): string | null {
+    const [one, other] = [-REGION_BORDER, REGION_BORDER].map((off) =>
+      this.areas.findLast((area) => area.kind === 'region' && contains(area, { x: x + off, y: y + off }))?.name);
+    return one !== undefined && one === other ? one : null;
   }
 
   buildingAt(tile: Point): Area | null {

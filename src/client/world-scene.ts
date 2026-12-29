@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { WEAPONS } from '../shared/combat.ts';
-import { isCraftable, makesOf, recipeOf, recycled } from '../shared/crafting.ts';
+import { CONTRACT, isCraftable, makesOf, recipeOf, recycled } from '../shared/crafting.ts';
 import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place, type Worn } from '../shared/items.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
@@ -169,6 +169,8 @@ const REFUSALS: Record<Refusal, string> = {
   sold: 'That is no longer for sale. You bought nothing.',
   repriced: 'The price has just changed. You bought nothing. Look at the new price first.',
   idle: 'This vendor does not sell at the moment, because its fee is not paid.',
+  novice: `Only someone with at least ${CONTRACT.from / 10} points in a craft can write contracts for it.`,
+  cloth: 'You have no cloth in your backpack to write on.',
   standing: 'Someone stands there. Step aside first.',
   furnished: 'Furniture or a vendor stands there already.',
   blocking: 'That would block the door or cut off a part of the house.',
@@ -206,6 +208,8 @@ const HINDRANCES: Record<Hindrance, string> = {
   unrecyclable: 'That cannot be recycled.',
   takeoff: 'Take it off first.',
   locked: 'That is offered in your trade. Take it back first.',
+  craft: 'That contract is for another craft.',
+  beyond: 'Whoever wrote that contract was not skilled enough for this.',
 };
 const TRADE_ENDS: Record<TradeEnd, string> = {
   done: 'The trade is done.',

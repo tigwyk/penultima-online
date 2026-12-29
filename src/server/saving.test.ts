@@ -111,7 +111,13 @@ test('houses are saved, changed and removed', async () => {
   await shard.save({ ...nothing, items: [{ ...lying, expires: 5, fixed: null }] });
   expect((await shard.load()).items.find(({ id }) => id === 950)).toMatchObject({ fixed: null, expires: 5 });
   await expect(shard.save({ ...nothing, items: [{ ...lying, expires: null }] })).rejects.toThrow(); // neither fixed nor about to vanish
-  await shard.save({ ...nothing, removedItems: [950] });
+  const contract = { ...lying, id: 952, kind: 'contract' as const, amount: 1, durability: null, maximum: null, expires: 5, maker: 'Ann', repairs: { skill: 'tailoring' as const, level: 725 } };
+  await shard.save({ ...nothing, items: [contract] });
+  const saved = await shard.load();
+  expect(saved.items.find(({ id }) => id === 952)).toMatchObject({ maker: 'Ann', repairs: { skill: 'tailoring', level: 725 } });
+  new Simulation({ random: Math.random, map: testMap(), ...saved });
+  await expect(shard.save({ ...nothing, items: [{ ...contract, repairs: null }] })).rejects.toThrow(); // for no craft
+  await shard.save({ ...nothing, removedItems: [950, 952] });
   const sim = new Simulation({ random: Math.random, map: testMap(), ...loaded });
   expect(sim.takeChanges()).toMatchObject({ houses: [], removedHouses: [] });
   expect(sim.putUp({ ...house, y: 80 })).toBe(4); // and never the number of one that stands
@@ -279,7 +285,7 @@ test('a character whose tile was built over is moved to the starting area', asyn
 });
 
 const savedItems = async () => (await other.query<ItemRecord>(
-  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned FROM items ORDER BY id',
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs FROM items ORDER BY id',
 )).rows;
 
 test('items stay where they were after a restart, and their time on the ground carries on', async () => {

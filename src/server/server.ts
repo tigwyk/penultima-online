@@ -227,7 +227,7 @@ export function startServer({
         else if (message.type === 'close') simulation.close(id, message.id);
         else if (message.type === 'use') simulation.use(id, message.id, { x: message.x, y: message.y });
         else if (message.type === 'craft') simulation.craft(id, message.kind, { x: message.x, y: message.y }, message.material);
-        else if (message.type === 'repair') simulation.repair(id, message.id, { x: message.x, y: message.y });
+        else if (message.type === 'repair') simulation.repair(id, message.id, { x: message.x, y: message.y }, message.contract);
         else if (message.type === 'recycle') simulation.recycle(id, message.id, { x: message.x, y: message.y });
         else if (message.type === 'buy') simulation.buy(id, message.kind, message.amount);
         else if (message.type === 'sell') simulation.sell(id, message.id, message.amount);
@@ -238,7 +238,7 @@ export function startServer({
         else if (message.type === 'stop') simulation.stop(id);
         else if (message.type === 'attack' || message.type === 'takeAll' || message.type === 'bandage'
           || message.type === 'answer' || message.type === 'healer' || message.type === 'forester'
-          || message.type === 'build' || message.type === 'house' || message.type === 'evict' || message.type === 'upkeep' || message.type === 'fix' || message.type === 'turn' || message.type === 'demolish'
+          || message.type === 'build' || message.type === 'house' || message.type === 'evict' || message.type === 'upkeep' || message.type === 'fix' || message.type === 'turn' || message.type === 'write' || message.type === 'demolish'
           || message.type === 'hire' || message.type === 'let' || message.type === 'rent' || message.type === 'notice' || message.type === 'collectRent' || message.type === 'dress' || message.type === 'dismiss' || message.type === 'stock' || message.type === 'unstock'
           || message.type === 'leaveGold' || message.type === 'collectGold' || message.type === 'purchase') simulation.command(id, message);
         else simulation.step(id, message.direction, message.run, message.epoch);

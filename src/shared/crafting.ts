@@ -81,6 +81,12 @@ export const RECIPES = {
 } as const satisfies Partial<Record<ItemKind, Recipe>>;
 export type Craftable = keyof typeof RECIPES;
 
+/** The skills of all recipes, for which contracts can be written. */
+export const CRAFTS = [...new Set(Object.values(RECIPES).map(({ skill }) => skill))];
+export type Craft = (typeof CRAFTS)[number];
+/** What writing a repair contract takes: so much of the skill, in tenths, and cloth. */
+export const CONTRACT = { from: 500, cloth: 1 };
+
 export const CRAFT_MS = 2_000;
 /** The share of successes that is exceptional at a skill of 100. It rises evenly from none where the task becomes possible. */
 const MOST_EXCEPTIONAL = 0.3;

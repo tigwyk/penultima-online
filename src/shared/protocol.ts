@@ -1,4 +1,4 @@
-import { RECIPES, choicesFor, type Craftable } from './crafting.ts';
+import { CRAFTS, RECIPES, choicesFor, type Craftable, type Craft } from './crafting.ts';
 import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MAX_PRICE, MAX_RENT, MOST_WEEKS, NEGLECT_MS, VENDORS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle, type Sale } from './houses.ts';
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
@@ -42,8 +42,10 @@ export type ClientMessage =
   | { type: 'use'; id: number; x: number; y: number }
   /** Makes one thing at its station, which is on a tile; what needs none is made on one's own. Without a material, of the plain one. Like other work, any step ends it. */
   | { type: 'craft'; kind: Craftable; material?: Material; x: number; y: number }
-  /** Repairs an item the character carries or wears, likewise. */
-  | { type: 'repair'; id: number; x: number; y: number }
+  /** Repairs an item the character carries or wears, likewise, itself or with a repair contract that it carries. */
+  | { type: 'repair'; id: number; x: number; y: number; contract?: number }
+  /** Writes a repair contract for a craft. */
+  | { type: 'write'; skill: Craft }
   /** Turns an item in the backpack back into some of its material, likewise. */
   | { type: 'recycle'; id: number; x: number; y: number }
   /** From the shopkeeper, for gold in the backpack. Things that do not stack go one at a time. */
@@ -119,6 +121,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead'
   | 'vendorsFull' | 'occupied' | 'stocked' | 'vendors' | 'filled' | 'vendorFull' | 'sold' | 'repriced' | 'idle'
+  | 'novice' | 'cloth'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
   | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle;
 
@@ -127,7 +130,7 @@ export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crow
 
 /** Why work did not begin or did not go on. */
 export type Hindrance = 'tool' | 'needed' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'
-  | 'unrepairable' | 'spent' | 'whole' | 'unrecyclable' | 'takeoff' | 'locked';
+  | 'unrepairable' | 'spent' | 'whole' | 'unrecyclable' | 'takeoff' | 'locked' | 'craft' | 'beyond';
 
 /** One side of a trade. */
 export interface TradeSide {
@@ -362,11 +365,17 @@ export function parseClientMessage(text: string): ClientMessage | null {
     const least = message.type === 'open' || message.type === 'close' ? -MAX_ID : 1;
     return isWhole(message.id, least, MAX_ID) ? { type: message.type, id: message.id } : null;
   }
-  if (message.type === 'use' || message.type === 'repair' || message.type === 'recycle') {
+  if (message.type === 'use' || message.type === 'recycle') {
     const { id, x, y } = message;
     return isWhole(id, 1, MAX_ID) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)
       ? { type: message.type, id, x, y } : null;
   }
+  if (message.type === 'repair') {
+    const { id, x, y, contract } = message;
+    return isWhole(id, 1, MAX_ID) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID) && (contract === undefined || isWhole(contract, 1, MAX_ID))
+      ? { type: 'repair', id, x, y, ...(contract && { contract }) } : null;
+  }
+  if (message.type === 'write') return CRAFTS.includes(message.skill as Craft) ? { type: 'write', skill: message.skill as Craft } : null;
   if (message.type === 'craft') {
     const { kind, material, x, y } = message;
     return typeof kind === 'string' && Object.hasOwn(RECIPES, kind) && (material === undefined || (isMaterial(material) && choicesFor(kind as Craftable).includes(material))) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)

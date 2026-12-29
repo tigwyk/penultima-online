@@ -70,6 +70,10 @@ _Avoid_: Parry, miss, dodge
 The permanent loss of an item's durability, which repair can only postpone, until the item is destroyed.
 _Avoid_: Damage, decay
 
+**Repair Contract**:
+What a crafter writes to have one item repaired as well as they could at that moment, by whoever holds it. It is used up by the repair.
+_Avoid_: Deed (which is for houses), voucher, coupon, repair deed
+
 **Recycling**:
 Turning a crafted item back into half of its main material, however worn it is.
 _Avoid_: Smelting (which makes ingots from ore), salvage, scrapping

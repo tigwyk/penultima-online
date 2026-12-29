@@ -1,4 +1,4 @@
-import { ITEM_KINDS, kindOf, newDurability, type Access, type Corpse, type ItemKind, type ItemView, type Place, type Slot } from '../shared/items.ts';
+import { ITEM_KINDS, kindOf, newDurability, type Access, type Corpse, type ItemKind, type ItemView, type Place, type Repairs, type Slot } from '../shared/items.ts';
 import { isMaterial, type Material } from '../shared/materials.ts';
 import type { Point } from '../shared/tiles.ts';
 
@@ -36,6 +36,8 @@ export interface ItemRecord {
   /** Whether the price is that of one piece. */
   each?: boolean;
   turned?: number;
+  /** Only for contracts. */
+  repairs?: Repairs | null;
 }
 
 export interface CorpseRecord extends Corpse {
@@ -49,7 +51,7 @@ export interface Item extends ItemView {
 }
 
 /** What sets a new item apart from others of its kind. */
-export type Make = Pick<ItemView, 'maker' | 'material'>;
+export type Make = Pick<ItemView, 'maker' | 'material' | 'repairs'>;
 
 /** Why gold came to be or ceased to exist, and who did it, if anyone. */
 export interface Cause {
@@ -100,12 +102,12 @@ export class Items {
   constructor(records: ItemRecord[], listener: Listener) {
     this.listener = listener;
     for (const record of records.toSorted((a, b) => (a.expires ?? 0) - (b.expires ?? 0))) {
-      const { id, kind, amount, expires, maker, durability, maximum, material, corpse, fixed, turned } = record;
+      const { id, kind, amount, expires, maker, durability, maximum, material, corpse, fixed, turned, repairs } = record;
       if (!Object.hasOwn(ITEM_KINDS, kind)) throw new Error(`Item ${id} is of unknown kind "${kind}"`);
       if (material && !isMaterial(material)) throw new Error(`Item ${id} is of unknown material "${material}"`);
       const item: Item = {
         id, kind, amount, place: placeOf(record), expires,
-        ...quality(kind, { maker: maker ?? undefined, material: material ?? undefined }),
+        ...quality(kind, { maker: maker ?? undefined, material: material ?? undefined, repairs: repairs ?? undefined }),
         ...(durability !== null && { durability, maximum: maximum! }),
         ...(corpse && { corpse }),
         ...(fixed && { fixed }),
@@ -452,16 +454,16 @@ function placeOf({ owner, bag, slot, x, y, z, banked, vendor, price, each }: Ite
 }
 
 /** What an item is like when it is new. */
-function quality(kind: ItemKind, { maker, material }: Make): Pick<Item, 'maker' | 'material' | 'durability' | 'maximum'> {
+function quality(kind: ItemKind, { maker, material, repairs }: Make): Pick<Item, 'maker' | 'material' | 'repairs' | 'durability' | 'maximum'> {
   const durability = newDurability(kind, maker !== undefined, material);
-  return { ...(maker && { maker }), ...(material && { material }), ...(durability && { durability, maximum: durability }) };
+  return { ...(maker && { maker }), ...(material && { material }), ...(repairs && { repairs }), ...(durability && { durability, maximum: durability }) };
 }
 
-function record({ id, kind, amount, place, expires, maker, material, durability, maximum, corpse, fixed, turned }: Item): ItemRecord {
+function record({ id, kind, amount, place, expires, maker, material, durability, maximum, corpse, fixed, turned, repairs }: Item): ItemRecord {
   return {
     id, kind, amount, expires, maker: maker ?? null, material: material ?? null,
     durability: durability ?? null, maximum: maximum ?? null, corpse: corpse ?? null,
-    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null, vendor: null, price: null, each: false, turned: turned ?? 0,
+    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null, vendor: null, price: null, each: false, turned: turned ?? 0, repairs: repairs ?? null,
     ...withoutKind(place),
   };
 }

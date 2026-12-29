@@ -277,7 +277,7 @@ export function hideChoice(): void {
 function drawPreview(): void {
   const context = preview.getContext('2d')!;
   if (pieces) {
-    drawPerson(context, pieces.picture, pieces.places, chosenLooks(), facing, { x: 40, y: 36 });
+    drawPerson(context, pieces.picture, pieces.places, chosenLooks(), [], facing, { x: 40, y: 36 });
     return;
   }
   context.fillStyle = cssOf(LOOKS.dye[chosenLooks().topDye]);

@@ -48,6 +48,19 @@ test('of two who buy the last piece, one gets it and the other keeps the gold', 
   expect(w.money()).toEqual([1_200, 0]); // none was made or lost
 });
 
+test('a repair contract that is sold by a vendor stays what it was, and the buyer sees what it is for', () => {
+  const written = { maker: 'Ann', repairs: { skill: 'tailoring' as const, level: 640 } };
+  const w = home({ items: [...GOODS, item(210, 'contract', written), item(211, 'contract', { ...written, repairs: { skill: 'tailoring', level: 700 } })] });
+  expect(w.ask(ANN, { type: 'hire' })).toBeNull();
+  expect(w.open(SAM, -V)).toBeNull();
+  expect(w.open(ANN, -V)).toBeNull();
+  for (const id of [210, 211]) w.sim.command(ANN, { type: 'stock', id: V, item: id, amount: 1, price: 25, each: false });
+  const shown = said(w.run(), SAM, 'items').flatMap((message) => (message.type === 'items' ? message.items : []));
+  expect(shown).toMatchObject([{ id: 210, kind: 'contract', ...written }, { id: 211 }]); // never one pile
+  expect(w.ask(SAM, { type: 'purchase', item: 210, amount: 1, price: 25, each: false })).toBeNull();
+  expect(w.known.get(210)).toMatchObject({ owner: SAM, vendor: null, ...written });
+});
+
 test('for another price than the buyer saw, nothing is sold', () => {
   const w = shop();
   w.sim.command(ANN, { type: 'stock', id: V, item: MACE, amount: 1, price: 61, each: false });

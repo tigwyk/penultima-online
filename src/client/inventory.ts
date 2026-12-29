@@ -1,7 +1,7 @@
 import { SUITS, dexterityCost } from '../shared/armour.ts';
 import { EXCEPTIONAL, SHIELDS, WEAPONS, blockChance, gearDetails, percentOf, protectionOf } from '../shared/combat.ts';
 import {
-  RECIPES, choicesFor, craftChances, isCraftable, makesOf, materialsOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need,
+  CONTRACT, CRAFTS, RECIPES, choicesFor, craftChances, isCraftable, makesOf, materialsOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craft, type Craftable, type Need,
 } from '../shared/crafting.ts';
 import {
   ACCESS, BANK_BOX, EXCEPTIONAL_DURABILITY, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, countLabel, effectOf, itemDetails, itemLabel, kindOf, nameOf, stacksWith, type Destination, type ItemKind, type ItemView,
@@ -175,6 +175,9 @@ export class Inventory {
   private readonly recipes = new Map<Craftable, CraftRow>();
   private readonly repairs = document.createElement('ul');
   private readonly noRepairs = document.createElement('p');
+  /** For each craft of the station, a contract that the player could write. */
+  private readonly contracts = document.createElement('ul');
+  private writing = new Map<Craft, CraftRow>();
   private readonly recyclables = document.createElement('ul');
   private readonly noRecyclables = document.createElement('p');
   private readonly recycleDialog = $<HTMLDialogElement>('#recycle');
@@ -695,7 +698,11 @@ export class Inventory {
     this.noRecyclables.textContent = 'Nothing in your backpack can be recycled here.';
     this.choices.className = 'choices';
     this.noRepairs.textContent = 'Nothing you carry or wear needs it.';
-    this.craft.content.append(this.choices, this.recipeList, note, heading, this.noRepairs, this.repairs,
+    const contractHeading = document.createElement('h3');
+    const contractNote = document.createElement('p');
+    contractHeading.textContent = 'Repair contracts';
+    contractNote.textContent = 'Whoever holds one can have one thing repaired as well as you could when you wrote it, without a tool, but brings the material.';
+    this.craft.content.append(this.choices, this.recipeList, note, heading, this.noRepairs, this.repairs, contractHeading, contractNote, this.contracts,
       recycleHeading, recycleNote, this.noRecyclables, this.recyclables);
   }
 
@@ -726,6 +733,13 @@ export class Inventory {
         skilled && !unequipped,
       );
     };
+    /** What a repair would come to with so much skill. */
+    const outlook = (skill: number, kind: Craftable, material: Material | undefined, maximum: number) => {
+      const { loss } = repairCost(kind);
+      const { success } = craftChances(skill, kind, material);
+      const risk = maximum > 2 * loss ? `. Failure: at most ${maximum - 2 * loss}` : '. Failure destroys it';
+      return `Success ${percent(success)}: ${maximum - loss} of ${maximum - loss}${success < 1 ? risk : ''}`;
+    };
     for (const button of this.choices.querySelectorAll('button')) {
       const { raw, material } = button.dataset as { raw: ItemKind; material?: Material };
       button.lastElementChild!.textContent = `${propertiesOf(material).name ?? PLAIN[raw]} ${this.held({ kind: raw, material })}`;
@@ -750,18 +764,35 @@ export class Inventory {
         const tile = this.spotFor(kind);
         if (tile) this.send({ type: 'repair', id, x: tile.x, y: tile.y });
       });
-      const { material, amount, loss } = repairCost(kind);
+      const { material, amount } = repairCost(kind);
       if (state === 'spent') row.show('Too worn to be repaired again', false, '', true);
       else {
-        const failed = maximum! - 2 * loss;
-        const { success } = craftChances(this.skillsNow[recipeOf(kind).skill], kind, own);
-        const risk = failed > 0 ? `. Failure: at most ${failed}` : '. Failure destroys it';
         show(row, { kind, material: own }, [{ kind: material, amount, material: own }],
-          `Success ${percent(success)}: ${maximum! - loss} of ${maximum! - loss}${success < 1 ? risk : ''}`, id);
+          outlook(this.skillsNow[recipeOf(kind).skill], kind, own, maximum!), id);
       }
       row.button.dataset.item = String(id);
       this.repairs.append(row.element);
       if (focused === this.repairs && chosen === String(id)) row.button.focus({ preventScroll: true });
+      const contract = this.contractFor(recipeOf(kind).skill);
+      if (state === 'spent' || !contract) continue;
+      const { level } = contract.repairs!;
+      const { from } = taskOf(kind, own);
+      const has = this.held({ kind: material, material: own });
+      const byContract = new CraftRow(contract, `${itemLabel(item)}, with the ${itemLabel(contract)}`, 'Use contract', () => {
+        const tile = this.spotFor(kind);
+        if (tile) this.send({ type: 'repair', id, x: tile.x, y: tile.y, contract: contract.id });
+      });
+      byContract.show(`${countLabel({ kind: material, amount, material: own })} (you have ${has})`, has >= amount,
+        level < from * 10 ? `Needs a contract for ${from} or more` : outlook(level, kind, own, maximum!), level >= from * 10);
+      byContract.button.dataset.item = `${id} by contract`;
+      this.repairs.append(byContract.element);
+      if (focused === this.repairs && chosen === `${id} by contract`) byContract.button.focus({ preventScroll: true });
+    }
+    for (const [skill, row] of this.writing) {
+      const level = this.skillsNow[skill];
+      const has = this.held({ kind: 'cloth' });
+      row.show(`${countLabel({ kind: 'cloth', amount: CONTRACT.cloth })} (you have ${has})`, has >= CONTRACT.cloth,
+        `${level < CONTRACT.from ? `Needs ${SKILLS[skill].name} ${CONTRACT.from / 10}` : `For repairs as with ${(level / 10).toFixed(1)}`}`, level >= CONTRACT.from);
     }
     this.noRepairs.hidden = this.repairs.childElementCount > 0;
     for (const { item } of this.items.values()) {
@@ -788,6 +819,13 @@ export class Inventory {
     this.recycling = item;
     this.ground.setTyping(true);
     this.recycleDialog.showModal();
+  }
+
+  /** The best contract for a craft directly in the backpack. */
+  private contractFor(skill: Skill): ItemView | undefined {
+    return [...this.items.values()].map(({ item }) => item)
+      .filter(({ id, place, repairs }) => repairs?.skill === skill && place.in === 'pack' && !this.isOffered(id))
+      .sort((a, b) => b.repairs!.level - a.repairs!.level)[0];
   }
 
   /** How much there is directly in the backpack of what work needs. */
@@ -843,6 +881,9 @@ export class Inventory {
         if (tile) this.send({ type: 'craft', kind, material: this.chosenFor(kind), x: tile.x, y: tile.y });
       }));
     }
+    this.writing = new Map(CRAFTS.filter((skill) => kinds.some((kind) => recipeOf(kind).skill === skill))
+      .map((skill) => [skill, new CraftRow({ kind: 'contract' }, `contract for ${SKILLS[skill].name}`, 'Write', () => this.send({ type: 'write', skill }))]));
+    this.contracts.replaceChildren(...[...this.writing.values()].map(({ element }) => element));
     const rows = [...this.recipes.values()];
     this.recipeList.replaceChildren();
     let group = '';
@@ -1260,6 +1301,17 @@ export class Inventory {
     } else if (item.kind === 'sewingkit') {
       if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
       else this.openCraft('anywhere');
+    } else if (item.repairs) {
+      const { skill } = item.repairs;
+      const { station } = Object.values(RECIPES).find((recipe) => recipe.skill === skill)!;
+      if (item.place.in !== 'pack') this.ground.notice('Take it into your backpack first.');
+      else if (skill !== 'tailoring' && !(station && this.ground.workplaceAtHand(station))) this.ground.notice(`Stand next to the ${station} first.`);
+      else {
+        this.openCraft(skill === 'tailoring' ? 'anywhere' : station);
+        const row = this.repairs.querySelector<HTMLButtonElement>('button[data-item$="by contract"]');
+        if (row) row.focus();
+        else this.ground.notice('You have nothing that this contract could repair.');
+      }
     } else if (kindOf(item).bag) this.send({ type: 'open', id: item.id });
     else if (item.place.in === 'worn') this.move(item, 1, { in: 'pack', at: null });
     else if (kindOf(item).slot) this.move(item, 1, { in: 'worn' });

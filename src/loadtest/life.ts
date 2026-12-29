@@ -65,6 +65,8 @@ export interface Work {
   site?: Site;
   /** In a house of its own or of a friend, it does nothing but put helms and gold into the bag there, take them out, and fix and release what lies there. The owner also sells them at the vendor there, and the friend buys them. */
   keeper?: Kept;
+  /** It does nothing but write repair contracts and repair worn swords with them at the anvil. */
+  mender?: boolean;
   /** With a house that will collapse, it waits for that and then takes what it can from there. */
   looter?: { site: Site; taken: number };
   /** Where it begins, as if it had just come there. */
@@ -193,6 +195,7 @@ export class Life {
   private readonly site: Work['site'];
   private readonly keeper: Work['keeper'];
   private readonly looter: Work['looter'];
+  private readonly mender: boolean;
   private hasFallen = false;
   /** Its own house or that of its friend. */
   private lodging: number | null = null;
@@ -205,7 +208,7 @@ export class Life {
   readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, site, keeper, looter, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, site, keeper, looter, mender = false, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -218,15 +221,16 @@ export class Life {
     this.site = site;
     this.keeper = keeper;
     this.looter = looter;
+    this.mender = mender;
     this.at = start;
     this.role = role;
     this.favourite = favourite;
     this.sight = sightOf(map);
-    if (!partner && !site && !keeper && !looter && role === 'worker') this.dig = this.findDig(name);
+    if (!partner && !site && !keeper && !looter && !mender && role === 'worker') this.dig = this.findDig(name);
   }
 
   get standing(): boolean {
-    return this.partner !== undefined || this.site !== undefined || this.keeper !== undefined || this.looter !== undefined || this.trade !== null || this.still > 0 || this.at !== 'home';
+    return this.partner !== undefined || this.site !== undefined || this.keeper !== undefined || this.looter !== undefined || this.mender || this.trade !== null || this.still > 0 || this.at !== 'home';
   }
 
   /** Lets time pass while the bot is not on its way somewhere. */
@@ -247,6 +251,14 @@ export class Life {
       else if (deed) this.send({ type: 'build', id: deed.id, x, y, design, door });
     } else if (this.keeper) this.keep(tile);
     else if (this.looter) this.grab(tile, this.looter);
+    else if (this.mender) {
+      this.pause(100, 300);
+      const contract = this.pack.find(({ kind }) => kind === 'contract');
+      const worn = this.pack.find((item) => item.kind === 'sword' && whyNotRepair(item) === null);
+      if (!contract || Math.random() < 0.1) this.send({ type: 'write', skill: 'blacksmithing' });
+      else if (worn) this.send({ type: 'repair', id: worn.id, contract: contract.id, ...this.stationOf('sword') });
+      this.wait += contract ? WORK_MS - 700 : 0;
+    }
     else if (this.trade) this.bargain(this.trade);
     else if (this.partner) {
       this.wait = 200;

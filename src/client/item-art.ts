@@ -830,6 +830,23 @@ kBBBBBBBBBBBBBnk
 ..kkkkkkkkkkkk..
 ................
 ................`,
+  contract: `
+................
+..kkkkkkkkkkk...
+.kwwwwwwwwwwwk..
+.kWkkwwwwwwwWk..
+..kkwbnbwwwwwk..
+...kwbbbbbbwwk..
+...kwbnbwwwwwk..
+...kwwwwwwwwwk..
+...kwWWWWWWWwk..
+...kwwwwwwwwwk..
+...kwWWWWwrrwk..
+...kwwwwwrrrrk..
+..kkkkkkkkrrkk..
+.kWWWWWWWWWWk...
+.kkkkkkkkkkkk...
+................`,
   smalldeed: `
 ................
 ..kkkkkkkkkkk...

@@ -5,18 +5,18 @@ import {
   SHIELDS, blockChance, damageBonus, damageOf, healed, hitChance, protectionOf, swingMs, teaches, type Weapon,
 } from '../shared/combat.ts';
 import {
-  CRAFT_MS, craftChances, isCraftable, lossOf, makesOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need,
+  CONTRACT, CRAFT_MS, craftChances, isCraftable, lossOf, makesOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craft, type Craftable, type Need,
 } from '../shared/crafting.ts';
 import { GATHER_MS, canWorkOn, useOf, type Source } from '../shared/gathering.ts';
 import {
   BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
-  type Destination, type ItemKind, type ItemView, type Offer, type Place, type Worn,
+  type Destination, type ItemKind, type ItemView, type Offer, type Place, type Repairs, type Worn,
 } from '../shared/items.ts';
 import { looksFrom, randomLooks, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, strideOf } from '../shared/monsters.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
-import { attempt, learn, lesson, maxHealth, noLocks, noSkills, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { attempt, learn, lesson, maxHealth, noLocks, noSkills, successChance, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
@@ -146,7 +146,9 @@ export interface Changes extends World {
 
 /** Something that takes time at a tile. */
 type Job = { target: Point } & (
-  | { type: 'use' | 'repair' | 'recycle'; item: number }
+  | { type: 'use' | 'recycle'; item: number }
+  /** Itself, or with the contract of this id. */
+  | { type: 'repair'; item: number; contract?: number }
   | { type: 'craft'; kind: Craftable; material?: Material }
 );
 
@@ -184,7 +186,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'demolish' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -1157,9 +1159,9 @@ export class Simulation {
     this.queueAction(id, { type: 'work', job: { type: 'craft', kind, material, target } });
   }
 
-  /** Queues repairing an item at its station. */
-  repair(id: number, item: number, target: Point): void {
-    this.queueAction(id, { type: 'work', job: { type: 'repair', item, target } });
+  /** Queues repairing an item at its station, itself or with a contract. */
+  repair(id: number, item: number, target: Point, contract?: number): void {
+    this.queueAction(id, { type: 'work', job: { type: 'repair', item, target, contract } });
   }
 
   /** Queues turning an item back into some of its material at its station. */
@@ -1188,7 +1190,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'demolish' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1412,11 +1414,11 @@ export class Simulation {
           const reason = command.type === 'buy' ? this.purchase(character, command)
             : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
           if (reason) this.refuse(character, reason);
-        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'turn' || command.type === 'demolish') {
+        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'turn' || command.type === 'write' || command.type === 'demolish') {
           const reason = command.type === 'build' ? this.build(character, command)
             : command.type === 'house' ? this.changeHouse(character, command) : command.type === 'evict' ? this.evict(character, command)
             : command.type === 'upkeep' ? this.payUpkeep(character, command)
-            : command.type === 'fix' ? this.fix(character, command) : command.type === 'turn' ? this.turn(character, command.id) : this.demolish(character);
+            : command.type === 'fix' ? this.fix(character, command) : command.type === 'turn' ? this.turn(character, command.id) : command.type === 'write' ? this.write(character, command.skill) : this.demolish(character);
           if (reason) this.refuse(character, reason);
         } else if (isForVendor(command)) {
           const reason = this.deal(character, command);
@@ -1823,7 +1825,13 @@ export class Simulation {
     if (job.type === 'repair') {
       if (!isCraftable(item.kind)) return 'unrepairable';
       const { material, amount } = repairCost(item.kind);
-      return whyNotRepair(item) ?? this.whyNotCraft(character, item.kind, item.material, [{ kind: material, amount, material: item.material }], target, item);
+      const contract = job.contract === undefined ? undefined : this.items.get(job.contract);
+      if (job.contract !== undefined) {
+        if (!contract?.repairs || !this.carries(character, contract)) return 'tool';
+        if (this.isLocked(character, contract)) return 'locked';
+        if (contract.repairs.skill !== recipeOf(item.kind).skill) return 'craft';
+      }
+      return whyNotRepair(item) ?? this.whyNotCraft(character, item.kind, item.material, [{ kind: material, amount, material: item.material }], target, item, contract?.repairs);
     }
     if (job.type === 'recycle') {
       if (!recycled(item)) return 'unrecyclable';
@@ -1843,12 +1851,15 @@ export class Simulation {
   }
 
   private whyNotCraft(
-    character: Character, kind: Craftable, material: Material | undefined, needs: Need[], target: Point, repaired?: Item,
+    character: Character, kind: Craftable, material: Material | undefined, needs: Need[], target: Point, repaired?: Item, by?: Repairs,
   ): Hindrance | null {
     const misplaced = this.whyNotAt(character, kind, target);
     if (misplaced) return misplaced;
-    if (character.skills[recipeOf(kind).skill] < taskOf(kind, material).from * 10) return 'skill';
-    if (!this.toolFor(character, kind, repaired)) return 'needed';
+    const { from } = taskOf(kind, material);
+    // A contract stands for the writer's tool as well as for the skill.
+    if (by && by.level < from * 10) return 'beyond';
+    if (!by && character.skills[recipeOf(kind).skill] < from * 10) return 'skill';
+    if (!by && !this.toolFor(character, kind, repaired)) return 'needed';
     const enough = needs.every((need) =>
       this.stacksFor(character, need).reduce((sum, stack) => sum + stack.amount, 0) >= need.amount);
     return enough ? null : 'materials';
@@ -1872,6 +1883,7 @@ export class Simulation {
     if (job.type === 'craft') return this.toolFor(character, job.kind);
     const item = this.items.get(job.item)!;
     if (job.type === 'use') return useOf(item)!.at === 'forge' ? undefined : item;
+    if (job.type === 'repair' && job.contract !== undefined) return undefined;
     return this.toolFor(character, item.kind as Craftable, item);
   }
 
@@ -1893,7 +1905,7 @@ export class Simulation {
       this.make(character, job.kind, job.material);
       this.rest(character);
     } else if (job.type === 'repair') {
-      this.mend(character, this.items.get(job.item)!);
+      this.mend(character, this.items.get(job.item)!, job.contract === undefined ? undefined : this.items.get(job.contract));
       this.rest(character);
     } else if (job.type === 'recycle') {
       this.takeApart(character, this.items.get(job.item)!);
@@ -1955,18 +1967,34 @@ export class Simulation {
     this.wearDown(character, tool, 1);
   }
 
-  /** One attempt at a repair, which costs the same either way but takes more off the maximum when it fails. */
-  private mend(character: Character, item: Item): void {
+  /** Writes down how well a character knows a craft now. Teaches nothing. */
+  private write(character: Character, skill: Craft): Refusal | null {
+    const level = character.skills[skill];
+    if (level < CONTRACT.from) return 'novice';
+    const need: Need = { kind: 'cloth', amount: CONTRACT.cloth };
+    if (this.stacksFor(character, need).length === 0) return 'cloth';
+    this.spend(character, need);
+    this.give(character, 'contract', 1, { maker: character.name, repairs: { skill, level } });
+    return null;
+  }
+
+  /**
+   * One attempt at a repair, which costs the same either way but takes more off the maximum when it fails.
+   * With a contract it is as if its writer made it, so it teaches nothing and wears no tool, and the contract is used up.
+   */
+  private mend(character: Character, item: Item, contract?: Item): void {
     const kind = item.kind as Craftable; // or it would have been refused
     const { material, amount, loss } = repairCost(kind);
-    const tool = this.toolFor(character, kind, item)!;
-    const success = this.useSkill(character.id, recipeOf(kind).skill, taskOf(kind, item.material));
+    const tool = contract ? undefined : this.toolFor(character, kind, item)!;
+    const task = taskOf(kind, item.material);
+    const success = contract ? this.random() < successChance(contract.repairs!.level, task) : this.useSkill(character.id, recipeOf(kind).skill, task);
+    if (contract) this.items.take(contract, 1, this.time);
     this.spend(character, { kind: material, amount, material: item.material });
     this.sendLoad(character);
     this.send(character, { type: 'repaired', kind, success });
     const maximum = item.maximum! - (success ? loss : 2 * loss);
     this.setDurability(character, item, success ? maximum : item.durability!, maximum);
-    this.wearDown(character, tool, 1);
+    if (tool) this.wearDown(character, tool, 1);
   }
 
   /** The item goes and the material comes in the same moment, as in crafting. Teaches nothing. */

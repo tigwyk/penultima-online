@@ -1,5 +1,5 @@
 import { gearDetails } from '../shared/combat.ts';
-import { DAY_MS, FEE, MAX_PRICE, VENDOR_ITEMS, VENDOR_STAYS_MS, costOf, feeOwed, type Vendor } from '../shared/houses.ts';
+import { DAY_MS, FEE, MAX_PRICE, VENDOR_ITEMS, VENDOR_STAYS_MS, costOf, feeOwed, type Vendor, type VendorView } from '../shared/houses.ts';
 import { countLabel, itemDetails, itemLabel, kindOf, type ItemView } from '../shared/items.ts';
 import { parseLooks, type Looks } from '../shared/looks.ts';
 import { cleanSpeech, isValidName, type ClientMessage, type ServerMessage } from '../shared/protocol.ts';
@@ -11,8 +11,8 @@ import { ShopRow } from './shop-row.ts';
 
 /** What this window needs from the world behind it. */
 export interface VendorGround {
-  /** A vendor as it is now, and whether it is the player's. */
-  vendorOf(id: number): { vendor: Vendor; yours: boolean } | null;
+  /** A vendor as it is now. */
+  vendorOf(id: number): VendorView | null;
   drawLooks(looks: Looks, canvas: HTMLCanvasElement): void;
   setTyping(typing: boolean): void;
   notice(text: string): void;
@@ -118,19 +118,19 @@ export class VendorWindow {
   /** Called every frame, because others can change the vendor, and time passes. */
   update(): void {
     const now = this.id !== null && this.ground.vendorOf(this.id);
-    if (now && now.vendor !== this.dressed) this.refresh();
+    if (now && now !== this.dressed) this.refresh();
   }
 
   /** Shows everything as it is now. */
   refresh(): void {
     const { id } = this;
-    const found = id === null ? null : this.ground.vendorOf(id);
-    if (id === null || !found) {
+    const vendor = id === null ? null : this.ground.vendorOf(id);
+    if (id === null || !vendor) {
       this.keep(this.buyRows, new Set());
       this.keep(this.priceRows, new Set());
       return;
     }
-    const { vendor, yours } = found;
+    const { yours } = vendor;
     const mine = this.pack();
     const goods = [...this.items.values()].filter(({ kind }) => kind !== 'gold').sort((a, b) => a.id - b.id);
     const gold = sumOfGold(mine);
@@ -198,15 +198,18 @@ export class VendorWindow {
   }
 
   /** Says how the fee stands. */
-  private account({ idle }: Vendor): string {
+  private account({ idle, rental }: VendorView): string {
     const gold = sumOfGold(this.items.values());
     if (!this.ledger) return '';
     const { until } = this.ledger;
+    const { rent = 0, ends = null } = rental ?? {};
+    const cost = rent ? 'fee and rent are' : 'fee is';
+    const notice = ends === null ? '' : ` The owner of the house has given notice: it must leave on ${dateOf(ends)}, and what it still has then lies on the floor for anyone to take.`;
     if (idle) {
-      return `It has ${goldLabel(gold)} and does not sell: its fee is not paid. Leave gold with it, so that it has at least ${feeOwed(until - Date.now())}. `
-        + `Otherwise it leaves on ${dateOf(until + VENDOR_STAYS_MS)}, and what it has lies on the floor for anyone to take.`;
+      return `It has ${goldLabel(gold)} and does not sell: its ${cost} not paid. Leave gold with it, so that it has at least ${feeOwed(until - Date.now(), rent)}. `
+        + `Otherwise it leaves on ${dateOf(until + VENDOR_STAYS_MS)}, and what it has lies on the floor for anyone to take.${notice}`;
     }
-    return `It has ${goldLabel(gold)}. Its fee is ${FEE} gold a day, whether it sells or not. That is paid until ${dateOf(until + Math.floor(gold / FEE) * DAY_MS)}.`;
+    return `It has ${goldLabel(gold)}. It costs ${rent ? `${FEE + rent} gold a day, ${FEE} for the fee and ${rent} for the rent` : `a fee of ${FEE} gold a day`}, whether it sells or not. That is paid until ${dateOf(until + Math.floor(gold / (FEE + rent)) * DAY_MS)}.${notice}`;
   }
 
   /** Removes the rows of what is no longer there. */

@@ -1,5 +1,5 @@
 import {
-  DEEDS, FIXED_ITEMS, HOUSE_NEEDS, HOUSE_SIZES, MAX_FRIENDS, MAX_HOUSE_NAME, NEGLECT_MS, UPKEEP, VENDORS, conditionOf, weeksToPay, type DoorSide, type HouseDesign, type HouseSize, type HouseView, type Site,
+  DAY_MS, DEEDS, FEE, FIXED_ITEMS, HOUSE_NEEDS, HOUSE_SIZES, MAX_FRIENDS, MAX_HOUSE_NAME, MAX_RENT, NEGLECT_MS, NOTICE_MS, UPKEEP, VENDORS, conditionOf, weeksToPay, type DoorSide, type HouseDesign, type HouseSize, type HouseView, type Site,
 } from '../shared/houses.ts';
 import { countLabel, type ItemView } from '../shared/items.ts';
 import { cleanSpeech, isValidName, type ClientMessage } from '../shared/protocol.ts';
@@ -56,6 +56,17 @@ export class HouseWindows {
   private readonly doorButton = button('', () => this.send({ type: 'house', open: !this.read?.open }));
   private readonly vendors = document.createElement('p');
   private readonly hire = button('Place a vendor where you stand', () => this.send({ type: 'hire' }));
+  /** For whoever could rent a spot. */
+  private readonly offer = document.createElement('p');
+  private readonly rentButton = button('Rent a spot where you stand', () => this.askRent());
+  /** For the owner. */
+  private readonly letting = document.createElement('form');
+  private readonly spots = document.createElement('input');
+  private readonly rent = document.createElement('input');
+  private readonly renters = document.createElement('ul');
+  private readonly collect = button('', () => this.send({ type: 'collectRent' }));
+  private readonly agreement = document.querySelector<HTMLDialogElement>('#agreement')!;
+  private agreed: ClientMessage | null = null;
   private readonly dialog = document.querySelector<HTMLDialogElement>('#demolish')!;
   /** The house whose sign is shown, as it was last seen. */
   private read: HouseView | null = null;
@@ -101,16 +112,32 @@ export class HouseWindows {
       this.friend.value = '';
       this.friend.blur();
     });
-    for (const input of [this.name, this.friend]) {
+    for (const [input, title, least, most] of [[this.spots, 'Spots for vendors of others', 0, VENDORS.medium], [this.rent, 'Rent for each, in gold a day', 1, MAX_RENT]] as const) {
+      Object.assign(input, { type: 'number', min: String(least), max: String(most), step: '1', required: true });
+      const labelled = document.createElement('label');
+      labelled.append(title, input);
+      this.letting.append(labelled);
+    }
+    this.letting.append(button('Offer these spots', null), this.renters, this.collect);
+    this.letting.addEventListener('submit', (event) => {
+      event.preventDefault();
+      this.send({ type: 'let', spots: this.spots.valueAsNumber, rent: this.rent.valueAsNumber });
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    for (const input of [this.name, this.friend, this.spots, this.rent]) {
       input.addEventListener('focus', () => ground.setTyping(true));
       input.addEventListener('blur', () => ground.setTyping(false));
     }
-    this.sign.content.append(this.about, this.vendors, this.hire, this.condition, this.payWeek, this.payAll, this.friends, this.owner);
+    this.sign.content.append(this.about, this.vendors, this.offer, this.rentButton, this.hire, this.condition, this.payWeek, this.payAll, this.letting, this.friends, this.owner);
     this.sign.moveTo(12, 12);
     this.sign.element.hidden = true;
     this.dialog.querySelector('form')!.addEventListener('submit', (event) => {
       if (((event as SubmitEvent).submitter as HTMLButtonElement | null)?.value === 'demolish') this.send({ type: 'demolish' });
     }, { signal });
+    this.agreement.querySelector('form')!.addEventListener('submit', (event) => {
+      if (((event as SubmitEvent).submitter as HTMLButtonElement | null)?.value === 'agree' && this.agreed) this.send(this.agreed);
+    }, { signal });
+    this.agreement.addEventListener('close', () => ground.setTyping(this.agreement.open), { signal });
     this.dialog.addEventListener('close', () => ground.setTyping(this.dialog.open), { signal });
   }
 
@@ -172,6 +199,8 @@ export class HouseWindows {
 
   open(house: HouseView): void {
     this.name.value = house.name;
+    this.spots.value = String(house.letting?.spots ?? 0);
+    this.rent.value = String(house.letting?.rent || 20);
     this.show(house);
     this.sign.element.hidden = false;
     this.sign.raise();
@@ -180,19 +209,43 @@ export class HouseWindows {
   close(): void {
     this.stopPlanning();
     this.dialog.close();
+    this.agreement.close();
   }
 
   private show(house: HouseView): void {
     if (this.read?.id === house.id && this.read.name !== house.name) this.name.value = house.name;
+    if (this.read?.id === house.id && this.read.letting?.spots !== house.letting?.spots) this.spots.value = String(house.letting?.spots ?? 0); // a notice takes one away
     this.read = house;
     this.sign.rename(house.name);
     this.about.textContent = `Built by ${house.builder}. ${house.open ? 'Everyone may enter.' : house.yours ? 'Only you and your friends may enter.' : house.friend ? 'It is private, but you are a friend and may enter.' : 'It is private.'}${
       house.yours ? ` Right-click something on its floor, or press X next to it, to fix it there. It holds ${FIXED_ITEMS[house.size]} fixed things.` : ''}`;
     this.showUpkeep(house);
-    const count = house.vendors?.length ?? 0;
-    this.vendors.textContent = house.yours ? `Vendors: ${count} of ${VENDORS[house.size]}. They sell your things while you are away. Go inside to place one.`
+    const { vendors = [], offer, letting } = house;
+    const count = vendors.length;
+    const rented = vendors.filter(({ rental }) => rental && house.yours);
+    const limit = VENDORS[house.size];
+    const taken = count - rented.length + Math.max(rented.length, letting?.spots ?? 0);
+    this.vendors.textContent = house.yours ? `Vendors: ${count} of ${limit}. They sell your things while you are away. Go inside to place one.`
       : count ? 'Vendors sell things inside.' : 'No vendors inside.';
-    this.hire.hidden = !house.yours || count >= VENDORS[house.size];
+    this.hire.hidden = !house.yours || taken >= limit;
+    this.offer.hidden = !offer;
+    this.rentButton.hidden = !offer || house.yours;
+    this.offer.textContent = offer ? `${offer.free === 1 ? 'A spot for a vendor is' : `${offer.free} spots for vendors are`} free to rent, for ${offer.rent} gold a day.${house.yours ? '' : ' Go inside to rent one.'}` : '';
+    this.letting.hidden = !house.yours;
+    this.spots.max = String(limit);
+    this.renters.replaceChildren(...rented.map(({ id, name, rental }) => {
+      const row = document.createElement('li');
+      const { renter, rent, ends } = rental!;
+      row.append(`${renter} rents a spot for ${name}, for ${rent} gold a day.${ends === null ? '' : ` It leaves on ${dateOf(ends)}.`}`);
+      if (ends === null) {
+        const end = button('Give notice', () => this.askNotice(id, renter));
+        end.ariaLabel = `Give notice to ${renter}`;
+        row.append(end);
+      }
+      return row;
+    }));
+    this.collect.hidden = !letting?.earned;
+    this.collect.textContent = `Collect the rent (${letting?.earned ?? 0} gold)`;
     this.owner.hidden = this.friends.hidden = !house.yours;
     this.friendList.replaceChildren(...(house.friends ?? []).map((name) => {
       const row = document.createElement('li');
@@ -227,6 +280,7 @@ export class HouseWindows {
   private stopReading(): void {
     this.read = null;
     this.dialog.close();
+    this.agreement.close();
     hide(this.sign);
   }
 
@@ -234,6 +288,29 @@ export class HouseWindows {
     if (!this.planned) return;
     const { deed, site: { x, y, design, door } } = this.planned;
     this.send({ type: 'build', id: deed, x, y, design, door });
+  }
+
+  private askRent(): void {
+    if (!this.read?.offer) return;
+    const { id, offer: { rent } } = this.read;
+    const left = this.ground.upkeepLeft(id);
+    const day = Date.now() + left;
+    this.ask(`Rent a spot in ${this.read.name}?`, `It costs ${rent} gold a day, and the fee of ${FEE} gold a day like every vendor. You pay the first rent now from your backpack. After that both come from the gold of the vendor. `
+      + `The upkeep of the house is ${left < 0 ? 'owed since' : 'paid until'} ${dateOf(day)}. Unless someone pays, the house collapses on ${dateOf(day + NEGLECT_MS)}, and what your vendor has lies on the ground for anyone to take. `
+      + `The owner of the house can end this with ${NOTICE_MS / DAY_MS} days of notice, and cannot raise your rent. You can leave at any time.`, 'Rent it', { type: 'rent', id, rent });
+  }
+
+  private askNotice(id: number, renter: string): void {
+    this.ask(`Give notice to ${renter}?`, `The vendor leaves in ${NOTICE_MS / DAY_MS} days, and what it still has then lies on the floor for an hour. You cannot take this back. The spot is not offered again unless you do so.`, 'Give notice', { type: 'notice', id });
+  }
+
+  private ask(title: string, text: string, yes: string, message: ClientMessage): void {
+    this.agreed = message;
+    this.agreement.querySelector('h2')!.textContent = title;
+    this.agreement.querySelector('p')!.textContent = text;
+    this.agreement.querySelector('[value=agree]')!.textContent = yes;
+    this.ground.setTyping(true);
+    this.agreement.showModal();
   }
 
   private askDemolish(): void {

@@ -21,8 +21,8 @@ import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
 import {
-  DAY_MS, DEEDS, FEE, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, NEGLECT_MS, UPKEEP, VENDORS, VENDOR_ITEMS, VENDOR_STAYS_MS, WEEK_MS, areaOf, costOf, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, ringOf, weeksToPay, whyNotBuild, yardOf,
-  type House, type HouseView, type Sale, type Vendor,
+  DAY_MS, DEEDS, FEE, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, NEGLECT_MS, NOTICE_MS, UPKEEP, VENDORS, VENDOR_ITEMS, VENDOR_STAYS_MS, WEEK_MS, areaOf, costOf, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, ringOf, weeksToPay, whyNotBuild, yardOf,
+  type House, type HouseView, type Sale, type Vendor, type VendorView,
 } from '../shared/houses.ts';
 import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
@@ -99,6 +99,13 @@ export interface HouseRecord extends House {
   vendors?: VendorRecord[];
   /** The names of vendors that left while no character of its owner was in the world. */
   departed?: string[];
+  /** How many spots for vendors others can rent, taken or not, and for how much a day. */
+  spots?: number;
+  rent?: number;
+  /** Gold from renters that waits for its owner. It is out of the world until then, as the gold log says. */
+  earned?: number;
+  /** Rented vendors that left while their renter was not in the world. */
+  farewells?: { renter: number; name: string; notice: boolean }[];
 }
 
 /** A vendor as it is saved, with its house. Its goods and gold are items. */
@@ -107,6 +114,12 @@ export interface VendorRecord extends Vendor {
   paid: number;
   /** Since its owner last looked. */
   sales: Sale[];
+  /** The id of the character who rents its spot. Missing for those of the owner of the house. */
+  renter?: number;
+  /** What the spot costs a day, as agreed. */
+  rent?: number;
+  /** World time until which it may stay after a notice. */
+  ends?: number;
 }
 
 /** The whole world, as loaded when the server starts. */
@@ -137,7 +150,7 @@ type Job = { target: Point } & (
   | { type: 'craft'; kind: Craftable; material?: Material }
 );
 
-type VendorCommand = ClientMessage & { type: 'hire' | 'dress' | 'dismiss' | 'stock' | 'unstock' | 'leaveGold' | 'collectGold' | 'purchase' };
+type VendorCommand = ClientMessage & { type: 'hire' | 'let' | 'rent' | 'notice' | 'collectRent' | 'dress' | 'dismiss' | 'stock' | 'unstock' | 'leaveGold' | 'collectGold' | 'purchase' };
 type TradeCommand = ClientMessage & { type: 'trade' | 'offer' | 'accept' | 'cancel' };
 
 /**
@@ -391,6 +404,9 @@ export class Simulation {
     this.rebuilt.add(id);
     for (const item of this.lyingIn(house)) if (!item.corpse) this.items.fix(item, null, this.time);
     for (const vendor of house.vendors ?? []) this.unload(vendor);
+    for (let left = house.earned ?? 0; left > 0; left -= MAX_STACK) {
+      this.items.create('gold', Math.min(left, MAX_STACK), { in: 'ground', ...doorstepOf(house), z: 0 }, this.time, {}, { who: null, reason: 'rent' });
+    }
     this.monsters.remap(areaOf(house));
     for (const character of this.present.values()) this.send(character, { type: 'houseGone', id, ...(collapsed && { collapsed }) });
   }
@@ -434,6 +450,7 @@ export class Simulation {
   private changeHouse(character: Character, { name, open, befriend, unfriend }: Command & { type: 'house' }): Refusal | null {
     const house = this.houseAtHand(character);
     if (typeof house === 'string') return house;
+    if (open === false && isRented(house)) return 'rented';
     const friends = new Set(house.friends);
     for (const other of [befriend, unfriend]) {
       if (other === undefined) continue;
@@ -446,7 +463,7 @@ export class Simulation {
       else friends.delete(friend.id);
     }
     if (friends.size > MAX_FRIENDS) return 'friendsFull';
-    this.setHouse({ ...house, ...(name !== undefined && { name }), ...(open !== undefined && { open }), friends: [...friends] });
+    this.setHouse({ ...house, ...(name !== undefined && { name }), ...(open !== undefined && { open }), ...(open === false && { spots: 0 }), friends: [...friends] });
     this.shutOut();
     return null;
   }
@@ -529,17 +546,31 @@ export class Simulation {
 
   /** Says whose it is and who its friends are only to its owner. */
   private viewHouse(house: HouseRecord, character: Character): HouseView {
-    const { account: _, friends = [], paid, vendors = [], departed: __, ...view } = house;
+    const { account: _, friends = [], paid, vendors = [], departed: __, farewells: ___, spots = 0, rent = 0, earned = 0, ...view } = house;
+    const free = spots - vendors.filter(({ renter }) => renter).length;
     const standing = this.standing(house, character);
     return {
-      ...view, left: paid - this.time, ...standing, ...(vendors.length > 0 && { vendors: vendors.map(({ paid: ___, sales: ____, ...vendor }) => vendor) }),
+      ...view, left: paid - this.time, ...standing, ...(vendors.length > 0 && { vendors: vendors.map((vendor) => this.viewVendor(house, vendor, character)) }),
+      ...(free > 0 && { offer: { free, rent } }), ...(standing.yours && { letting: { spots, rent, earned } }),
       ...(standing.yours && { friends: friends.flatMap((id) => [...this.roster.values()].find((one) => one.id === id)?.name ?? []) }),
     };
+  }
+
+  private viewVendor(house: HouseRecord, { paid: _, sales: __, renter, rent = 0, ends, ...vendor }: VendorRecord, character: Character): VendorView {
+    const yours = this.owns(character, house, renter);
+    const name = renter && (yours || this.standing(house, character).yours) && [...this.roster.values()].find(({ id }) => id === renter)?.name;
+    return { ...vendor, yours, ...(name && { rental: { renter: name, rent, ends: ends === undefined ? null : ends - this.time } }) };
+  }
+
+  /** Whether a vendor in a house is someone's: that of its renter or, without one, of the owner of the house. */
+  private owns(character: Character, house: HouseRecord, renter: number | undefined): boolean {
+    return renter ? renter === character.id : this.standing(house, character).yours;
   }
 
   private demolish(character: Character): Refusal | null {
     const house = this.houseAtHand(character);
     if (typeof house === 'string') return house;
+    if (isRented(house)) return 'rented';
     if (house.vendors?.length) return 'vendors';
     this.tearDown(house.id);
     for (const { kind, amount } of HOUSE_NEEDS[house.size]) this.give(character, kind, amount / 2);
@@ -570,7 +601,7 @@ export class Simulation {
   private tellLedger(id: number): void {
     const { house, vendor } = this.vendor(id)!;
     for (const viewer of this.watching.get(-id) ?? []) {
-      if (this.standing(house, viewer).yours) this.send(viewer, { type: 'ledger', id, left: vendor.paid - this.time, sales: vendor.sales });
+      if (this.owns(viewer, house, vendor.renter)) this.send(viewer, { type: 'ledger', id, left: vendor.paid - this.time, sales: vendor.sales });
     }
   }
 
@@ -578,12 +609,16 @@ export class Simulation {
   private deal(character: Character, command: VendorCommand): Refusal | null {
     if (command.type === 'hire') return this.hire(character);
     if (command.type === 'purchase') return this.buyFrom(character, command);
+    if (command.type === 'let') return this.letSpots(character, command);
+    if (command.type === 'rent') return this.rentSpot(character, command);
+    if (command.type === 'notice') return this.giveNotice(character, command.id);
+    if (command.type === 'collectRent') return this.collectRent(character);
     const item = 'item' in command ? this.items.get(command.item) : undefined;
     const id = command.type === 'unstock' ? (item?.place.in === 'vendor' ? item.place.vendor : 0) : command.id;
     const found = this.vendor(id);
     if (!found) return 'gone';
     if (!character.open.has(-id)) return 'far';
-    if (!this.standing(found.house, character).yours) return 'forbidden';
+    if (!this.owns(character, found.house, found.vendor.renter)) return 'forbidden';
     switch (command.type) {
       case 'dress':
         this.setVendor(id, { name: command.name, looks: command.looks }, true);
@@ -629,14 +664,70 @@ export class Simulation {
   private hire(character: Character): Refusal | null {
     const house = this.map.houseAt(character.tile);
     if (!house || !this.standing(house, character).yours) return 'outside';
+    const { vendors = [], spots = 0 } = house;
+    const rented = vendors.filter(({ renter }) => renter).length;
+    if (vendors.length - rented + Math.max(rented, spots) >= VENDORS[house.size]) return 'vendorsFull';
+    return this.place(character, house);
+  }
+
+  /** Puts a new vendor where a character stands in a house. Its first day costs no fee. */
+  private place(character: Character, house: HouseRecord, rental: Pick<VendorRecord, 'renter' | 'rent'> = {}): Refusal | null {
     const { vendors = [] } = house;
-    if (vendors.length >= VENDORS[house.size]) return 'vendorsFull';
     const { x, y } = character.tile;
     if (vendors.some((other) => other.x === x && other.y === y)) return 'occupied';
     this.setHouse({
       ...house,
-      vendors: [...vendors, { id: ++this.lastVendor, name: 'Vendor', looks: randomLooks(this.random), direction: character.direction, x, y, idle: false, paid: this.time + DAY_MS, sales: [] }],
+      vendors: [...vendors, { id: ++this.lastVendor, name: 'Vendor', looks: randomLooks(this.random), direction: character.direction, x, y, idle: false, paid: this.time + DAY_MS, sales: [], ...rental }],
     });
+    return null;
+  }
+
+  private letSpots(character: Character, { spots, rent }: VendorCommand & { type: 'let' }): Refusal | null {
+    const house = this.houseAtHand(character);
+    if (typeof house === 'string') return house;
+    if (spots > 0 && !house.open) return 'private';
+    if (spots + (house.vendors ?? []).filter(({ renter }) => !renter).length > VENDORS[house.size]) return 'vendorsFull';
+    this.setHouse({ ...house, spots, rent });
+    return null;
+  }
+
+  /** The first day is paid from the backpack, all others from the gold of the vendor. */
+  private rentSpot(character: Character, { id, rent }: VendorCommand & { type: 'rent' }): Refusal | null {
+    const house = this.map.houses.get(id);
+    if (!house) return 'gone';
+    if (this.standing(house, character).yours) return 'ownSpot';
+    if (this.map.houseAt(character.tile) !== house) return 'indoors';
+    if ([...this.map.houses.values()].some(({ vendors = [] }) => vendors.some(({ renter }) => renter === character.id))) return 'oneSpot';
+    if ((house.spots ?? 0) <= (house.vendors ?? []).filter(({ renter }) => renter).length) return 'noSpot';
+    if (rent !== house.rent) return 'newRent';
+    if (sumOf(this.stacksOf(character, 'gold')) < rent) return 'poor';
+    const reason = this.place(character, { ...house, earned: (house.earned ?? 0) + rent }, { renter: character.id, rent });
+    if (reason) return reason;
+    this.spend(character, { kind: 'gold', amount: rent }, { who: character.id, reason: 'rent' });
+    this.sendLoad(character);
+    return null;
+  }
+
+  /** The spot is not offered again when the renter has gone. */
+  private giveNotice(character: Character, id: number): Refusal | null {
+    const house = this.houseAtHand(character);
+    if (typeof house === 'string') return house;
+    const vendor = house.vendors?.find((one) => one.id === id);
+    if (!vendor?.renter) return 'gone';
+    if (vendor.ends !== undefined) return null;
+    this.setHouse({ ...house, spots: Math.max(0, (house.spots ?? 0) - 1), vendors: house.vendors!.map((one) => (one === vendor ? { ...one, ends: this.time + NOTICE_MS } : one)) });
+    return null;
+  }
+
+  private collectRent(character: Character): Refusal | null {
+    const house = this.houseAtHand(character);
+    if (typeof house === 'string') return house;
+    const gold = Math.min(house.earned ?? 0, MAX_STACK);
+    if (gold === 0) return null;
+    if (!this.hasRoom(character, { kind: 'gold' }, gold, 0)) return 'full';
+    this.give(character, 'gold', gold, {}, { who: character.id, reason: 'rent' });
+    this.setHouse({ ...house, earned: house.earned! - gold });
+    this.sendLoad(character);
     return null;
   }
 
@@ -705,36 +796,52 @@ export class Simulation {
     else this.items.move(item, amount, to, this.time);
   }
 
-  /** Takes the fee of every day that has begun, as far as the gold goes. Whoever cannot pay does not sell, and leaves in the end. */
+  /** Takes the fee, and the rent for the owner of the house, of every day that has begun, as far as the gold goes. Whoever cannot pay does not sell, and leaves in the end. */
   private takeFees(): void {
     for (const { vendors = [] } of [...this.map.houses.values()]) {
       for (const { id, idle, ...vendor } of vendors) {
-        if (vendor.paid > this.time) continue;
+        const { rent = 0, ends = Infinity } = vendor;
+        if (vendor.paid > this.time && ends > this.time) continue;
         let { paid } = vendor;
-        while (paid <= this.time && sumOf(this.tillOf(id)) >= FEE) {
-          let left = FEE;
-          for (const stack of this.tillOf(id)) {
-            const part = Math.min(left, stack.amount);
-            if (part > 0) this.items.take(stack, part, this.time, { who: null, reason: 'fee' });
-            left -= part;
-          }
+        let earned = 0;
+        while (paid <= this.time && paid < ends && sumOf(this.tillOf(id)) >= FEE + rent) {
+          this.payOut(id, FEE, 'fee');
+          this.payOut(id, rent, 'rent');
+          earned += rent;
           paid += DAY_MS;
         }
+        if (earned > 0) {
+          const { house } = this.vendor(id)!;
+          this.setHouse({ ...house, earned: (house.earned ?? 0) + earned });
+        }
         const isIdle = paid <= this.time;
-        if (this.time >= paid + VENDOR_STAYS_MS) this.leaveUnpaid(id);
+        if (this.time >= ends) this.moveOut(id, true);
+        else if (this.time >= paid + VENDOR_STAYS_MS) this.moveOut(id, false);
         else if (paid !== vendor.paid || isIdle !== idle) this.setVendor(id, { paid, idle: isIdle }, isIdle !== idle);
       }
     }
   }
 
-  /** What a vendor had lies where it stood for an hour. Its owner is told, now or on the next arrival. */
-  private leaveUnpaid(id: number): void {
+  private payOut(vendor: number, amount: number, reason: 'fee' | 'rent'): void {
+    let left = amount;
+    for (const stack of this.tillOf(vendor)) {
+      const part = Math.min(left, stack.amount);
+      if (part > 0) this.items.take(stack, part, this.time, { who: null, reason });
+      left -= part;
+    }
+  }
+
+  /** What a vendor had lies where it stood for an hour. Whose it was is told, now or on the next arrival. */
+  private moveOut(id: number, notice: boolean): void {
     const { house, vendor } = this.vendor(id)!;
     this.unload(vendor);
     this.discharge(id);
-    const owners = [...this.present.values()].filter(({ account, lingerUntil }) => account !== null && account === house.account && lingerUntil === null);
-    for (const owner of owners) this.send(owner, { type: 'vendorsLeft', names: [vendor.name] });
-    if (owners.length === 0) this.map.put({ ...this.map.houses.get(house.id)!, departed: [...house.departed ?? [], vendor.name] });
+    const { renter, name } = vendor;
+    const owners = [...this.present.values()].filter((one) => one.lingerUntil === null && this.owns(one, house, renter));
+    for (const owner of owners) this.send(owner, { type: 'vendorsLeft', names: [name], ...(notice && { notice }) });
+    if (owners.length > 0) return;
+    const left = this.map.houses.get(house.id)!;
+    this.map.put({ ...left, ...(renter ? { farewells: [...left.farewells ?? [], { renter, name, notice }] } : { departed: [...left.departed ?? [], name] }) });
   }
 
   /** Makes a vendor vanish who has nothing. */
@@ -750,6 +857,13 @@ export class Simulation {
   }
 
   private tellDeparted(character: Character): void {
+    for (const house of [...this.map.houses.values()]) {
+      const mine = house.farewells?.filter(({ renter }) => renter === character.id) ?? [];
+      if (mine.length === 0) continue;
+      for (const { name, notice } of mine) this.send(character, { type: 'vendorsLeft', names: [name], ...(notice && { notice }) });
+      this.map.put({ ...house, farewells: house.farewells!.filter(({ renter }) => renter !== character.id) });
+      this.rebuilt.add(house.id);
+    }
     const house = character.account === null ? null : this.houseOf(character.account);
     if (!house?.departed?.length) return;
     this.send(character, { type: 'vendorsLeft', names: house.departed });
@@ -824,6 +938,10 @@ export class Simulation {
     }
     this.items.removeAllOf(id, this.time);
     for (const house of [...this.map.houses.values()]) if (house.friends?.includes(id)) this.setHouse({ ...house, friends: house.friends.filter((friend) => friend !== id) });
+    for (const vendor of [...this.map.houses.values()].flatMap(({ vendors = [] }) => vendors.filter(({ renter }) => renter === id))) {
+      this.unload(vendor);
+      this.discharge(vendor.id);
+    }
     this.roster.delete(character.name.toLowerCase());
     this.changed.delete(character);
     this.removed.push(id);
@@ -838,7 +956,7 @@ export class Simulation {
     character.name = name;
     this.roster.set(name.toLowerCase(), character);
     for (const house of [...this.map.houses.values()]) {
-      if (house.builder === builder || house.friends?.includes(id)) this.setHouse({ ...house, builder: house.builder === builder ? name : house.builder });
+      if (house.builder === builder || house.friends?.includes(id) || house.vendors?.some(({ renter }) => renter === id)) this.setHouse({ ...house, builder: house.builder === builder ? name : house.builder });
     }
     this.changed.add(character);
     for (const other of character.known) {
@@ -2353,7 +2471,7 @@ export class Simulation {
     watchers?.delete(character);
     if (watchers?.size === 0) this.watching.delete(id);
     // Only now its owner has surely seen them.
-    if (visited && visited.vendor.sales.length > 0 && this.standing(visited.house, character).yours) this.setVendor(-id, { sales: [] }, false);
+    if (visited && visited.vendor.sales.length > 0 && this.owns(character, visited.house, visited.vendor.renter)) this.setVendor(-id, { sales: [] }, false);
   }
 
   private isOverloaded(character: Character): boolean {
@@ -2389,7 +2507,11 @@ export class Simulation {
   private sees(character: Character, place: Place): boolean {
     if (place.in === 'ground') return inView(character.tile, place);
     if (place.in === 'bag') return character.open.has(place.bag);
-    if (place.in === 'vendor') return character.open.has(-place.vendor) && (place.price !== null || this.standing(this.vendor(place.vendor)!.house, character).yours);
+    if (place.in === 'vendor') {
+      if (!character.open.has(-place.vendor)) return false;
+      const { house, vendor } = this.vendor(place.vendor)!;
+      return place.price !== null || this.owns(character, house, vendor.renter);
+    }
     return place.owner === character.id && (place.in !== 'bank' || character.open.has(BANK_BOX));
   }
 
@@ -2569,7 +2691,11 @@ function sidesOf({ sides: [one, other] }: Trade, character: Character): { mine: 
 }
 
 function isForVendor(command: Command): command is VendorCommand {
-  return ['hire', 'dress', 'dismiss', 'stock', 'unstock', 'leaveGold', 'collectGold', 'purchase'].includes(command.type);
+  return ['hire', 'let', 'rent', 'notice', 'collectRent', 'dress', 'dismiss', 'stock', 'unstock', 'leaveGold', 'collectGold', 'purchase'].includes(command.type);
+}
+
+function isRented({ vendors = [] }: HouseRecord): boolean {
+  return vendors.some(({ renter }) => renter);
 }
 
 function sumOf(stacks: Item[]): number {

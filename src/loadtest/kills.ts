@@ -9,6 +9,7 @@
  * Builders put up a house and take it down, over and over: the deeds they have left tell what must be left of their logs and ingots.
  * Keepers put helms and gold into a bag in a house and take them out, and its owner fixes and releases what lies there: every helm stays one, in that house. They pay the upkeep too, as the gold log says.
  * The owner also sells them at a vendor there, sets prices, takes them back and collects the gold, and the friend buys them. The vendors owe some days of their fee, or will soon.
+ * The friend rents a spot in the same house and sells there too, the owner gives notice, offers the spot again and collects the rent. The first agreements end one after the other.
  * Neglected houses collapse one after the other: each stands with its things fixed, or is gone and all of them lie there, also what its vendor had.
  * Some fighters hunt deer and hungry wolves. Corpses show when each animal died, so the herds can be worked out from them.
  */
@@ -61,6 +62,10 @@ const FALL_EVERY_MS = 2_500;
 const TILL = 40;
 /** Until when the fee of each vendor of the keepers is paid at the start. */
 const feePaid = (i: number) => (i + 1) * 4_000 - (i % 5) * DAY_MS;
+/** One agreement in each house of the keepers from the beginning, with a day to pay soon and an end a little later. */
+const RENT = 7;
+const LEASED = 100;
+const leaseAt = (i: number, { x, y }: Point, renter: number) => ({ ...vendorAt(KEEPERS / 2 + RUINS + i, x + 2, y + 2, (i + 1) * 2_000), renter, rent: RENT, ends: (i + 1) * 4_000 + 1_000 });
 const vendorAt = (i: number, x: number, y: number, paid: number) => ({ id: i + 1, name: 'Vendor', looks: looksFrom(i), direction: 0 as const, x, y, idle: false, paid, sales: [] });
 /** What each builder begins with. */
 const STOCK = { deeds: 110, logs: 10_000, ingots: 5_000 };
@@ -160,6 +165,7 @@ for (const [i, { size }] of sites.entries()) {
 for (const [i, { x, y }] of homesteads.entries()) {
   add('bag', 1, { x: x + 2, y: y + 3, expires: GROUND_MS });
   for (let n = 0; n < HELMS; n++) add('platehelm', 1, { owner: ALL + BUILDERS + 2 * i + 1 + n % 2 });
+  add('gold', LEASED, { vendor: KEEPERS / 2 + RUINS + 1 + i });
   for (const n of [1, 2]) add('gold', PURSE, { owner: ALL + BUILDERS + 2 * i + n });
 }
 /** The ids of what is in each: a bag, what is in it, an empty bag, and one that a vendor sells. No bot that comes by picks up bags. */
@@ -181,15 +187,16 @@ const database = await createTestDatabase();
 const look = new pg.Client(database.url);
 const problems: string[] = [];
 const tally = newTally();
-const kept = { fixed: 0, released: 0, putIn: 0, takenOut: 0, paid: 0, stocked: 0, unstocked: 0, bought: 0, collected: 0 };
+const kept = { fixed: 0, released: 0, putIn: 0, takenOut: 0, paid: 0, stocked: 0, unstocked: 0, bought: 0, collected: 0, rented: 0, noticed: 0, rentCollected: 0 };
+let rentDays = 0;
 let fees = 0;
 let fallen = 0;
 try {
   const seeding = await ShardDatabase.open(database.url);
   await createSessions(database.url, homes.map((_, i) => botName(i)));
   await seeding.save({
-    time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS + PURSE * KEEPERS + TILL * RUINS }],
-    houses: [...ruins.map((site, i) => ({ ...site, id: KEEPERS / 2 + 1 + i, name: 'Ruin', builder: 'Nobody', account: null, open: true, paid: (i + 1) * FALL_EVERY_MS - NEGLECT_MS, vendors: [vendorAt(KEEPERS / 2 + i, site.x + 2, site.y + 3, WEEK_MS)] })), ...homesteads.map((site, i) => ({ ...site, id: i + 1, paid: PAID, name: 'Home', builder: botName(ALL + BUILDERS + 2 * i), account: ALL + BUILDERS + 2 * i + 1, open: false, friends: [ALL + BUILDERS + 2 * i + 2], vendors: [vendorAt(i, site.x + 3, site.y + 3, feePaid(i))] }))],
+    time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS + PURSE * KEEPERS + TILL * RUINS + LEASED * KEEPERS / 2 }],
+    houses: [...ruins.map((site, i) => ({ ...site, id: KEEPERS / 2 + 1 + i, name: 'Ruin', builder: 'Nobody', account: null, open: true, paid: (i + 1) * FALL_EVERY_MS - NEGLECT_MS, vendors: [vendorAt(KEEPERS / 2 + i, site.x + 2, site.y + 3, WEEK_MS)] })), ...homesteads.map((site, i) => ({ ...site, id: i + 1, paid: PAID, name: 'Home', builder: botName(ALL + BUILDERS + 2 * i), account: ALL + BUILDERS + 2 * i + 1, open: true, spots: 1, rent: RENT, friends: [ALL + BUILDERS + 2 * i + 2], vendors: [vendorAt(i, site.x + 3, site.y + 3, feePaid(i)), leaseAt(i, site, ALL + BUILDERS + 2 * i + 2)] }))],
     characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)) })),
   });
   await seeding.close();
@@ -318,7 +325,7 @@ try {
     const helms = await query<{ home: number; helms: number; ids: number }>(`
       SELECT h.id - 1 AS home, count(*)::int AS helms, count(DISTINCT i.id)::int AS ids FROM houses h
       JOIN items i ON i.kind = 'platehelm' LEFT JOIN items b ON b.id = i.bag
-      WHERE h.id <= ${KEEPERS / 2} AND (i.owner IN (h.account, h.account + 1) OR i.vendor = h.id
+      WHERE h.id <= ${KEEPERS / 2} AND (i.owner IN (h.account, h.account + 1) OR i.vendor IN (SELECT (v->>'id')::int FROM jsonb_array_elements(h.vendors) v)
         OR (coalesce(b.x, i.x) BETWEEN h.x AND h.x + ${HOUSE_SIZES.medium - 1} AND coalesce(b.y, i.y) BETWEEN h.y AND h.y + ${HOUSE_SIZES.medium - 1} AND i.owner IS NULL AND i.vendor IS NULL AND (b.id IS NULL OR b.owner IS NULL)))
       GROUP BY h.id ORDER BY h.id`);
     check('helms in each house', helms, homesteads.map((_, home) => ({ home, helms: HELMS, ids: HELMS })));
@@ -328,7 +335,13 @@ try {
     const till = await query<{ id: number; paid: number }>(`SELECT id, (vendors->0->>'paid')::float8 AS paid FROM houses WHERE id <= ${KEEPERS / 2} ORDER BY id`);
     const [{ fee }] = await query<{ fee: number }>("SELECT coalesce(-sum(amount), 0)::int AS fee FROM gold_log WHERE reason = 'fee'") as [{ fee: number }];
     fees = till.reduce((sum, { id, paid }) => sum + Math.round((paid - feePaid(id - 1)) / DAY_MS), 0);
-    check('gold for the fees of vendors', fee, fees * FEE);
+    rentDays = fee / FEE - fees; // those of the first agreements, which may be over
+    check(`gold for the fees of vendors, with ${rentDays} days of rented ones`, Number.isInteger(rentDays) && rentDays >= 0 && rentDays <= KEEPERS / 2, true);
+    const [rents] = await query<{ waiting: number; paid: number; vendors: number }>(`SELECT (SELECT sum(earned) FROM houses)::int AS waiting,
+      (SELECT coalesce(-sum(amount), 0) FROM gold_log WHERE reason = 'rent')::int AS paid,
+      (SELECT coalesce(max(count), 0) FROM (SELECT count(*) FROM houses h, jsonb_array_elements(h.vendors) v WHERE v ? 'renter' GROUP BY v->>'renter') each)::int AS vendors`);
+    check('rent that waits at the signs', rents!.waiting, rents!.paid);
+    if (rents!.vendors > 1) problems.push(`Kill ${kill}: a character rents ${rents!.vendors} spots`);
     const left = new Set((await query<{ id: number }>(`SELECT id FROM houses WHERE builder = 'Nobody'`)).map(({ id }) => id - KEEPERS / 2 - 1));
     fallen = RUINS - left.size;
     const treasure = await query<{ id: number; bag: number | null; fixed: string | null; vendor: number | null; lies: boolean }>(`SELECT id, bag, fixed, vendor, expires IS NOT NULL AS lies FROM items WHERE id = ANY('{${treasures.flat().join()}}') ORDER BY id`);
@@ -354,9 +367,10 @@ try {
   console.log(`Ingots from recycled rapiers in the end: ${recycledSteel}`);
   console.log(`Items in bank boxes in the end: ${banked}`);
   console.log(`Killed by the last check of the herds: ${hunted.deer} deer, ${hunted.wolves} wolves`);
-  console.log('In houses:', kept, `days of fees paid: ${fees}`);
+  console.log('In houses:', kept, `days of fees paid: ${fees}, and of rent: ${rentDays}`);
   if (kills > 5 && (kept.paid < 20 || [kept.fixed, kept.released, kept.putIn, kept.takenOut, kept.stocked, kept.unstocked, kept.bought, kept.collected].some((count) => count < 100))) problems.push('Too little was done in houses');
   console.log(`Neglected houses that fell: ${fallen}`);
+  if (kills > 5 && (rentDays < 5 || [kept.rented, kept.noticed, kept.rentCollected].some((count) => count < 10))) problems.push('Too few spots were rented');
   if (kills > 5 && fees < 10) problems.push('Too few vendors paid their fee');
   if (kills > 5 && fallen < 10) problems.push('Too few houses fell');
   console.log(`Houses built: ${used}, of which ${standing} stood at a kill`);

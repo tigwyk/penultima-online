@@ -78,6 +78,10 @@ _Avoid_: Auction house, shopkeeper, merchant
 What a vendor costs each day, taken from the gold it holds and out of the world. Without it the vendor stops selling, and leaves in the end.
 _Avoid_: Wage, rent, tax, commission
 
+**Rent**:
+What the renter of a vendor's spot in the house of someone else pays its owner each day, taken from the gold of the vendor.
+_Avoid_: Fee, upkeep, lease
+
 **Shopkeeper**:
 A figure of the game itself that sells basic goods and buys materials and crafted goods at fixed prices, in a town.
 _Avoid_: Vendor, merchant

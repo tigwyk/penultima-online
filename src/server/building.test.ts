@@ -77,14 +77,14 @@ test('deed and materials go exactly when the house stands', () => {
   w.sim.command(ANN, { type: 'build', id: 1, x: SITE.x, y: SITE.y, design: 'log', door: 'S' });
   const told = w.run().flatMap(({ to, message }) => (message.type === 'houses' ? [[to, message.houses[0]]] : []));
   const house = { ...SITE, id: 1, name: 'House of Ann', builder: 'Ann', open: false };
-  expect(told).toEqual([[ANN, { ...house, left: WEEK_MS, yours: true, friend: false, friends: [] }], [BOB, { ...house, left: WEEK_MS, yours: false, friend: false }]]);
+  expect(told).toEqual([[ANN, { ...house, left: WEEK_MS, yours: true, friend: false, friends: [], letting: { spots: 0, rent: 0, earned: 0 } }], [BOB, { ...house, left: WEEK_MS, yours: false, friend: false }]]);
   expect([...w.standing.values()]).toEqual([{ ...house, account: HERS, paid: expect.any(Number) }]);
   expect([w.has(ANN, 'smalldeed'), w.has(ANN, 'log'), w.has(ANN, 'ingot')]).toEqual([0, 40, 25]);
   // A late arrival hears the same, without learning whose account it is.
   w.sim.disconnect(ANN);
   w.run(200_000);
   w.sim.join('Amy');
-  expect(w.run().find(({ to, message }) => to === AMY && message.type === 'houses')!.message).toEqual({ type: 'houses', houses: [{ ...house, left: expect.any(Number), yours: true, friend: false, friends: [] }] });
+  expect(w.run().find(({ to, message }) => to === AMY && message.type === 'houses')!.message).toEqual({ type: 'houses', houses: [{ ...house, left: expect.any(Number), yours: true, friend: false, friends: [], letting: { spots: 0, rent: 0, earned: 0 } }] });
 });
 
 test('nothing is lost when a house is refused', () => {

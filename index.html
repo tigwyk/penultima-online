@@ -439,6 +439,7 @@
         <dt>Keep it standing</dt><dd>Pay its upkeep at the sign, up to 8 weeks ahead. Anyone can pay for any house. Two weeks after the paid time ends it collapses, and what was in it is anyone's</dd>
         <dt>Keep something safe in it</dt><dd>Drop it on the floor, then right-click it, or <kbd>X</kbd>. Fixed things do not vanish, and nobody can take them. A fixed bag can be for you, for friends or for everyone</dd>
         <dt>Sell while you are away</dt><dd>Go inside, open the sign with <kbd>F</kbd> and place a vendor. Click it to give it goods, prices and gold. It costs 10 gold a day from its own gold. A vendor that cannot pay stops selling, and leaves after 7 days</dd>
+        <dt>Rent a spot for a vendor</dt><dd>Without a house of your own, go into one whose sign offers a spot, open the sign and rent it. Fee and rent come from the gold of the vendor</dd>
         <dt>Buy from a vendor</dt><dd>Click it. The sign of a house tells whether vendors are inside</dd>
         <dt>Put someone out</dt><dd>Right-click them</dd>
       </dl>
@@ -526,6 +527,14 @@
         <p></p>
         <button value="cancel">Keep it</button>
         <button class="danger" value="demolish">Take it down</button>
+      </form>
+    </dialog>
+    <dialog id="agreement" aria-labelledby="agreement-question">
+      <form method="dialog">
+        <h2 id="agreement-question"></h2>
+        <p></p>
+        <button value="cancel">Not now</button>
+        <button class="primary" value="agree"></button>
       </form>
     </dialog>
     <script type="module" src="/src/client/main.ts"></script>

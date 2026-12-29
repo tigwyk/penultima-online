@@ -4,7 +4,7 @@ import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { ACCESS, BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
 import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
-import { DEEDS, areaOf, type Site, type Vendor } from '../shared/houses.ts';
+import { DEEDS, areaOf, type HouseView, type Site, type VendorView } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
@@ -85,6 +85,9 @@ export interface Kept {
   bought: number;
   /** How many times gold was. */
   collected: number;
+  rented: number;
+  noticed: number;
+  rentCollected: number;
 }
 
 export interface Place {
@@ -193,9 +196,9 @@ export class Life {
   private lodging: number | null = null;
   /** The id of the one it has. */
   private house: number | null = null;
-  private vendor: Vendor | null = null;
-  /** Whether it sees what the vendor has. */
-  private isAtVendor = false;
+  private lodge: HouseView | null = null;
+  /** The ids of the vendors whose goods it sees. */
+  private readonly watched = new Set<number>();
   private collecting = false;
   readonly favourite: ItemKind;
 
@@ -270,7 +273,8 @@ export class Life {
         this.id = message.id;
         this.items.clear();
         this.house = null;
-        this.isAtVendor = this.collecting = false;
+        this.watched.clear();
+        this.collecting = false;
         this.trade = this.asked = null;
         this.digging = this.toDig = false;
         this.still = 0;
@@ -282,7 +286,17 @@ export class Life {
       case 'houses':
         this.house = message.houses.find(({ yours }) => yours)?.id ?? this.house;
         this.lodging = message.houses.find(({ yours, friend }) => yours || friend)?.id ?? this.lodging;
-        this.vendor = message.houses.find(({ yours, friend }) => yours || friend)?.vendors?.[0] ?? this.vendor;
+        for (const house of message.houses.filter(({ yours, friend }) => yours || friend)) {
+          if (this.keeper && this.lodge) {
+            const count = (one: HouseView, test: (vendor: VendorView) => unknown) => one.vendors?.filter(test).length ?? 0;
+            const isMine = ({ yours, rental }: VendorView) => yours && rental;
+            const isEnding = ({ rental }: VendorView) => house.yours && rental && rental.ends !== null;
+            if (count(house, isMine) > count(this.lodge, isMine)) this.keeper.rented++;
+            if (count(house, isEnding) > count(this.lodge, isEnding)) this.keeper.noticed++;
+            if ((house.letting?.earned ?? 0) < (this.lodge.letting?.earned ?? 0)) this.keeper.rentCollected++;
+          }
+          this.lodge = house;
+        }
         break;
       case 'houseGone':
         if (message.id === this.house) this.house = null;
@@ -355,14 +369,14 @@ export class Life {
         this.healing = false;
         break;
       case 'opened':
-        if (message.id < 0) this.isAtVendor = true;
+        if (message.id < 0) this.watched.add(-message.id);
         else if (message.id !== BANK_BOX && this.items.get(message.id)?.corpse?.of !== 'person') tally.looted++;
         for (const item of message.id === BANK_BOX || this.keeper || this.looter ? message.items : []) this.items.set(item.id, item);
         break;
       case 'closed':
-        if (message.ids.some((id) => id < 0)) {
-          this.isAtVendor = false;
-          for (const { id, place } of [...this.items.values()]) if (place.in === 'vendor') this.items.delete(id);
+        for (const vendor of message.ids.filter((id) => id < 0)) {
+          this.watched.delete(-vendor);
+          for (const { id, place } of [...this.items.values()]) if (place.in === 'vendor' && place.vendor === -vendor) this.items.delete(id);
         }
         if (this.keeper || this.looter) for (const { id, place } of [...this.items.values()]) if (place.in === 'bag' && message.ids.includes(place.bag)) this.items.delete(id);
         // The server says no more about what is in the bank box.
@@ -466,7 +480,7 @@ export class Life {
     if (before.place.in === 'pack' && now.place.in === 'bag') kept.putIn++;
     if (before.place.in === 'bag' && now.place.in === 'pack') kept.takenOut++;
     if (before.place.in === 'pack' && now.place.in === 'vendor' && now.kind !== 'gold') kept.stocked++;
-    if (this.house && before.place.in === 'vendor' && now.place.in === 'pack' && now.kind !== 'gold') kept.unstocked++;
+    if (this.lodge?.vendors?.some(({ id, yours }) => yours && before.place.in === 'vendor' && before.place.vendor === id) && now.place.in === 'pack' && now.kind !== 'gold') kept.unstocked++;
     if (this.house && !before.fixed && now.fixed) kept.fixed++;
     if (this.house && before.fixed && !now.fixed) kept.released++;
   }
@@ -483,7 +497,15 @@ export class Life {
     const some = ({ amount }: ItemView) => 1 + Math.floor(Math.random() * amount);
     const chance = Math.random();
     if (Math.random() < 0.01 && this.lodging) this.send({ type: 'upkeep', id: this.lodging, weeks: 1 });
-    if (this.vendor && Math.random() < 0.5) return this.deal(this.vendor.id);
+    const { offer, letting, vendors = [] } = this.lodge ?? {};
+    const mine = vendors.find(({ yours }) => yours);
+    if (this.lodge && offer && !mine && Math.random() < 0.1) return this.send({ type: 'rent', id: this.lodge.id, rent: offer.rent });
+    if (letting?.spots === 0 && Math.random() < 0.1) return this.send({ type: 'let', spots: 1, rent: 1 + Math.floor(Math.random() * 20) });
+    if (letting?.earned && Math.random() < 0.05) return this.send({ type: 'collectRent' });
+    const tenant = letting && vendors.find(({ rental }) => rental?.ends === null);
+    if (tenant && Math.random() < 0.03) return this.send({ type: 'notice', id: tenant.id });
+    const vendor = pick(vendors);
+    if (vendor && Math.random() < 0.5) return this.deal(vendor);
     if (!bag) return;
     if (chance < 0.15) this.send({ type: 'open', id: bag.id });
     else if (chance < 0.4 && own) this.send({ type: 'move', id: own.id, amount: some(own), to: { in: 'bag', id: bag.id, at: null } });
@@ -493,13 +515,13 @@ export class Life {
     else if (this.house && lying) this.send({ type: 'fix', id: lying.id, access: lying.fixed && Math.random() < 0.5 ? null : pick(ACCESS)! });
   }
 
-  /** Sells and collects as the owner, and buys as the friend, at whatever price it saw last. */
-  private deal(id: number): void {
-    if (!this.isAtVendor) return this.send({ type: 'open', id: -id });
+  /** Sells and collects at its own vendor, and buys from another, at whatever price it saw last. */
+  private deal({ id, yours, rental }: VendorView): void {
+    if (!this.watched.has(id)) return this.send({ type: 'open', id: -id });
     const pick = <T>(from: T[]) => from[Math.floor(Math.random() * from.length)];
-    const there = [...this.items.values()].filter(({ place }) => place.in === 'vendor');
+    const there = [...this.items.values()].filter(({ place }) => place.in === 'vendor' && place.vendor === id);
     const ware = pick(there.filter(({ kind }) => kind !== 'gold'));
-    if (!this.house) {
+    if (!yours) {
       if (ware?.place.in === 'vendor' && ware.place.price !== null) this.send({ type: 'purchase', item: ware.id, amount: ware.amount, price: ware.place.price, each: ware.place.each });
       return;
     }
@@ -512,8 +534,9 @@ export class Life {
     else if (chance < 0.95 && till) {
       this.collecting = true;
       this.send({ type: 'collectGold', id, amount: 1 + Math.floor(Math.random() * till.amount) });
-    } else if (chance > 0.98) {
-      this.isAtVendor = false;
+    } else if (rental && there.length === 0) this.send({ type: 'dismiss', id });
+    else if (chance > 0.98) {
+      this.watched.delete(id);
       this.send({ type: 'close', id: -id });
     }
   }

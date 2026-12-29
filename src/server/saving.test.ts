@@ -88,6 +88,20 @@ test('metals, what areas hold and what is in the bank are saved, and what is old
   await shard.close();
 });
 
+test('houses are saved, changed and removed', async () => {
+  const shard = await ShardDatabase.open(database.url);
+  const nothing = { time: 0, characters: [], items: [], removedItems: [], resources: [], gold: [] };
+  const house = { id: 3, x: 60, y: 60, size: 'small' as const, design: 'log' as const, door: 'E' as const, name: 'Nook', builder: 'Ann', account: 1, open: false };
+  await shard.save({ ...nothing, houses: [house, { ...house, id: 4, y: 80, account: 2 }] });
+  await shard.save({ ...nothing, houses: [{ ...house, name: 'Oak', builder: 'Anna', open: true }], removedHouses: [4] });
+  const loaded = await shard.load();
+  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', open: true }]);
+  const sim = new Simulation({ random: Math.random, map: testMap(), ...loaded });
+  expect(sim.takeChanges()).toMatchObject({ houses: [], removedHouses: [] });
+  expect(sim.putUp({ ...house, y: 80 })).toBe(4); // and never the number of one that stands
+  await shard.close();
+});
+
 test('a crash can cost at most a minute', () => {
   expect(SNAPSHOT_MS + WRITE_TIMEOUT_MS).toBeLessThanOrEqual(60_000);
 });

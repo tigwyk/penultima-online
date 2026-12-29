@@ -87,6 +87,8 @@ export const ITEM_KINDS = {
   platesleeves: { one: 'pair of plate sleeves', many: 'pairs of plate sleeves', weight: 560, durability: 200, slot: 'arms', suit: 'plate' },
   plateleggings: { one: 'pair of plate leggings', many: 'pairs of plate leggings', weight: 880, durability: 200, slot: 'legs', suit: 'plate' },
   platetunic: { one: 'plate tunic', many: 'plate tunics', weight: 1400, durability: 200, slot: 'chest', suit: 'plate' },
+  smalldeed: { one: 'deed for a small house', many: 'deeds for small houses', weight: 10 },
+  mediumdeed: { one: 'deed for a medium house', many: 'deeds for medium houses', weight: 10 },
   corpse: { one: 'corpse', many: 'corpses', weight: 0, bag: true, fixed: true },
 } as const satisfies Record<string, KindOfItem>;
 export type ItemKind = keyof typeof ITEM_KINDS;

@@ -1,6 +1,6 @@
 import type Phaser from 'phaser';
 import { TILE_HEIGHT, TILE_WIDTH, screenToTile, tileToScreen, type Point } from '../shared/tiles.ts';
-import { areaOf, type House, type Land } from '../shared/houses.ts';
+import { DOORS, HOUSE_DESIGNS, areaOf, doorstepOf, piecesOf, type House, type Land, type Site } from '../shared/houses.ts';
 import type { WorldMap } from '../shared/world-map.ts';
 import { ANCHOR, ATLAS } from './tile-atlas.ts';
 
@@ -17,6 +17,8 @@ const FRONT_WALL_ALPHA = 0.35;
 /** Trees, and whatever else is taller than a figure, while they hide someone who matters. */
 const HIDING_ALPHA = 0.35;
 const FADE_MS = 150;
+/** A house that is only planned, by whether it could stand there. */
+const PLAN = { alpha: 0.6, allowed: 0x8dff8d, refused: 0xff8080 };
 /** The part of a figure that has to stay in sight, around its feet. */
 const FIGURE = { side: 8, up: 44 };
 /** Where upright things sort within their tile. Characters are at 0, and roofs are above all of these. */
@@ -41,6 +43,7 @@ export class MapView {
   private readonly flat: Phaser.GameObjects.Layer;
   private readonly across: number;
   private inside: object | null = null;
+  private plan: { key: string; images: Phaser.GameObjects.GameObject[] } | null = null;
 
   constructor(scene: Phaser.Scene, land: Land<WorldMap>) {
     this.scene = scene;
@@ -87,6 +90,34 @@ export class MapView {
       const top = Math.floor(index / this.across) * CHUNK;
       if (left < x + width && x < left + CHUNK && top < y + width && y < top + CHUNK) this.erase(index, chunk);
     }
+  }
+
+  /** Shows a house that is not there yet, see-through and in the colour of whether it may stand there, or none. */
+  showPlan(plan: { site: Site; allowed: boolean } | null): void {
+    const key = JSON.stringify(plan);
+    if (key === (this.plan?.key ?? 'null')) return;
+    for (const image of this.plan?.images ?? []) image.destroy();
+    this.plan = null;
+    if (!plan) return;
+    const { site, allowed } = plan;
+    const colour = allowed ? PLAN.allowed : PLAN.refused;
+    const area = areaOf(site);
+    const step = doorstepOf(site);
+    const ground = this.scene.add.graphics().setDepth(-3);
+    for (const { x, y, width, height } of [area, { ...step, width: 1, height: 1 }]) {
+      const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]].map(([right, down]) => tileToScreen({ x: right! - 0.5, y: down! - 0.5 }));
+      ground.fillStyle(colour, 0.45).fillPoints(corners as Phaser.Math.Vector2[], true);
+    }
+    const door = { side: site.door, at: site.door === 'S' ? step.x : step.y, picture: DOORS.closed };
+    const atlas = this.scene.textures.get(ATLAS);
+    const pieces = piecesOf(area, HOUSE_DESIGNS[site.design], door).flatMap(({ x, y, layer, picture, lift }) => {
+      const id = this.numbers.get(picture) ?? 0;
+      if (layer === 'ground' || !atlas.has(String(id))) return [];
+      const at = tileToScreen({ x, y });
+      return [this.scene.add.image(at.x, at.y - lift * ART_SCALE, ATLAS, id).setDisplayOrigin(ANCHOR.x, ANCHOR.y).setScale(ART_SCALE)
+        .setTint(colour).setAlpha(PLAN.alpha).setDepth(depthOf(layer, at.y))];
+    });
+    this.plan = { key, images: [ground, ...pieces] };
   }
 
   private erase(index: number, chunk: Chunk): void {
@@ -138,9 +169,7 @@ export class MapView {
             continue;
           }
           const roof = name.startsWith('roof-');
-          this.scene.add.existing(image.setDepth(
-            at.y + (roof ? ROOF_DEPTH + Number(name.slice(5)) : DEPTHS[name]!),
-          ));
+          this.scene.add.existing(image.setDepth(depthOf(name, at.y)));
           const building = roof || name === 'walls-front' ? this.land.buildingAt({ x, y }) : null;
           if (building) chunk.covers.push({ image, roof, building });
           const { x: cutLeft, y: cutTop, cutWidth, cutHeight } = image.frame;
@@ -162,4 +191,9 @@ export class MapView {
       else image.setAlpha(inside ? FRONT_WALL_ALPHA : 1);
     }
   }
+}
+
+/** For what stands upright, in a layer, at a place on the screen. */
+function depthOf(layer: string, y: number): number {
+  return y + (layer.startsWith('roof-') ? ROOF_DEPTH + Number(layer.slice(5)) : DEPTHS[layer]!);
 }

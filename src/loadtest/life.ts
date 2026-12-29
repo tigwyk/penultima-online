@@ -4,6 +4,7 @@ import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
 import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
+import { DEEDS, type Site } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
@@ -60,6 +61,8 @@ export interface Work {
   favourite?: ItemKind;
   /** With a partner, it does nothing but exchange plate tunics, over and over. */
   partner?: { name: string; asks: boolean };
+  /** With a site, it does nothing but build a house there and take it down, over and over, as long as it has deeds. */
+  site?: Site;
   /** Where it begins, as if it had just come there. */
   start?: 'home' | 'smithy' | 'shop' | 'bank';
 }
@@ -162,10 +165,13 @@ export class Life {
   private readonly tally: Tally;
   private readonly send: (message: ClientMessage) => void;
   private readonly partner: Work['partner'];
+  private readonly site: Work['site'];
+  /** The id of the one it has. */
+  private house: number | null = null;
   readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, site, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -175,15 +181,16 @@ export class Life {
     this.tally = tally;
     this.send = send;
     this.partner = partner;
+    this.site = site;
     this.at = start;
     this.role = role;
     this.favourite = favourite;
     this.sight = sightOf(map);
-    if (!partner && role === 'worker') this.dig = this.findDig(name);
+    if (!partner && !site && role === 'worker') this.dig = this.findDig(name);
   }
 
   get standing(): boolean {
-    return this.partner !== undefined || this.trade !== null || this.still > 0 || this.at !== 'home';
+    return this.partner !== undefined || this.site !== undefined || this.trade !== null || this.still > 0 || this.at !== 'home';
   }
 
   /** Lets time pass while the bot is not on its way somewhere. */
@@ -196,7 +203,13 @@ export class Life {
     if (this.wait > 0) return;
     this.chase = null;
     if (this.health === 0) this.seekLife(tile);
-    else if (this.trade) this.bargain(this.trade);
+    else if (this.site) {
+      this.pause(20, 400);
+      const { x, y, design, door } = this.site;
+      const deed = this.pack.find(({ kind }) => kind in DEEDS);
+      if (this.house) this.send({ type: 'demolish' });
+      else if (deed) this.send({ type: 'build', id: deed.id, x, y, design, door });
+    } else if (this.trade) this.bargain(this.trade);
     else if (this.partner) {
       this.wait = 200;
       if (this.partner.asks && neighbours.has(this.partnerId)) this.send({ type: 'trade', id: this.partnerId });
@@ -223,6 +236,7 @@ export class Life {
       case 'welcome':
         this.id = message.id;
         this.items.clear();
+        this.house = null;
         this.trade = this.asked = null;
         this.digging = this.toDig = false;
         this.still = 0;
@@ -230,6 +244,12 @@ export class Life {
         this.healing = false;
         this.remains = this.chase = this.target = null;
         this.foes.clear();
+        break;
+      case 'houses':
+        this.house = message.houses.find(({ yours }) => yours)?.id ?? this.house;
+        break;
+      case 'houseGone':
+        if (message.id === this.house) this.house = null;
         break;
       case 'health':
         if (message.id === this.id) ({ health: this.health, maximum: this.maximum } = message);

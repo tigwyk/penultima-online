@@ -49,6 +49,10 @@
       <label>Character <input name="character" required /></label><label>New name <input name="name" required maxlength="16" /></label>
       <label>Reason, which the player reads <input name="reason" required maxlength="200" /></label><button>Rename</button>
     </form>
+    <form data-action="rename-house">
+      <label>Character whose house it is <input name="character" required /></label><label>New name of the house <input name="name" required maxlength="30" /></label>
+      <label>Reason, for the log <input name="reason" required maxlength="200" /></label><button>Rename the house</button>
+    </form>
 
     <h2>Tell everyone</h2>
     <form data-action="announce"><label>Text <input name="text" required maxlength="200" size="60" /></label><button>Announce</button></form>

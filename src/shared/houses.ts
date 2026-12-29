@@ -1,9 +1,33 @@
+import type { Need } from './crafting.ts';
+import type { ItemKind } from './items.ts';
+import { MONSTERS } from './monsters.ts';
 import type { Point } from './tiles.ts';
-import { tilesIn, type Ground, type Rect } from './world-map.ts';
-import { EDGE } from './world.ts';
+import { contains, tilesIn, type Ground, type Rect } from './world-map.ts';
+import { EDGE, distance, type Terrain } from './world.ts';
 
 /** Tiles along each side. Even, because the roof needs that. */
 export const HOUSE_SIZES = { small: 6, medium: 8 } as const;
+export type HouseSize = keyof typeof HOUSE_SIZES;
+/** The size of house that each deed is for. */
+export const DEEDS = { smalldeed: 'small', mediumdeed: 'medium' } as const satisfies Partial<Record<ItemKind, HouseSize>>;
+/** What a house is built of. Half of it comes back when its owner takes the house down. */
+export const HOUSE_NEEDS: Record<HouseSize, Need[]> = {
+  small: [{ kind: 'log', amount: 50 }, { kind: 'ingot', amount: 20 }],
+  medium: [{ kind: 'log', amount: 80 }, { kind: 'ingot', amount: 40 }],
+};
+export const MAX_HOUSE_NAME = 30;
+
+/** How far from its builder a house may go up, in tiles. */
+export const BUILD_REACH = 12;
+/** How many tiles stay free between a house and the town, and between a house and where something attacks. */
+const FROM_TOWN = 8;
+const FROM_DANGER = 5;
+/** How much of where harmless animals live may be covered by houses, or building would end the hunt. */
+const MOST_OF_PASTURE = 1 / 4;
+/** Nobody may be this close to where a house goes up, or walls would appear in front of a player whose page does not know them yet. */
+export const BUILDING_ROOM = 2;
+/** How far from its doorstep a house can be managed. */
+const SIGN_REACH = 3;
 
 /** The pictures of a building, without the edge they stand on. */
 interface Style {
@@ -11,26 +35,43 @@ interface Style {
   window: string;
   corner: string;
   doorway: string;
-  door?: string;
   /** Straight and corner pieces are its `1` and `6`. */
   roof: string;
 }
 const TOWN = { plain: 'Wall D9', window: 'Wall D16', corner: 'Wall D10', doorway: 'Wall D6' };
 export const TOWN_STYLES = { C: { ...TOWN, roof: 'Roof C' }, D: { ...TOWN, roof: 'Roof D' } } satisfies Record<string, Style>;
 export const HOUSE_DESIGNS = {
-  log: { plain: 'Wall C1', window: 'Wall C4', corner: 'Wall C2', doorway: 'Wall C6', door: 'Door A2', roof: 'Roof F' },
-  stone: { plain: 'Wall F9', window: 'Wall F16', corner: 'Wall F10', doorway: 'Wall F6', door: 'Door A2', roof: 'Roof D' },
+  log: { plain: 'Wall C1', window: 'Wall C4', corner: 'Wall C2', doorway: 'Wall C6', roof: 'Roof F' },
+  stone: { plain: 'Wall F9', window: 'Wall F16', corner: 'Wall F10', doorway: 'Wall F6', roof: 'Roof D' },
 } satisfies Record<string, Style>;
+export type HouseDesign = keyof typeof HOUSE_DESIGNS;
+/** Pictures of the door of an open house and of a private one. */
+export const DOORS = { open: 'Door A2', closed: 'Door A1' } as const;
 
 /** The lower left or lower right side of the screen, where a door can be seen. */
 export type DoorSide = 'S' | 'E';
 
-/** A house that players own. Its place is that of its first tile. */
-export interface House extends Point {
-  id: number;
-  size: keyof typeof HOUSE_SIZES;
-  design: keyof typeof HOUSE_DESIGNS;
+/** A house as it could stand somewhere. Its place is that of its first tile. */
+export interface Site extends Point {
+  size: HouseSize;
+  design: HouseDesign;
   door: DoorSide;
+}
+
+/** A house that a player built. */
+export interface House extends Site {
+  id: number;
+  /** Chosen by its owner. */
+  name: string;
+  /** The character that built it. */
+  builder: string;
+  /** Whether everyone may enter, or only its owner. */
+  open: boolean;
+}
+
+/** The same as one player is told of it. */
+export interface HouseView extends House {
+  yours: boolean;
 }
 
 /** One picture of a building. */
@@ -50,7 +91,7 @@ const ROOF_RISE = 66;
 export const roofLift = (ring: number) => WALL_HEIGHT + ring * ROOF_RISE;
 
 /** All pictures of a building with a hipped roof. Width and height must be even. The door is at a column or row of the map. */
-export function piecesOf(area: Rect, style: Style, door: { side: DoorSide; at: number }): Piece[] {
+export function piecesOf(area: Rect, style: Style, door: { side: DoorSide; at: number; picture?: string }): Piece[] {
   return tilesIn(area).flatMap(({ x, y }) => {
     const north = y - area.y;
     const west = x - area.x;
@@ -63,7 +104,7 @@ export function piecesOf(area: Rect, style: Style, door: { side: DoorSide; at: n
         put(layer, `${place % 2 ? style.window : style.plain}_${edge}`, EDGE[edge]);
         return;
       }
-      if (style.door) put(layer, `${style.door}_${edge}`);
+      if (door.picture) put(layer, `${door.picture}_${edge}`);
       put(layer, `${style.doorway}_${edge}`);
     };
 
@@ -89,27 +130,96 @@ export function piecesOf(area: Rect, style: Style, door: { side: DoorSide; at: n
   });
 }
 
-export function areaOf({ x, y, size }: Omit<House, 'id'>): Rect {
+export function areaOf({ x, y, size }: Pick<Site, 'x' | 'y' | 'size'>): Rect {
   return { x, y, width: HOUSE_SIZES[size], height: HOUSE_SIZES[size] };
 }
 
-/** All tiles of a house share one of these, so that comparing them tells whether two tiles are in the same house. */
-export interface Home {
-  name: 'house';
-  house: House;
+/** The tile right in front of the door. */
+export function doorstepOf({ x, y, size, door }: Site): Point {
+  const side = HOUSE_SIZES[size];
+  const middle = side / 2 - 1;
+  return door === 'S' ? { x: x + middle, y: y + side } : { x: x + side, y: y + middle };
 }
 
-interface Plot {
-  home: Home;
+/** Where the sign stands, next to the doorstep. Nobody is stopped by it. */
+export function signOf(site: Site): Point {
+  const { x, y } = doorstepOf(site);
+  return site.door === 'S' ? { x: x + 1, y } : { x, y: y + 1 };
+}
+
+/** In steps to its doorstep, or 0 inside. */
+export function distanceToHouse(house: Site, tile: Point): number {
+  return contains(areaOf(house), tile) ? 0 : distance(doorstepOf(house), tile);
+}
+
+/** Whether someone is in a house or at its door, where its owner can change it. */
+export function isAtHouse(house: Site, tile: Point): boolean {
+  return distanceToHouse(house, tile) <= SIGN_REACH;
+}
+
+function grown({ x, y, width, height }: Rect, by: number): Rect {
+  return { x: x - by, y: y - by, width: width + 2 * by, height: height + 2 * by };
+}
+
+/** The number of tiles that two areas share. */
+function shared(a: Rect, b: Rect): number {
+  const along = (from: number, size: number, other: number, otherSize: number) => Math.max(0, Math.min(from + size, other + otherSize) - Math.max(from, other));
+  return along(a.x, a.width, b.x, b.width) * along(a.y, a.height, b.y, b.height);
+}
+
+/** Why a house cannot stand somewhere. */
+export type Obstacle = 'distant' | 'grass' | 'narrow' | 'town' | 'danger' | 'pasture' | 'people' | 'things';
+
+/**
+ * The rules for where a house may stand, null when it may. The page asks to colour the outline, and the server decides. The free ring
+ * around every house also keeps all tiles in reach: whoever walked across its site before can walk around it.
+ */
+export function whyNotBuild(land: Land, site: Site, builder: Point, people: Iterable<Point>, hasThings: (tile: Point) => boolean): Obstacle | null {
+  const area = areaOf(site);
+  const { map } = land;
+  if (!contains(grown(area, BUILD_REACH), builder)) return 'distant';
+  if (!land.hasRoom(site) || !tilesIn(area).every((tile) => map.isGrass(tile))) return 'grass';
+  if (!land.isClear(ringOf(site))) return 'narrow';
+  const spots = [map.shopkeeper, map.healer, map.banker, map.forester].flatMap((at) => (at ? [{ ...at, width: 1, height: 1 }] : []));
+  if ([...map.buildings, map.spawn, ...spots].some((other) => shared(grown(area, FROM_TOWN), other) > 0)) return 'town';
+  for (const { monster, hunting, ...home } of map.spawnAreas) {
+    const attacks = MONSTERS[monster].nature === 'hunts';
+    if ([...(attacks ? [home] : []), ...(hunting ? [hunting.ground] : [])].some((other) => shared(grown(area, FROM_DANGER), other) > 0)) return 'danger';
+    if (attacks || shared(area, home) === 0) continue;
+    const covered = [site, ...land.houses.values()].reduce((sum, house) => sum + shared(areaOf(house), home), 0);
+    if (covered > home.width * home.height * MOST_OF_PASTURE) return 'pasture';
+  }
+  for (const tile of people) if (contains(yardOf(site), tile)) return 'people';
+  return tilesIn(area).some(hasThings) ? 'things' : null;
+}
+
+/** A house with the one tile around it that always stays free. */
+export function ringOf(site: Site): Rect {
+  return grown(areaOf(site), 1);
+}
+
+/** Within this area nobody may stand when a house goes up. */
+export function yardOf(site: Site): Rect {
+  return grown(areaOf(site), BUILDING_ROOM);
+}
+
+/** All tiles of a house share one of these, so that comparing them tells whether two tiles are in the same house. */
+export interface Home<House_ extends House = House> {
+  name: 'house';
+  house: House_;
+}
+
+interface Plot<House_ extends House> {
+  home: Home<House_>;
   pieces: Piece[];
   walls: number;
 }
 
 /** The map with the houses that stand on it now. The server and the page each keep one, and both walk by it. */
-export class Land<Map_ extends Ground = Ground> implements Ground {
+export class Land<Map_ extends Ground = Ground, House_ extends House = House> implements Ground {
   readonly map: Map_;
-  readonly houses = new Map<number, House>();
-  private readonly plots = new Map<number, Plot>();
+  readonly houses = new Map<number, House_>();
+  private readonly plots = new Map<number, Plot<House_>>();
 
   constructor(map: Map_) {
     this.map = map;
@@ -121,9 +231,14 @@ export class Land<Map_ extends Ground = Ground> implements Ground {
   get banker() { return this.map.banker; }
   get forester() { return this.map.forester; }
   get spawnAreas() { return this.map.spawnAreas; }
+  get buildings() { return this.map.buildings; }
 
   isOpen(tile: Point): boolean {
     return this.map.isOpen(tile);
+  }
+
+  isGrass(tile: Point): boolean {
+    return this.map.isGrass(tile);
   }
 
   wallsAt(tile: Point): number {
@@ -138,23 +253,33 @@ export class Land<Map_ extends Ground = Ground> implements Ground {
     return this.plots.get(keyOf(tile))?.home ?? this.map.buildingAt(tile);
   }
 
+  houseAt(tile: Point): House_ | null {
+    return this.plots.get(keyOf(tile))?.home.house ?? null;
+  }
+
   /** The pictures of the house on a tile, which are drawn instead of the map. */
   piecesAt(tile: Point): readonly Piece[] | null {
     return this.plots.get(keyOf(tile))?.pieces ?? null;
   }
 
   /** Whether nothing of the map and no other building is where a house would stand. */
-  hasRoom(house: Omit<House, 'id'>): boolean {
-    return tilesIn(areaOf(house)).every((tile) => this.isOpen(tile) && this.wallsAt(tile) === 0 && !this.buildingAt(tile));
+  hasRoom(site: Site): boolean {
+    return this.isClear(areaOf(site));
   }
 
-  put(house: House): void {
+  isClear(area: Rect): boolean {
+    return tilesIn(area).every((tile) => this.isOpen(tile) && this.wallsAt(tile) === 0 && !this.buildingAt(tile));
+  }
+
+  /** Also changes a house that stands there already. */
+  put(house: House_): void {
     const area = areaOf(house);
-    const middle = area.width / 2 - 1;
-    const home: Home = { name: 'house', house };
+    const { x, y } = doorstepOf(house);
+    const door = { side: house.door, at: house.door === 'S' ? x : y, picture: DOORS[house.open ? 'open' : 'closed'] };
+    const home: Home<House_> = { name: 'house', house };
     this.houses.set(house.id, house);
     for (const tile of tilesIn(area)) this.plots.set(keyOf(tile), { home, pieces: [], walls: 0 });
-    for (const piece of piecesOf(area, HOUSE_DESIGNS[house.design], { side: house.door, at: middle + (house.door === 'S' ? area.x : area.y) })) {
+    for (const piece of piecesOf(area, HOUSE_DESIGNS[house.design], door)) {
       const plot = this.plots.get(keyOf(piece))!;
       plot.pieces.push(piece);
       plot.walls |= piece.walls;
@@ -162,7 +287,7 @@ export class Land<Map_ extends Ground = Ground> implements Ground {
   }
 
   /** Returns the house that stood there. */
-  remove(id: number): House | null {
+  remove(id: number): House_ | null {
     const house = this.houses.get(id);
     if (!house) return null;
     this.houses.delete(id);
@@ -170,6 +295,20 @@ export class Land<Map_ extends Ground = Ground> implements Ground {
     return house;
   }
 }
+
+/** The land for someone who may enter only some houses: the doors of the others are closed, but whoever is inside can leave. */
+export function landFor<House_ extends House>(land: Land<Ground, House_>, mayEnter: (house: House_) => boolean): Terrain {
+  return {
+    isOpen: (tile) => {
+      const house = land.houseAt(tile);
+      return land.isOpen(tile) && (!house || mayEnter(house));
+    },
+    wallsAt: (tile) => land.wallsAt(tile),
+  };
+}
+
+/** Whether a player may enter a house, as far as it was told. */
+export const isOpenTo = ({ open, yours }: HouseView): boolean => open || yours;
 
 function keyOf({ x, y }: Point): number {
   return y * 65_536 + x;

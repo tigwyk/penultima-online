@@ -82,6 +82,7 @@ const TILES: TileDefinition[] = [
   ...['Tree E1', 'Tree E3'].flatMap((name) => turned(name, { type: 'tree', blocks: true })),
   ...turned('Stone A10', { type: 'rock', blocks: true }),
   ...['Stone A13', 'Stone A14', 'Stone A15', 'Stone A4', 'Stone A5'].flatMap((name) => turned(name, { type: 'prop', blocks: true })),
+  ...turned('Door A1', { type: 'doorway' }),
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));

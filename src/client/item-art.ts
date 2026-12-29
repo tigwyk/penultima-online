@@ -762,6 +762,40 @@ kwwkkkkkkkkkwwk.
 .kBBbk..........
 .knbk...........
 ..kk............`,
+  smalldeed: `
+................
+..kkkkkkkkkkk...
+.kwwwwwwwwwwwk..
+.kWkkwwwwwwwWk..
+..kkwwwwwwwwwk..
+...kwwwbbwwwwk..
+...kwwbbbbwwwk..
+...kwwbnbbwwwk..
+...kwwbnbbwwwk..
+...kwwwwwwwwwk..
+...kwWWWWWwrrk..
+...kwwwwwwrrrrk.
+..kkkkkkkkrrrrk.
+.kWWWWWWWWkrrk..
+.kkkkkkkkkkkk...
+................`,
+  mediumdeed: `
+................
+..kkkkkkkkkkk...
+.kwwwwwwwwwwwk..
+.kWkkwwwwwwwWk..
+..kkwwwwwwwwwk..
+...kwwbbbbwwwk..
+...kwbbbbbbwwk..
+...kwbnbbnbwwk..
+...kwbnbbnbwwk..
+...kwwwwwwwwwk..
+...kwWWWWWwrrk..
+...kwwwwwwrrrrk.
+..kkkkkkkkrrrrk.
+.kWWWWWWWWkrrk..
+.kkkkkkkkkkkk...
+................`,
 };
 
 export function drawItem({ kind, material }: { kind: ItemKind; material?: Material }): HTMLCanvasElement {

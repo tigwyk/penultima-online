@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
-import { CLOSE, MAX_SPEECH, cleanSpeech, isReservedName, isValidName } from '../shared/protocol.ts';
+import { MAX_HOUSE_NAME } from '../shared/houses.ts';
+import { CLOSE, MAX_SPEECH, cleanSpeech, isHouseName, isReservedName, isValidName } from '../shared/protocol.ts';
 import { cleanEmail, hash, type Account, type Accounts, type Deed } from './accounts.ts';
 import type { GameServer } from './server.ts';
 import type { Simulation } from './simulation.ts';
@@ -98,6 +99,15 @@ export function adminRoutes({ web, accounts, simulation, game, onRestart }: Admi
       if (simulation.find(old)?.id !== found.id || (simulation.find(name)?.id ?? found.id) !== found.id) return 'Something changed just now. Try again.';
       simulation.rename(found.id, name);
       if (found.account) game.kick({ account: found.account, character: found.id }, CLOSE.kicked, shorten(`An admin renamed you to ${name}: ${reason}`));
+      return null;
+    },
+    'rename-house': async ({ character, name, reason }, admin) => {
+      const account = simulation.find(String(character))?.account;
+      if (!account || !simulation.houseOf(account) || !isHouseName(name) || !isText(reason)) return `Give a character who has a house, a new name of up to ${MAX_HOUSE_NAME} characters, and a reason.`;
+      await log(admin, 'rename house', account, `${simulation.houseOf(account)!.name} is now ${name}`, reason);
+      const house = simulation.houseOf(account);
+      if (!house) return 'Something changed just now. Try again.';
+      simulation.renameHouse(house.id, name);
       return null;
     },
     'close-report': async ({ id }, admin) => {

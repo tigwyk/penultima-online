@@ -75,6 +75,9 @@ export interface Ground extends Terrain {
   readonly banker: Point | null;
   readonly forester: Point | null;
   readonly spawnAreas: readonly SpawnArea[];
+  /** Those of the map itself. */
+  readonly buildings: readonly Rect[];
+  isGrass(tile: Point): boolean;
   buildingAt(tile: Point): { name: string } | null;
   /** What can be worked on at a tile. */
   workplaceAt(tile: Point): Workplace | null;
@@ -104,11 +107,13 @@ export class WorldMap implements Ground {
   readonly banker: Point | null;
   readonly forester: Point | null;
   readonly spawnAreas: readonly SpawnArea[];
+  readonly buildings: readonly Area[];
   readonly areas: readonly Area[];
   readonly layers: readonly Layer[];
   readonly tiles: ReadonlyMap<number, Tile>;
   private readonly blocked: Uint8Array;
   private readonly walls: Uint8Array;
+  private readonly grass: Uint8Array;
   private readonly workplaces = new Map<number, Workplace>();
 
   /** Throws a readable error for mistakes that are easy to make in the editor. */
@@ -122,6 +127,7 @@ export class WorldMap implements Ground {
     const count = this.size * this.size;
     this.blocked = new Uint8Array(count);
     this.walls = new Uint8Array(count);
+    this.grass = new Uint8Array(count);
     const layers: Layer[] = [];
     let areas: Area[] = [];
     let objects: TiledObjectLayer['objects'] = [];
@@ -143,6 +149,7 @@ export class WorldMap implements Ground {
             + `(${index % this.size}, ${Math.floor(index / this.size)})`);
         }
         if (tile.blocks) this.blocked[index] = 1;
+        if (tile.kind === 'grass') this.grass[index] = 1;
         this.walls[index]! |= tile.walls;
         const workplace = WORKPLACES.find((kind) => kind === tile.kind);
         if (workplace) this.workplaces.set(index, workplace);
@@ -160,6 +167,7 @@ export class WorldMap implements Ground {
     });
     this.layers = layers;
     this.areas = areas;
+    this.buildings = areas.filter(({ kind }) => kind === 'building');
 
     const spawn = areas.find((area) => area.kind === 'spawn');
     if (!spawn) throw new Error('The map has no area of class "spawn"');
@@ -213,7 +221,11 @@ export class WorldMap implements Ground {
   }
 
   buildingAt(tile: Point): Area | null {
-    return this.areas.find((area) => area.kind === 'building' && contains(area, tile)) ?? null;
+    return this.buildings.find((area) => contains(area, tile)) ?? null;
+  }
+
+  isGrass({ x, y }: Point): boolean {
+    return x >= 0 && y >= 0 && x < this.size && y < this.size && this.grass[y * this.size + x] === 1;
   }
 }
 

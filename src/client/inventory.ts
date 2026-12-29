@@ -9,6 +9,7 @@ import {
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
+import { DEEDS, type HouseView } from '../shared/houses.ts';
 import type { ClientMessage } from '../shared/protocol.ts';
 import { LOTS, SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import {
@@ -16,6 +17,7 @@ import {
 } from '../shared/skills.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
+import { HouseWindows, type HouseGround } from './house-windows.ts';
 import { FirstSteps } from './first-steps.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
@@ -41,14 +43,15 @@ export type Resident = 'shopkeeper' | 'healer' | 'banker' | 'forester';
 type Goal = Destination | { in: 'offer'; person?: Person };
 
 /** What the windows need from the world behind them. Places on the screen are in CSS pixels. */
-export interface Ground {
+export interface Ground extends HouseGround {
   itemAt(screen: Point): ItemView | null;
   /** The nearest tile of the map. */
   tileAt(screen: Point): Point;
   canReach(item: ItemView): boolean;
   /** Those within reach, the nearest first. */
   itemsAtHand(): ItemView[];
-  ownTile(): Point;
+  /** The house whose sign is drawn at a point. */
+  signUnder(screen: Point): HouseView | null;
   /** The tile of a workplace drawn at a point, if the character can work there. */
   workplaceUnder(kind: Workplace, screen: Point): Point | null;
   /** The nearest one the character can work at. */
@@ -79,8 +82,6 @@ export interface Ground {
   personAtHand(): Person | null;
   /** While something is dragged, the mouse must not walk the character. */
   setDragging(dragging: boolean): void;
-  /** While an amount is typed, keys must not walk the character. */
-  setTyping(typing: boolean): void;
   notice(text: string): void;
 }
 
@@ -196,6 +197,7 @@ export class Inventory {
   /** What the box that asks for an amount is about. */
   private splitting: { item: ItemView; to: Goal } | null = null;
   private readonly trade: TradeWindow;
+  readonly houses: HouseWindows;
   /** To be offered once the person it was dropped on agrees to trade. */
   private gift: { item: number; amount: number; person: number } | null = null;
   /** What can be done with a person who was clicked with the right button. */
@@ -250,6 +252,7 @@ export class Inventory {
     // Or the button would keep the keyboard, and Enter would press it again instead of opening the chat.
     panels.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
     this.trade = new TradeWindow(this.root, send, signal);
+    this.houses = new HouseWindows(this.root, ground, send, signal);
     this.menu.className = 'menu';
     this.menu.hidden = true;
     this.root.append(this.menu);
@@ -269,6 +272,12 @@ export class Inventory {
         else this.bandage(ground.personUnder(at(event))?.id ?? (ground.isOwn(at(event)) ? ground.ownId() : null));
         return;
       }
+      if (this.houses.planning && event.button === 0) {
+        ground.setDragging(true);
+        this.houses.placeAt(ground.tileAt(at(event)));
+        return;
+      }
+      const sign = event.button === 0 && this.signAtHand(at(event));
       const resident = event.button === 0 && ground.residentUnder(at(event));
       const item = event.button === 0 && ground.itemAt(at(event));
       if (event.button === 0 && ground.monsterUnder(at(event))) {
@@ -281,6 +290,9 @@ export class Inventory {
       } else if (resident) {
         ground.setDragging(true);
         this.hailing = resident;
+      } else if (sign) {
+        ground.setDragging(true);
+        this.houses.open(sign);
       } else if (event.button === 2 && ground.personInView(at(event))) ground.setDragging(true);
     }, { signal });
     canvas.addEventListener('click', () => {
@@ -445,9 +457,15 @@ export class Inventory {
     if (arrived) this.firstSteps.choose(skills);
   }
 
+  private signAtHand(screen: Point): HouseView | null {
+    const house = this.ground.signUnder(screen);
+    return house && this.ground.houseAtHand(house.id);
+  }
+
   /** Names what the pointer is on. Called every frame, because the world moves under the pointer. */
   hover(): void {
     const { pointer } = this;
+    this.houses.update();
     const item = pointer && !this.drag && pointer.target === this.canvas
       ? this.ground.itemAt(pointer.at) : null;
     if (this.station && this.station !== 'anywhere' && !this.ground.workplaceAtHand(this.station)) this.closeCraft();
@@ -458,8 +476,9 @@ export class Inventory {
     const station = free && this.stationUnder(pointer.at);
     const person = free && !this.drag && !resident && !station && this.ground.personUnder(pointer.at);
     const seen = person || (free && !this.drag && !resident && !station && this.ground.personInView(pointer.at));
+    const sign = free && !this.drag && !resident && !seen && this.ground.signUnder(pointer.at);
     if (pointer?.target === this.canvas) {
-      this.setCursor(this.aiming ? cursor(this.fits(this.aiming.at, pointer.at) ? USES[this.aiming.at] : 'aim')
+      this.setCursor(this.houses.planning ? cursor('aim') : this.aiming ? cursor(this.fits(this.aiming.at, pointer.at) ? USES[this.aiming.at] : 'aim')
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
         : resident === 'healer' ? cursor('heal')
         : resident === 'forester' ? cursor('look')
@@ -467,6 +486,7 @@ export class Inventory {
         : monster ? cursor(!this.shootingRange ? 'attack' : monster.away > this.shootingRange ? 'aim' : 'shoot')
         : item && this.ground.canReach(item) ? cursor(kindOf(item).fixed ? 'look' : 'grab')
         : station ? cursor(USES[station]) : resident ? cursor('shop') : person ? cursor('trade')
+        : sign && this.ground.houseAtHand(sign.id) ? cursor('look')
         : this.wayCursor(pointer.at));
     }
     if (monster) {
@@ -477,6 +497,7 @@ export class Inventory {
     else if (resident === 'healer') this.showText('The healer. Click to be brought back to life.', pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);
+    else if (sign) this.showText(`${sign.name}, built by ${sign.builder}.${this.ground.houseAtHand(sign.id) ? ' Click to read the sign.' : ''}`, pointer!.at);
     else if (this.drag || pointer?.target === this.canvas) this.tip.hidden = true;
   }
 
@@ -515,6 +536,7 @@ export class Inventory {
     this.endDrag();
     this.dialog.close();
     this.recycleDialog.close();
+    this.houses.close();
     this.root.hidden = true;
     $('#panels').hidden = true;
     this.tip.hidden = true;
@@ -1162,6 +1184,9 @@ export class Inventory {
     } else if (place) {
       this.aiming = { tool: item, at: place };
       this.ground.notice(`Click a ${place} next to you. Escape cancels.`);
+    } else if (item.kind in DEEDS) {
+      if (item.place.in === 'pack') this.houses.startPlanning(item);
+      else this.ground.notice('Take it into your backpack first.');
     } else if (item.kind === 'sewingkit') {
       if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
       else this.openCraft('anywhere');
@@ -1183,12 +1208,14 @@ export class Inventory {
   private press(event: KeyboardEvent): void {
     const typing = event.target instanceof Element && event.target.closest('input, dialog');
     if (event.key === 'Escape') {
-      if (!this.aiming && !this.drag && !typing) this.send({ type: 'stop' });
+      if (!this.aiming && !this.drag && !typing && !this.houses.planning) this.send({ type: 'stop' });
       this.aiming = null;
+      if (!typing) this.houses.stopPlanning();
       this.menu.hidden = true;
       if (!typing) this.help.element.hidden = true;
       this.endDrag();
     }
+    if (!typing && this.houses.press(event.key)) event.preventDefault();
     if (typing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const key = event.key.toLowerCase();
     if (!'ickefqtrh?'.includes(key)) return;
@@ -1219,6 +1246,7 @@ export class Inventory {
         const station = STATIONS.find((one) => this.ground.workplaceAtHand(one));
         const item = chosen ?? this.ground.itemsAtHand().filter((near) => kindOf(near).bag && !this.bags.has(near.id))
           .sort((a, b) => rank(a) - rank(b))[0];
+        const house = this.ground.houseAtHand();
         if (this.ground.isGhost() && this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
         else if (item) this.use(item, true);
         else if (station) this.openCraft(station);
@@ -1226,7 +1254,8 @@ export class Inventory {
         else if (this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
         else if (this.ground.residentAtHand('banker')) this.send({ type: 'open', id: BANK_BOX });
         else if (this.ground.residentAtHand('forester')) this.send({ type: 'forester' });
-        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the banker or the forester.');
+        else if (house) this.houses.open(house);
+        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the banker, the forester or the sign of a house.');
         break;
       }
       case 'r': {

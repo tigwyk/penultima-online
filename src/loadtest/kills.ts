@@ -1,11 +1,12 @@
 /**
  * Usage: node src/loadtest/kills.ts [kills, 20 by default]
- * Kills the server again and again while bots move, make, sell, trade, fight, die and loot, each time at
+ * Kills the server again and again while bots move, make, sell, trade, build, fight, die and loot, each time at
  * a random moment, and checks what was saved. Nothing uses up the bows on the ground or makes or uses up the
  * plate tunics here, so their numbers must never change. Pairs of bots exchange two plate tunics over and
  * over: a trade saved half done would leave both with one of them. Each fighter carries a bow with its
  * own name on it, which shows whether a death was saved half done. No bot can mine, smith or sell steelstone, so
  * recycling must leave as much of it as before: as ingots or, twice as many, still in the rapiers.
+ * Builders put up a house and take it down, over and over: the deeds they have left tell what must be left of their logs and ingots.
  * Some fighters hunt deer and hungry wolves. Corpses show when each animal died, so the herds can be worked out from them.
  */
 import { fork } from 'node:child_process';
@@ -24,7 +25,9 @@ import { character } from '../server/test-people.ts';
 import { createSessions } from '../server/test-sessions.ts';
 import { recycled } from '../shared/crafting.ts';
 import { BANK_ITEMS, ITEM_KINDS, type ItemKind } from '../shared/items.ts';
-import { tilesIn } from '../shared/world-map.ts';
+import { DEEDS, HOUSE_NEEDS, Land, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
+import type { Point } from '../shared/tiles.ts';
+import { contains, tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
 import { findTown, newTally } from './life.ts';
 import { Players, botName, huntingGrounds, spreadOut } from './run.ts';
@@ -38,6 +41,10 @@ const GHOSTS = 20;
 /** Of the fighters, those who hunt in the two woods with deer. */
 const HUNTERS = 20;
 const ALL = BOTS + FIGHTERS;
+/** After all others. */
+const BUILDERS = 20;
+/** What each of them begins with. */
+const STOCK = { deeds: 110, logs: 10_000, ingots: 5_000 };
 /** Of steelstone, for each bot that works. */
 const RAPIERS = 3;
 const PIECES = recycled({ kind: 'rapier' })!.amount;
@@ -52,18 +59,34 @@ const hunting = map.spawnAreas.find((area) => area.hunting)!.hunting!.ground;
 const square = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
 const town = findTown(map);
 const STARTS = ['smithy', 'shop', 'home', 'bank'] as const;
+/** Whether no monster lives within so many tiles, which is further than they see. */
+const isCalm = (home: Point, away = 25) => map.spawnAreas.every((area) => tilesIn(area).every((tile) => distance(tile, home) > away));
+/** Places that can all have their house at once, with someone before each door. */
+const sites: Site[] = [];
+const land = new Land(map);
+for (const [i, tile] of open.filter(({ x, y }) => x % 4 === 0 && y % 4 === 0 && isCalm({ x, y }, 15)).entries()) {
+  if (sites.length === BUILDERS) break;
+  const site: Site = { ...tile, size: sites.length % 2 ? 'medium' : 'small', design: sites.length % 3 ? 'log' : 'stone', door: 'S' };
+  if (!map.isOpen(standFor(site)) || sites.some((other) => contains(yardOf(other), standFor(site))) || whyNotBuild(land, site, standFor(site), sites.map(standFor), () => false)) continue;
+  sites.push(site);
+  land.put({ ...site, id: i, name: '', builder: '', open: false });
+}
+/** Two steps from the door, where nobody is in the way of the house. */
+function standFor(site: Site) {
+  const { x, y } = doorstepOf(site);
+  return { x, y: y + 2 };
+}
 const homes = [
-  // Where no monster comes.
-  ...spreadOut(map, square, 100).filter((home) => map.spawnAreas.every((area) => tilesIn(area).every((tile) => distance(tile, home) > 25)))
-    .slice(0, TRADERS / 2).flatMap((home) => [home, home]),
+  ...spreadOut(map, square, 100).filter((home) => isCalm(home)).slice(0, TRADERS / 2).flatMap((home) => [home, home]),
   ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square, town.bank.tile][i % 4]!),
   ...huntingGrounds(map, square, FIGHTERS - GHOSTS - HUNTERS),
   ...huntingGrounds(map, square, HUNTERS, ({ monster }) => monster === 'deer'),
   ...Array.from({ length: GHOSTS }, () => town.healer.tile),
+  ...sites.map(standFor),
 ];
-if (homes.length !== ALL) throw new Error('Too few places without monsters');
-const isGhost = (i: number) => i >= ALL - GHOSTS;
-const isHunter = (i: number) => i >= ALL - GHOSTS - HUNTERS && !isGhost(i);
+if (homes.length !== ALL + BUILDERS) throw new Error('Too few places without monsters');
+const isGhost = (i: number) => i >= ALL - GHOSTS && i < ALL;
+const isHunter = (i: number) => i >= ALL - GHOSTS - HUNTERS && i < ALL - GHOSTS;
 /** One begins with hungry wolves, the other almost full. */
 const herds = map.spawnAreas.filter(({ monster }) => monster === 'deer').map(({ x, y }, i): ResourceRecord =>
   ({ x, y, source: 'deer', full: HERD_REGROW_MS * (1 - [12, 38][i]! / HERD), holds: null, hungry: i === 0 }));
@@ -77,8 +100,10 @@ const add = (kind: ItemKind, amount: number, change: Partial<ItemRecord> = {}) =
   });
   return items.length;
 };
+/** Not where houses are built, which would never go up. */
+const littered = open.filter((tile) => !sites.some((site) => contains(yardOf(site), tile)));
 const lay = (kind: ItemKind, amount: number, count: number) => {
-  for (let i = 0; i < count; i++) add(kind, amount, { ...open[Math.floor(Math.random() * open.length)]!, expires: GROUND_MS });
+  for (let i = 0; i < count; i++) add(kind, amount, { ...littered[Math.floor(Math.random() * littered.length)]!, expires: GROUND_MS });
 };
 for (let i = 0; i < TRADERS; i++) add('platetunic', 1, { owner: i + 1 });
 for (let i = TRADERS; i < BOTS; i++) {
@@ -99,6 +124,12 @@ for (let i = BOTS; i < ALL; i++) {
   add('bandage', 100, place);
   if (isHunter(i)) add('arrow', 200, place);
 }
+for (const [i, { size }] of sites.entries()) {
+  const owner = ALL + i + 1;
+  for (let n = 0; n < STOCK.deeds; n++) add(size === 'small' ? 'smalldeed' : 'mediumdeed', 1, { owner });
+  add('log', STOCK.logs, { owner });
+  add('ingot', STOCK.ingots, { owner });
+}
 lay('gold', 5, 10_000);
 lay('bow', 1, 5_000);
 
@@ -117,7 +148,7 @@ try {
   await createSessions(database.url, homes.map((_, i) => botName(i)));
   await seeding.save({
     time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS }],
-    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && fighter(i)) })),
+    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)) })),
   });
   await seeding.close();
   await look.connect();
@@ -126,12 +157,14 @@ try {
     CREATE FUNCTION dawdle() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(${PART_SECONDS}); RETURN NULL; END $$;
     CREATE TRIGGER slow_characters AFTER INSERT OR UPDATE ON characters FOR EACH STATEMENT EXECUTE FUNCTION dawdle();
     CREATE TRIGGER slow_items BEFORE INSERT OR DELETE ON items FOR EACH STATEMENT EXECUTE FUNCTION dawdle();
+    CREATE TRIGGER slow_houses BEFORE INSERT OR DELETE ON houses FOR EACH STATEMENT EXECUTE FUNCTION dawdle();
     CREATE TRIGGER slow_gold BEFORE INSERT ON gold_log FOR EACH STATEMENT EXECUTE FUNCTION dawdle()`);
   let duringWrite = 0;
   let before = '';
   let exchanged = 0;
   let recycledSteel = 0;
   let banked = 0;
+  let [used, standing] = [0, 0];
   let hunted = { deer: 0, wolves: 0 };
   const returned = new Set<number>(Array.from({ length: GHOSTS }, (_, i) => ALL - i));
   const died = new Set<number>();
@@ -145,7 +178,7 @@ try {
         restless: false, arrive: false,
         work: (i) => ({
           town, tally,
-          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
         }),
       });
       // Long enough, now and then, to get far on the way to the healer.
@@ -191,7 +224,7 @@ try {
     const fates = await query<{ id: number; health: number; owner: number | null; corpse: number | null; bows: number }>(`
       SELECT c.id, c.health, max(i.owner)::int AS owner, max((b.corpse->>'owner')::int)::int AS corpse, count(i.id)::int AS bows
       FROM characters c LEFT JOIN items i ON i.maker = c.name AND i.kind = 'bow' AND i.id <= ${items.length} LEFT JOIN items b ON b.id = i.bag
-      WHERE c.id > ${BOTS} GROUP BY c.id`);
+      WHERE c.id > ${BOTS} AND c.id <= ${ALL} GROUP BY c.id`);
     check('fighters', fates.length, FIGHTERS);
     for (const { id, health, owner, corpse, bows } of fates) {
       if (health === 0 && !isGhost(id - 1)) died.add(id);
@@ -221,6 +254,21 @@ try {
       check('herds', saved.length, herds.length);
       hunted = { deer: animals.filter(({ of }) => of === 'deer').length, wolves: animals.filter(({ of }) => of === 'wolf').length };
     }
+    const builders = await query<{ id: number; deeds: number; logs: number; ingots: number; houses: number }>(`
+      SELECT c.id, count(*) FILTER (WHERE i.kind = ANY('{${Object.keys(DEEDS).join()}}'))::int AS deeds, sum(amount) FILTER (WHERE i.kind = 'log')::int AS logs,
+        sum(amount) FILTER (WHERE i.kind = 'ingot')::int AS ingots, (SELECT count(*) FROM houses h WHERE h.account = c.account)::int AS houses
+      FROM characters c JOIN items i ON i.owner = c.id WHERE c.id > ${ALL} GROUP BY c.id ORDER BY c.id`);
+    check('builders', builders.length, BUILDERS);
+    for (const { id, deeds, houses, ...left } of builders) {
+      const built = STOCK.deeds - deeds;
+      const [logs, ingots] = HOUSE_NEEDS[sites[id - ALL - 1]!.size].map(({ amount }) => built * amount - (built - houses) * amount / 2) as [number, number];
+      check(`what builder ${id} has after ${built} houses`, left, { logs: STOCK.logs - logs, ingots: STOCK.ingots - ingots });
+      if (houses > 1) problems.push(`Kill ${kill}: builder ${id} has ${houses} houses`);
+    }
+    used = builders.reduce((sum, { deeds }) => sum + STOCK.deeds - deeds, 0);
+    const houses = await query<Site & { account: number }>('SELECT x, y, size, design, door, account FROM houses ORDER BY account');
+    check('houses', houses, houses.map(({ account }) => { const { x, y, size, design, door } = sites[account - ALL - 1]!; return { x, y, size, design, door, account }; }));
+    standing += houses.length;
     const armour = await query<{ id: number; owner: number }>("SELECT id, owner FROM items WHERE kind = 'platetunic' ORDER BY id");
     const owners = armour.map(({ owner }) => owner);
     for (let i = 0; i < TRADERS; i += 2) {
@@ -236,6 +284,8 @@ try {
   console.log(`Ingots from recycled rapiers in the end: ${recycledSteel}`);
   console.log(`Items in bank boxes in the end: ${banked}`);
   console.log(`Killed by the last check of the herds: ${hunted.deer} deer, ${hunted.wolves} wolves`);
+  console.log(`Houses built: ${used}, of which ${standing} stood at a kill`);
+  if (kills > 5 && (used < 100 || standing < kills)) problems.push(`Only ${used} houses were built, and ${standing} stood at a kill`);
   if (kills > 5 && hunted.deer < 10) problems.push(`Only ${hunted.deer} deer were killed`);
   if (kills > 5 && banked === 0) problems.push('Nothing was saved in a bank box');
   if (kills > 5 && recycledSteel === 0) problems.push('No recycling was saved');

@@ -28,6 +28,14 @@ _Avoid_: Cell, square, grid space
 A player-owned building standing on shared land in the open world, limited to one per account.
 _Avoid_: Plot, instance, base
 
+**Deed**:
+The paper, bought from the shopkeeper, that lets a character build one house of its size and is used up by it.
+_Avoid_: Licence, blueprint, permit
+
+**Sign**:
+The board next to the door of a house that tells its name and builder, and where its owner changes it.
+_Avoid_: Plaque, label, menu
+
 **Upkeep**:
 The recurring gold payment that keeps a house standing.
 _Avoid_: Rent, tax

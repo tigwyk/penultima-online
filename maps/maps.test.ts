@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { loadMap } from '../src/server/load-map.ts';
+import { NOTICE_RANGE } from '../src/server/monsters.ts';
 import { WorldMap, contains, tilesIn, type Rect, type SpawnArea, type TiledMap } from '../src/shared/world-map.ts';
 import { canWorkOn } from '../src/shared/gathering.ts';
 import { MONSTERS, type MonsterKind } from '../src/shared/monsters.ts';
@@ -155,6 +156,17 @@ test('every region can be walked to and is told apart, and the bridge is the onl
   expect(without.Fallowmead).toBeGreaterThan(1_000);
   // The sea is all around, so nobody sees where the world ends.
   expect(all.filter(({ x, y }) => (x === 0 || y === 0 || x === map.size - 1 || y === map.size - 1) && map.isOpen({ x, y }))).toEqual([]);
+});
+
+test('nobody is attacked while stepping off the bridge into the south', async () => {
+  const map = await loadMap();
+  const ground = map.layers.find(({ name }) => name === 'ground')!.tiles;
+  const planks = tilesIn({ x: 0, y: 200, width: map.size, height: 40 }).filter((tile) => map.tiles.get(ground[tile.y * map.size + tile.x]!)?.kind === 'floor');
+  const end = Math.max(...planks.map(({ y }) => y));
+  const landing: Rect = { x: planks[0]!.x - NOTICE_RANGE, y: end + 1, width: 3 + 2 * NOTICE_RANGE, height: 2 * NOTICE_RANGE };
+  for (const area of map.spawnAreas.filter(({ monster }) => MONSTERS[monster].nature === 'hunts')) {
+    expect(tilesIn(area).filter((tile) => contains(landing, tile)), `${area.monster} at ${area.x}, ${area.y}`).toEqual([]);
+  }
 });
 
 test('close to the border of a region one is in neither', async () => {

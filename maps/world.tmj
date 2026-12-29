@@ -2383,10 +2383,10 @@
      "type": "monsters",
      "rotation": 0,
      "visible": true,
-     "x": 7296,
-     "y": 14208,
-     "width": 1664,
-     "height": 1664,
+     "x": 7040,
+     "y": 14848,
+     "width": 2560,
+     "height": 1024,
      "properties": [
       {
        "name": "limit",

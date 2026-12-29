@@ -6,7 +6,7 @@ import { testMap } from '../shared/test-map.ts';
 import type { Direction } from '../shared/tiles.ts';
 import { EDGE } from '../shared/world.ts';
 import type { ItemRecord } from './items.ts';
-import { AREA_SIZE, REGROW_MS, Resources } from './resources.ts';
+import { REGROW_MS, Resources } from './resources.ts';
 import { Simulation, TICK_MS, type Outgoing } from './simulation.ts';
 import { character } from './test-people.ts';
 
@@ -190,14 +190,14 @@ test('two who work the last piece in the same tick get one, and the other is tol
   sim.use(bob, 3, ROCK);
   const messages = run(60_000);
   const total = count('ore');
-  expect(total).toBeGreaterThanOrEqual(10);
-  expect(total).toBeLessThanOrEqual(21); // the area, and one that grew back meanwhile
+  expect(total).toBeGreaterThanOrEqual(3);
+  expect(total).toBeLessThanOrEqual(7); // the rock's, and one that grew back meanwhile
   expect([...reasons(messages, ann), ...reasons(messages, bob)].filter(Boolean)).toEqual(['empty', 'empty']);
   sim.use(ann, PICKAXE, ROCK);
   expect(reasons(run(TICK_MS), ann)).toEqual(['empty']);
 });
 
-test('attempts fail at a low skill, and failures cost the area nothing', () => {
+test('attempts fail at a low skill, and failures cost the rock nothing', () => {
   let seed = 7;
   const random = () => {
     seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -209,17 +209,17 @@ test('attempts fail at a low skill, and failures cost the area nothing', () => {
   run(20 * GATHER_MS + TICK_MS);
   expect(count('ore')).toBeGreaterThan(0); // about four at a skill of 0
   expect(count('ore')).toBeLessThan(10);
-  expect(sim.takeChanges().resources.length).toBeLessThanOrEqual(1);
+  expect(sim.takeChanges().resources.length).toBeLessThanOrEqual(2);
 });
 
-test('an area holds 10 to 20, regrows evenly in 20 minutes and never gives more', () => {
+test('each rock and tree holds 3 to 6 of its own, regrows evenly in an hour and never gives more', () => {
   const sizes = new Set<number>();
   for (let x = 0; x < 40; x++) {
     const resources = new Resources([], () => 0);
-    const tile = { x: x * AREA_SIZE, y: 9 };
+    const tile = { x, y: 9 };
     const empty = (time: number) => {
       let taken = 0;
-      while (resources.take('rock', { x: tile.x + (taken % AREA_SIZE), y: tile.y }, time)) taken++;
+      while (resources.take('rock', tile, time)) taken++;
       return taken;
     };
     const size = empty(1_000.3);
@@ -228,19 +228,32 @@ test('an area holds 10 to 20, regrows evenly in 20 minutes and never gives more'
     expect(empty(1_000.3 + REGROW_MS / size)).toBe(1);
     expect(empty(1_000.3 + REGROW_MS / 2)).toBe(Math.floor(size / 2) - 1);
     expect(empty(1_000.3 + 3 * REGROW_MS)).toBe(size); // not more, however long it is left alone
-    expect(resources.has('tree', tile, 0)).toBe(true); // its trees are counted apart
-    expect(resources.has('rock', { ...tile, y: tile.y + AREA_SIZE }, 0)).toBe(true);
+    expect(resources.has('tree', tile, 0)).toBe(true); // trees are counted apart
   }
-  expect([Math.min(...sizes), Math.max(...sizes)]).toEqual([10, 20]);
+  expect(REGROW_MS).toBe(60 * 60_000);
+  expect([...sizes].sort()).toEqual([3, 4, 5, 6]);
 });
 
-test('an area carries on regrowing from what was saved', () => {
+test('emptying a rock takes nothing from the one beside it', () => {
+  const resources = new Resources([], () => 0);
+  const untouched = new Resources([], () => 0);
+  const empty = (from: Resources, x: number) => {
+    let taken = 0;
+    while (from.take('rock', { x, y: 9 }, 0)) taken++;
+    return taken;
+  };
+  empty(resources, 8);
+  expect(resources.has('rock', { x: 8, y: 9 }, 0)).toBe(false);
+  expect(empty(resources, 9)).toBe(empty(untouched, 9));
+});
+
+test('a tree carries on regrowing from what was saved', () => {
   const before = new Resources([], () => 0);
   const tile = { x: 5, y: 5 };
   let size = 0;
   while (before.take('tree', tile, 0)) size++;
   const saved = before.takeChanges();
-  expect(saved).toHaveLength(1);
+  expect(saved.map(({ source }) => source).sort()).toEqual(['tree', 'tree area']);
   expect(before.takeChanges()).toEqual([]);
   const after = new Resources(saved, () => 0);
   expect(after.has('tree', tile, 0)).toBe(false);

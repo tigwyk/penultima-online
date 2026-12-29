@@ -10,8 +10,8 @@ import { character } from './test-people.ts';
 
 const ANVIL = { x: 130, y: 128 };
 const BENCH = { x: 128, y: 126 };
-/** Around (128, 128), where four resource areas meet. */
-const ROCKS = [[127, 127], [129, 127], [127, 129], [129, 129]] as const;
+/** Around (128, 128). */
+const ROCKS = [[127, 127], [129, 127], [127, 129], [129, 129], [126, 126], [130, 126], [126, 130], [130, 130]] as const;
 /** Enough that these never matter here. */
 const LASTING = { durability: 1e6, maximum: 1e6 };
 const { loss: LOSS, amount: INGOTS } = repairCost('pickaxe');
@@ -74,15 +74,17 @@ test('every attempt wears the tool, also a failed one, and nothing else', () => 
 test('the owner is warned once, and the tool that breaks still hands over its last result once', () => {
   const { run, all, count, mine } = world([item(1, 'pickaxe', { durability: 17, maximum: 150 })]);
   const messages: ServerMessage[] = [];
-  for (let rock = 0; rock < 4; rock++) {
+  const broken = () => messages.findIndex((m) => m.type === 'wear' && m.broken);
+  for (let rock = 0; rock < ROCKS.length && broken() < 0; rock++) {
     mine(rock);
-    messages.push(...run(12 * GATHER_MS));
+    messages.push(...run(7 * GATHER_MS));
   }
+  mine();
+  messages.push(...run(GATHER_MS));
   expect(ofType(messages, 'wear')).toEqual([
     { type: 'wear', kind: 'pickaxe', broken: false }, { type: 'wear', kind: 'pickaxe', broken: true },
   ]);
-  const broke = messages.findIndex((m) => m.type === 'wear' && m.broken);
-  expect(reasons(messages.slice(broke))).toEqual([undefined, 'tool', 'tool']); // it stops, and cannot begin again
+  expect(reasons(messages.slice(broken()))).toEqual([undefined, 'tool']); // it stops, and cannot begin again
   expect(all().has(1)).toBe(false);
   expect(count('ore')).toBe(17);
 });

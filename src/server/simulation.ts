@@ -128,7 +128,7 @@ export interface World {
   time: number;
   characters: CharacterRecord[];
   items: ItemRecord[];
-  /** Resource areas that are not full, or were not for a while. */
+  /** Rocks, trees and herds that are not full, or were not for a while, and what resource areas hold. */
   resources: ResourceRecord[];
   houses?: HouseRecord[];
   /** The highest id that any character ever had, because deleted ones may live on in logs. */
@@ -1939,7 +1939,7 @@ export class Simulation {
     this.wearDown(character, item, 1);
   }
 
-  /** Takes a piece out of a resource area, which had one left, and returns what it turns out to be of. */
+  /** Takes a piece out of a rock or tree, which had one left, and returns what it turns out to be of. */
   private dig(character: Character, source: Source, skill: Skill, target: Point): Material | undefined {
     const { area, holds } = this.resources.take(source, target, this.time)!;
     if (!holds) return undefined;

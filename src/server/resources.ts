@@ -3,12 +3,12 @@ import { drawMaterial, type Material } from '../shared/materials.ts';
 import type { Herd } from '../shared/protocol.ts';
 import type { Point } from '../shared/tiles.ts';
 
-/** Tiles along each side of a resource area. */
+/** Tiles along each side of a resource area, whose rocks or trees all hold the same material. */
 export const AREA_SIZE = 8;
-/** From empty to full. */
-export const REGROW_MS = 20 * 60_000;
-const LEAST = 10;
-const MOST = 20;
+/** For one rock or tree from empty to full, and for how long an area holds the same material. */
+export const REGROW_MS = 60 * 60_000;
+const LEAST = 3;
+const MOST = 6;
 /** How many deer a full herd can bring forth, and how long it takes to grow from none to that. */
 export const HERD = 40;
 export const HERD_REGROW_MS = 60 * 60_000;
@@ -17,26 +17,26 @@ export const SPARED = 2;
 /** Sums of fractions of the regrowth may be off by less than this. */
 const ROUNDING_MS = 0.01;
 
-/** What was taken from the rock or the trees of one resource area, or from the herd of a spawn area of deer. */
+/** What was taken from one rock or tree or from the herd of a spawn area of deer, or what a resource area holds. */
 export interface ResourceRecord {
-  /** The area's place, counted in areas. For deer, the first tile of theirs. */
+  /** The tile; for a resource area its place, counted in areas; for deer, the first tile of theirs. */
   x: number;
   y: number;
-  source: Source | 'deer';
-  /** World time at which it will be full again. */
+  source: Source | `${Source} area` | 'deer';
+  /** World time at which it will be full again, or for a resource area, at which what it holds is drawn anew. */
   full: number;
-  /** What is found there besides the plain material, or null when that is not drawn yet. */
+  /** For a resource area, what is found there besides the plain material. */
   holds?: Material | 'plain' | null;
   /** For a herd, whether the wolves that live off it are hungry. */
   hungry?: boolean | null;
 }
 
 /**
- * How much ore and wood is left everywhere. An area regrows evenly, so the time at which it will be
+ * How much ore and wood is left everywhere. A rock or tree regrows evenly, so the time at which it will be
  * full says how much it holds at any moment, and nothing needs doing while it regrows.
  */
 export class Resources {
-  /** Areas not listed are full. */
+  /** What is not listed is full. */
   private readonly used = new Map<string, ResourceRecord>();
   private readonly changed = new Set<ResourceRecord>();
   private readonly random: () => number;
@@ -48,27 +48,36 @@ export class Resources {
 
   /** Whether there is at least one left. */
   has(source: Source, tile: Point, time: number): boolean {
-    const area = areaOf(source, tile);
-    const missing = Math.max(0, (this.used.get(keyOf(area))?.full ?? 0) - time);
-    return missing <= REGROW_MS - REGROW_MS / capacity(area) + ROUNDING_MS;
+    const place = { x: tile.x, y: tile.y, source };
+    const missing = Math.max(0, (this.used.get(keyOf(place))?.full ?? 0) - time);
+    return missing <= REGROW_MS - REGROW_MS / capacity(place) + ROUNDING_MS;
   }
 
   /**
-   * Takes one, and returns from where and what better material the area held then; null when nothing was left.
-   * That is drawn when the first piece is taken, and anew after the last. Nobody can tell it was not there
+   * Takes one, and returns from which area and what better material that holds; null when nothing was left.
+   * That is drawn when a piece is taken and the last draw is too old. Nobody can tell it was not there
    * before, nor work it out from this code.
    */
   take(source: Source, tile: Point, time: number): { area: string; holds: Material | null } | null {
     if (!this.has(source, tile, time)) return null;
-    const area = areaOf(source, tile);
-    const key = keyOf(area);
-    let record = this.used.get(key);
-    if (!record) this.used.set(key, record = { ...area, full: 0 });
-    record.full = Math.max(record.full, time) + REGROW_MS / capacity(area);
-    const holds = record.holds ??= drawMaterial(source, this.random()) ?? 'plain';
-    if (!this.has(source, tile, time)) record.holds = null;
+    const place = { x: tile.x, y: tile.y, source };
+    const record = this.recordOf(place);
+    record.full = Math.max(record.full, time) + REGROW_MS / capacity(place);
     this.changed.add(record);
-    return { area: key, holds: holds === 'plain' ? null : holds };
+    const area = this.recordOf({ x: Math.floor(tile.x / AREA_SIZE), y: Math.floor(tile.y / AREA_SIZE), source: `${source} area` });
+    if (area.full <= time) {
+      area.full = time + REGROW_MS;
+      area.holds = drawMaterial(source, this.random()) ?? 'plain';
+      this.changed.add(area);
+    }
+    return { area: keyOf(area), holds: !area.holds || area.holds === 'plain' ? null : area.holds };
+  }
+
+  private recordOf(place: Place): ResourceRecord {
+    const key = keyOf(place);
+    let record = this.used.get(key);
+    if (!record) this.used.set(key, record = { ...place, full: 0 });
+    return record;
   }
 
   /** How many deer the herd of a spawn area can still bring forth. */
@@ -119,18 +128,14 @@ export function stateOf(herd: number): Herd {
   return herd > HERD * 2 / 3 ? 'plenty' : herd >= HERD / 3 ? 'scarce' : 'gone';
 }
 
-type AreaOfSource = Omit<ResourceRecord, 'full' | 'holds' | 'hungry'>;
+type Place = Pick<ResourceRecord, 'x' | 'y' | 'source'>;
 
-function areaOf(source: Source, { x, y }: Point): AreaOfSource & { source: Source } {
-  return { x: Math.floor(x / AREA_SIZE), y: Math.floor(y / AREA_SIZE), source };
-}
-
-export function keyOf({ x, y, source }: AreaOfSource): string {
+export function keyOf({ x, y, source }: Place): string {
   return `${x} ${y} ${source}`;
 }
 
-/** Always the same for the same area, so it does not have to be saved. */
-function capacity({ x, y, source }: AreaOfSource & { source: Source }): number {
+/** Always the same for the same rock or tree, so it does not have to be saved. */
+function capacity({ x, y, source }: Place & { source: Source }): number {
   let n = Math.imul(x + 1, 0x9e3779b1) ^ Math.imul(y + 1, 0x85ebca77) ^ (source === 'rock' ? 0 : 0x5bd1e995);
   n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d);
   return LEAST + ((n ^ (n >>> 13)) >>> 0) % (MOST - LEAST + 1);

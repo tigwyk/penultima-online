@@ -69,7 +69,7 @@ export class ShardDatabase {
       'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each FROM items',
     );
     const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full", holds, hungry FROM resources');
-    const houses = await this.client.query<HouseRecord>('SELECT id, x, y, size, design, door, name, builder, account, open, friends, paid, vendors, departed FROM houses ORDER BY id');
+    const houses = await this.client.query<HouseRecord>('SELECT id, x, y, size, design, door, name, builder, account, open, friends, paid, vendors, departed, spots, rent, earned, farewells FROM houses ORDER BY id');
     // Everyone begins with gold, so the log knows even those who were deleted.
     const last = await this.client.query<{ id: number | null }>(
       'SELECT greatest((SELECT max(id) FROM characters), (SELECT max(who) FROM gold_log)) AS id',
@@ -135,10 +135,10 @@ export class ShardDatabase {
         await this.client.query('DELETE FROM characters WHERE id = ANY($1)', [removedCharacters]);
         await this.client.query('DELETE FROM houses WHERE id = ANY($1)', [removedHouses]);
         await this.client.query(`
-          INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, friends, paid, vendors, departed)
-          SELECT id, x, y, size, design, door, name, builder, account, open, coalesce(friends, '{}'), paid, coalesce(vendors, '[]'), coalesce(departed, '{}') FROM jsonb_populate_recordset(NULL::houses, $1)
+          INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, friends, paid, vendors, departed, spots, rent, earned, farewells)
+          SELECT id, x, y, size, design, door, name, builder, account, open, coalesce(friends, '{}'), paid, coalesce(vendors, '[]'), coalesce(departed, '{}'), coalesce(spots, 0), coalesce(rent, 0), coalesce(earned, 0), coalesce(farewells, '[]') FROM jsonb_populate_recordset(NULL::houses, $1)
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, builder = EXCLUDED.builder, open = EXCLUDED.open, friends = EXCLUDED.friends, paid = EXCLUDED.paid,
-            vendors = EXCLUDED.vendors, departed = EXCLUDED.departed
+            vendors = EXCLUDED.vendors, departed = EXCLUDED.departed, spots = EXCLUDED.spots, rent = EXCLUDED.rent, earned = EXCLUDED.earned, farewells = EXCLUDED.farewells
         `, [JSON.stringify(houses)]);
         await this.client.query(`
           INSERT INTO resources SELECT * FROM jsonb_populate_recordset(NULL::resources, $1)

@@ -39,6 +39,10 @@ export const FEE = 10;
 /** How long after its paid time has ended a vendor leaves. */
 export const VENDOR_STAYS_MS = 7 * DAY_MS;
 export const MAX_PRICE = 1_000_000;
+/** The most gold a day that a spot for a vendor may cost. */
+export const MAX_RENT = 10_000;
+/** How long a renter may stay after the owner of the house has given notice. */
+export const NOTICE_MS = 7 * DAY_MS;
 
 /** How far from its builder a house may go up, in tiles. */
 export const BUILD_REACH = 12;
@@ -102,6 +106,14 @@ export interface Vendor extends Point {
   idle: boolean;
 }
 
+/** A vendor as one player is told of it. */
+export interface VendorView extends Vendor {
+  /** Whether it is the player's, in a house of its own or rented. */
+  yours: boolean;
+  /** Of a rented one, only for its renter and the owner of the house. After a notice, `ends` is how long it may stay, in milliseconds from when this was sent. */
+  rental?: { renter: string; rent: number; ends: number | null };
+}
+
 /** What a vendor sold since its owner last looked, added up for each kind of thing. */
 export interface Sale extends Pick<ItemView, 'kind' | 'material' | 'amount'> {
   gold: number;
@@ -115,7 +127,11 @@ export interface HouseView extends House {
   /** Whether the player's character is a friend. */
   friend: boolean;
   /** Missing when there are none. */
-  vendors?: Vendor[];
+  vendors?: VendorView[];
+  /** How many spots for vendors are free to rent, and for how much a day. Missing when none is offered. */
+  offer?: { free: number; rent: number };
+  /** What only its owner is told: how many spots it offers in all, taken or not, for how much a day, and the rent that waits. */
+  letting?: { spots: number; rent: number; earned: number };
   /** The names of all friends. Only its owner is told. */
   friends?: string[];
 }
@@ -370,8 +386,8 @@ export function weeksToPay(left: number): number {
 }
 
 /** What a vendor needs to sell again, or to go on when the present day is over. */
-export function feeOwed(left: number): number {
-  return FEE * (Math.floor(Math.max(0, -left) / DAY_MS) + 1);
+export function feeOwed(left: number, rent = 0): number {
+  return (FEE + rent) * (Math.floor(Math.max(0, -left) / DAY_MS) + 1);
 }
 
 /** What so many of a thing cost at a vendor. */

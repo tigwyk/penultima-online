@@ -169,6 +169,13 @@ const REFUSALS: Record<Refusal, string> = {
   sold: 'That is no longer for sale. You bought nothing.',
   repriced: 'The price has just changed. You bought nothing. Look at the new price first.',
   idle: 'This vendor does not sell at the moment, because its fee is not paid.',
+  rented: 'Someone rents a spot in your house. Give notice first, and wait until it has passed.',
+  private: 'Only a house that is open to everyone can offer spots.',
+  indoors: 'Go inside first, and stand where your vendor should be.',
+  ownSpot: 'That is your own house.',
+  oneSpot: 'You already rent a spot for a vendor.',
+  noSpot: 'No spot is free to rent there.',
+  newRent: 'The rent has just changed. Look at the new one first.',
   distant: 'That is too far from you. Go closer to where the house should stand.',
   grass: 'A house needs open grass: no trees, rocks, paths, water or other houses under it.',
   narrow: 'Something is right next to it. A house needs one free tile all around.',
@@ -349,7 +356,18 @@ export class WorldScene extends Phaser.Scene {
           if (!before && house.yours && house.left < 0) {
             this.chat.notice(`The upkeep of your house "${house.name}" is owed. Unless someone pays at its sign, it collapses on ${dateOf(Date.now() + house.left + NEGLECT_MS)}.`);
           }
-          if (before && house.yours && (house.vendors?.length ?? 0) > (before.vendors?.length ?? 0)) {
+          for (const vendor of house.vendors ?? []) {
+            const { rental } = vendor;
+            if (typeof rental?.ends !== 'number') continue;
+            rental.ends += Date.now(); // from here on it is a time on the clock of the page
+            if (vendor.yours && typeof before?.vendors?.find(({ id }) => id === vendor.id)?.rental?.ends !== 'number') {
+              this.chat.notice(`The owner of the house "${house.name}" has ended the agreement for ${vendor.name}. It leaves on ${dateOf(rental.ends)}. Take back what it has before that.`);
+            }
+          }
+          const isNew = ({ id }: Vendor) => before !== undefined && !before.vendors?.some((one) => one.id === id);
+          const renter = house.yours && house.vendors?.find((vendor) => vendor.rental && isNew(vendor))?.rental;
+          if (renter) this.chat.notice(`${renter.renter} rents a spot in your house for ${renter.rent} gold a day. The rent waits at the sign.`);
+          if (house.vendors?.some((vendor) => vendor.yours && isNew(vendor))) {
             this.chat.notice('A vendor stands here now. Click it, or press F, to give it goods, a name and other looks.');
           }
           this.map.put(house);
@@ -366,8 +384,9 @@ export class WorldScene extends Phaser.Scene {
         this.signs.delete(message.id);
         this.placeVendors(message.id);
         this.paidUntil.delete(message.id);
-        if (house && message.collapsed && (house.yours || distance(this.walker.tile, doorstepOf(house)) <= VIEW_RANGE)) {
-          this.chat.notice(house.yours ? `Your house "${house.name}" has collapsed. What was in it lies there for an hour, for anyone to take.` : `The house "${house.name}" collapses.`);
+        const isTenant = house?.yours === false && house.vendors?.some(({ yours }) => yours) === true;
+        if (house && message.collapsed && (house.yours || isTenant || distance(this.walker.tile, doorstepOf(house)) <= VIEW_RANGE)) {
+          this.chat.notice(house.yours || isTenant ? `${house.yours ? 'Your' : 'The'} house "${house.name}"${isTenant ? ', where your vendor stood,' : ''} has collapsed. What was in it lies there for an hour, for anyone to take.` : `The house "${house.name}" collapses.`);
         } else if (house?.yours) this.chat.notice('Your house is gone. You have half of its logs and ingots back.');
         if (house) this.mapView.rebuild(house);
         break;
@@ -529,7 +548,7 @@ export class WorldScene extends Phaser.Scene {
         this.inventory.showLedger(message);
         break;
       case 'vendorsLeft':
-        this.chat.notice(`${message.names.join(' and ')} left your house, because the fee was not paid for a week. What ${message.names.length > 1 ? 'they' : 'it'} had was left on the floor for an hour, for anyone to take.`);
+        this.chat.notice(`${message.names.join(' and ')} left ${message.notice ? 'its rented spot, because the time of notice was over' : 'the house, because nobody had left enough gold for a week'}. What ${message.names.length > 1 ? 'they' : 'it'} had was left on the floor for an hour, for anyone to take.`);
         break;
       case 'trade':
         this.inventory.showTrade(message);
@@ -766,11 +785,7 @@ export class WorldScene extends Phaser.Scene {
       },
       vendorAtHand: () => this.vendorsAtHand().sort((a, b) => distance(a, this.walker.tile) - distance(b, this.walker.tile))[0] ?? null,
       vendorOf: (id) => {
-        for (const { vendors = [], yours } of this.map.houses.values()) {
-          const vendor = vendors.find((one) => one.id === id);
-          if (vendor) return { vendor, yours };
-        }
-        return null;
+        return [...this.map.houses.values()].flatMap(({ vendors = [] }) => vendors).find((one) => one.id === id) ?? null;
       },
       drawLooks: (looks, canvas) => this.drawLooks(looks, [], canvas),
       isOwn: (screen) => isOnPerson(worldAt(screen), this.avatar),

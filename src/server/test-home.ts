@@ -57,7 +57,7 @@ export function home({ items = THINGS, house = {}, at = {}, health = {}, map = t
     return answer?.type === 'refused' ? answer.reason : null;
   };
   /** Why something was refused, or null when it worked. */
-  const ask = (id: number, message: ClientMessage & { type: 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' | 'hire' | 'dress' | 'dismiss' | 'stock' | 'unstock' | 'leaveGold' | 'collectGold' | 'purchase' }) => (sim.command(id, message), refusal(id));
+  const ask = (id: number, message: ClientMessage & { type: 'house' | 'evict' | 'upkeep' | 'fix' | 'demolish' | 'hire' | 'dress' | 'dismiss' | 'stock' | 'unstock' | 'leaveGold' | 'collectGold' | 'purchase' | 'let' | 'rent' | 'notice' | 'collectRent' }) => (sim.command(id, message), refusal(id));
   const fix = (thing: number, access: Access | null, who: number = ANN) => ask(who, { type: 'fix', id: thing, access });
   const open = (id: number, bag = BAG) => (sim.open(id, bag), refusal(id));
   const take = (id: number, thing: number, amount = 1) => (sim.move(id, thing, amount, { in: 'pack', at: null }), refusal(id));

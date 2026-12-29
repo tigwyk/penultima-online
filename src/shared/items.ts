@@ -123,6 +123,10 @@ export function carryLimit(strength: number): number {
   return 4_000 + 350 * strength;
 }
 
+/** Who may use a bag that is fixed in a house, where `friends` includes the owner. */
+export const ACCESS = ['owner', 'friends', 'everyone'] as const;
+export type Access = (typeof ACCESS)[number];
+
 /** Every item is in exactly one of these. Inside a container, x and y are the item's top left corner. */
 export type Place =
   | ({ in: 'ground' } & Position)
@@ -164,6 +168,8 @@ export interface ItemView {
   maximum?: number;
   /** Only for corpses. */
   corpse?: Corpse;
+  /** Only while it is fixed on the ground in a house: nobody can take it, and it does not vanish. */
+  fixed?: Access;
 }
 
 /** Where a player wants an item. A container without a spot means wherever there is room in it. */

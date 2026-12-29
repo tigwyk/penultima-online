@@ -4,7 +4,7 @@ import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import {
-  BANK_BOX, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
+  ACCESS, BANK_BOX, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
 import { ATTRIBUTES, LESSON_MOST, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
@@ -74,8 +74,12 @@ export type ClientMessage =
   | { type: 'forester' }
   /** Builds the house of a deed in the backpack. */
   | ({ type: 'build'; id: number; design: HouseDesign; door: DoorSide } & Point)
-  /** Names the sender's house, or says whether everyone may enter it. */
-  | { type: 'house'; name?: string; open?: boolean }
+  /** Changes the sender's house: its name, whether everyone may enter, and who is a friend, by name. */
+  | { type: 'house'; name?: string; open?: boolean; befriend?: string; unfriend?: string }
+  /** Puts someone out of the sender's house. */
+  | { type: 'evict'; id: number }
+  /** Fixes an item where it lies in the sender's house, a bag for whom it says, or releases it. */
+  | { type: 'fix'; id: number; access: Access | null }
   /** Takes the sender's house down for good. */
   | { type: 'demolish' }
   /** Sets whether a skill or attribute may rise, gives way at the cap, or stays as it is. */
@@ -86,7 +90,7 @@ export type ClientMessage =
 /** Why something the player asked for did not happen. */
 export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted' | 'untaught' | 'unwilling' | 'capped'
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
-  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | Obstacle;
+  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | Obstacle;
 
 /** Why a character cannot be entered or made. */
 export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crowded';
@@ -116,7 +120,7 @@ export type ServerMessage =
   /** Houses anywhere in the world: all of them on arrival, if there are any, and each that is put up or changed later. */
   | { type: 'houses'; houses: HouseView[] }
   | { type: 'houseGone'; id: number }
-  /** The receiver was in a house that is no longer open to it, and now stands before the door. */
+  /** The receiver was in a house where it may no longer be, and now stands before the door. */
   | { type: 'putOut' }
   /** Monsters have negative ids, so they never equal those of characters. */
   | ({
@@ -369,9 +373,18 @@ export function parseClientMessage(text: string): ClientMessage | null {
       ? { type: 'build', id, x, y, design: design as HouseDesign, door } : null;
   }
   if (message.type === 'house') {
-    const { name, open } = message;
+    const { name, open, befriend, unfriend } = message;
     return (name === undefined || isHouseName(name)) && (open === undefined || typeof open === 'boolean')
-      ? { type: 'house', ...(name !== undefined && { name }), ...(open !== undefined && { open }) } : null;
+      && (befriend === undefined || isName(befriend)) && (unfriend === undefined || isName(unfriend))
+      ? {
+        type: 'house', ...(name !== undefined && { name }), ...(open !== undefined && { open }),
+        ...(befriend !== undefined && { befriend }), ...(unfriend !== undefined && { unfriend }),
+      } : null;
+  }
+  if (message.type === 'evict') return isWhole(message.id, 1, MAX_ID) ? { type: 'evict', id: message.id } : null;
+  if (message.type === 'fix') {
+    const { id, access } = message;
+    return isWhole(id, 1, MAX_ID) && (access === null || ACCESS.includes(access as Access)) ? { type: 'fix', id, access: access as Access | null } : null;
   }
   return null;
 }

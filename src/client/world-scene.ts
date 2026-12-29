@@ -13,7 +13,7 @@ import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
 import type { FirstStep } from '../shared/templates.ts';
-import { Land, distanceToHouse, isAtHouse, isOpenTo, landFor, signOf, whyNotBuild, type HouseView, type Site } from '../shared/houses.ts';
+import { Land, MAX_FRIENDS, distanceToHouse, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site } from '../shared/houses.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
@@ -153,6 +153,11 @@ const REFUSALS: Record<Refusal, string> = {
   housed: 'You already have a house. Take it down before you build another.',
   homeless: 'You have no house.',
   materials: 'You do not have the logs and iron ingots for it in your backpack.',
+  outside: 'You can only fix what lies on the floor of your own house.',
+  secured: 'That is fixed in place. The owner of the house must release it first.',
+  forbidden: 'The owner of this house does not let you use that.',
+  houseFull: 'Your house holds no more fixed things, counting what is inside bags.',
+  friendsFull: `You can name ${MAX_FRIENDS} friends at most.`,
   distant: 'That is too far from you. Go closer to where the house should stand.',
   grass: 'A house needs open grass: no trees, rocks, paths, water or other houses under it.',
   narrow: 'Something is right next to it. A house needs one free tile all around.',
@@ -231,6 +236,8 @@ export class WorldScene extends Phaser.Scene {
   private readonly map: Land<WorldMap, HouseView>;
   /** The same land with the doors closed that this character may not enter. */
   private readonly open: Terrain;
+  /** Where its own corpse lies with its belongings, if it does. */
+  private remains: Point | null = null;
   private readonly signs = new Map<number, Phaser.GameObjects.Image>();
   /** The region the player was last told about. */
   private region: string | null = null;
@@ -281,7 +288,7 @@ export class WorldScene extends Phaser.Scene {
     const { id, name, looks, worn, x, y, direction } = welcome;
     this.connection = connection;
     this.map = new Land(map);
-    this.open = landFor(this.map, isOpenTo);
+    this.open = landFor(this.map, (house) => isOpenTo(house, this.remains));
     this.chat = chat;
     this.id = id;
     this.name = name;
@@ -318,6 +325,10 @@ export class WorldScene extends Phaser.Scene {
           if (house.yours && this.inventory.houses.planning) {
             this.inventory.houses.stopPlanning();
             this.chat.notice('Your house stands. Its sign is next to the door: there you can name it, open it to others or take it down.');
+          }
+          const before = this.map.houses.get(house.id);
+          if (before && before.friend !== house.friend) {
+            this.chat.notice(house.friend ? `You are now a friend of the house "${house.name}" and may enter it.` : `You are no longer a friend of the house "${house.name}".`);
           }
           this.map.put(house);
           this.mapView.rebuild(house);
@@ -412,6 +423,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       }
       case 'remains':
+        this.remains = message.at;
         this.ghostPanel.setRemains(message.at, message.left);
         break;
       case 'well':
@@ -552,7 +564,7 @@ export class WorldScene extends Phaser.Scene {
           + (message.seconds ? ` It opens to everyone in ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
         break;
       case 'putOut':
-        this.chat.notice('This house is private now. You stand before its door.');
+        this.chat.notice('You were put out of the house. You stand before its door.');
         break;
       case 'correct':
         this.epoch = message.epoch;
@@ -670,6 +682,14 @@ export class WorldScene extends Phaser.Scene {
           .sort((a, b) => away(a) - away(b)).map(({ item }) => item);
       },
       ownTile: () => this.walker.tile,
+      isInOwnHouse: (thing) => {
+        const at = 'place' in thing ? thing.place : this.others.get(thing.id)?.mover.tile;
+        return at !== undefined && 'y' in at && this.map.houseAt(at)?.yours === true;
+      },
+      mayUse: ({ place, fixed }) => {
+        const house = fixed && place.in === 'ground' && this.map.houseAt(place);
+        return !fixed || !house || mayUse(fixed, house);
+      },
       whyNotBuild: (site) => this.whyNotBuild(site),
       showPlan: (plan) => this.mapView.showPlan(plan),
       houseAtHand: (id) => {

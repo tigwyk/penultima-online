@@ -4,8 +4,8 @@ import {
   RECIPES, choicesFor, craftChances, isCraftable, makesOf, materialsOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need,
 } from '../shared/crafting.ts';
 import {
-  BANK_BOX, EXCEPTIONAL_DURABILITY, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, countLabel, effectOf, itemDetails, itemLabel, kindOf, nameOf, stacksWith, type Destination, type ItemKind, type ItemView,
-  type Corpse, type Slot, type Worn,
+  ACCESS, BANK_BOX, EXCEPTIONAL_DURABILITY, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, countLabel, effectOf, itemDetails, itemLabel, kindOf, nameOf, stacksWith, type Destination, type ItemKind, type ItemView,
+  type Access, type Corpse, type Slot, type Worn,
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
@@ -50,6 +50,10 @@ export interface Ground extends HouseGround {
   canReach(item: ItemView): boolean;
   /** Those within reach, the nearest first. */
   itemsAtHand(): ItemView[];
+  /** Whether an item on the ground, or a person, is in the player's own house. */
+  isInOwnHouse(thing: ItemView | Pick<Person, 'id'>): boolean;
+  /** Whether a fixed item lets the player in. */
+  mayUse(item: ItemView): boolean;
   /** The house whose sign is drawn at a point. */
   signUnder(screen: Point): HouseView | null;
   /** The tile of a workplace drawn at a point, if the character can work there. */
@@ -124,6 +128,13 @@ function figureCanvas(): HTMLCanvasElement {
   canvas.role = 'img';
   return canvas;
 }
+
+/** What a menu offers. */
+type Choices = [text: string, act: () => void][];
+const FOR_WHOM: Record<Access, string> = { owner: 'only for you', friends: 'for friends', everyone: 'for everyone' };
+
+/** Whether nobody can take something as it lies there. */
+const stays = (item: ItemView) => kindOf(item).fixed || item.fixed !== undefined;
 
 /** Which of the opened bags something is directly in, if any. */
 function bagOf(place: ItemView['place']): number | null {
@@ -282,7 +293,7 @@ export class Inventory {
       const item = event.button === 0 && ground.itemAt(at(event));
       if (event.button === 0 && ground.monsterUnder(at(event))) {
         ground.setDragging(true); // or the first of two clicks would walk away
-      } else if (item && ground.canReach(item) && kindOf(item).fixed) ground.setDragging(true);
+      } else if (item && ground.canReach(item) && stays(item)) ground.setDragging(true);
       else if (item && ground.canReach(item)) {
         this.begin(item, event, { x: ITEM_SIZE / 2, y: ITEM_SIZE / 2 });
       } else if (event.button === 0 && this.stationUnder(at(event))) {
@@ -293,7 +304,7 @@ export class Inventory {
       } else if (sign) {
         ground.setDragging(true);
         this.houses.open(sign);
-      } else if (event.button === 2 && ground.personInView(at(event))) ground.setDragging(true);
+      } else if (event.button === 2 && (ground.personInView(at(event)) || this.fixable(at(event)))) ground.setDragging(true);
     }, { signal });
     canvas.addEventListener('click', () => {
       if (this.hailing === 'shopkeeper') this.openShop();
@@ -303,9 +314,11 @@ export class Inventory {
     }, { signal });
     canvas.addEventListener('contextmenu', (event) => {
       const person = ground.personInView(at(event));
-      if (!person) return;
+      const item = this.fixable(at(event));
+      if (!person && !item) return;
       event.preventDefault();
-      this.openMenu(person, at(event));
+      if (person) this.openMenu(this.choicesWith(person), at(event));
+      else this.openMenu(this.waysToFix(item!), at(event));
     }, { signal });
     canvas.addEventListener('dblclick', (event) => {
       const monster = ground.monsterUnder(at(event));
@@ -484,7 +497,7 @@ export class Inventory {
         : resident === 'forester' ? cursor('look')
         : this.ground.isGhost() ? this.wayCursor(pointer.at) // nothing else answers the dead
         : monster ? cursor(!this.shootingRange ? 'attack' : monster.away > this.shootingRange ? 'aim' : 'shoot')
-        : item && this.ground.canReach(item) ? cursor(kindOf(item).fixed ? 'look' : 'grab')
+        : item && this.ground.canReach(item) ? cursor(stays(item) ? 'look' : 'grab')
         : station ? cursor(USES[station]) : resident ? cursor('shop') : person ? cursor('trade')
         : sign && this.ground.houseAtHand(sign.id) ? cursor('look')
         : this.wayCursor(pointer.at));
@@ -1124,15 +1137,39 @@ export class Inventory {
     this.showShop();
   }
 
-  private openMenu(person: Person, { x, y }: Point): void {
+  /** What is drawn at a point, if the player can fix or release it. */
+  private fixable(screen: Point): ItemView | null {
+    const item = this.ground.itemAt(screen);
+    return item && this.canFix(item) ? item : null;
+  }
+
+  private canFix(item: ItemView): boolean {
+    return !kindOf(item).fixed && this.ground.canReach(item) && this.ground.isInOwnHouse(item);
+  }
+
+  private waysToFix(item: ItemView): Choices {
+    const { id, fixed } = item;
+    const fix = (access: Access | null) => () => this.send({ type: 'fix', id, access });
+    const name = itemLabel(item);
+    const ways: Choices = kindOf(item).bag
+      ? ACCESS.filter((access) => access !== fixed).map((access) => [`${fixed ? 'Change' : `Fix the ${name} here`}: ${FOR_WHOM[access]}`, fix(access)])
+      : fixed ? [] : [[`Fix the ${name} here`, fix('owner')]];
+    return fixed ? [...ways, [`Release the ${name}`, fix(null)]] : ways;
+  }
+
+  private choicesWith(person: Person): Choices {
     const { id, name } = person;
-    const choices: [string, () => void][] = [
+    return [
       [`Look at ${name}`, () => this.lookAt(person)],
       [`Trade with ${name}`, () => this.send({ type: 'trade', id })],
       [`Message ${name}`, () => this.ground.writeTo(name)],
       [`Mute ${name}`, () => this.send({ type: 'mute', name })],
       [`Report ${name}`, () => this.ground.askReport(name)],
+      ...(this.ground.isInOwnHouse(person) ? [[`Put ${name} out of your house`, () => this.send({ type: 'evict', id })] satisfies Choices[number]] : []),
     ];
+  }
+
+  private openMenu(choices: Choices, { x, y }: Point): void {
     const buttons = choices.map(([text, act]) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -1218,7 +1255,7 @@ export class Inventory {
     if (!typing && this.houses.press(event.key)) event.preventDefault();
     if (typing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const key = event.key.toLowerCase();
-    if (!'ickefqtrh?'.includes(key)) return;
+    if (!'ickefqtrhx?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -1235,7 +1272,7 @@ export class Inventory {
         this.toggle(this.help);
         break;
       case 'e': {
-        const item = this.ground.itemsAtHand().find((near) => !kindOf(near).fixed);
+        const item = this.ground.itemsAtHand().find((near) => !stays(near));
         if (item) this.ask(item, { in: 'pack', at: null }, event.shiftKey);
         else this.ground.notice('There is nothing within reach to take.');
         break;
@@ -1244,7 +1281,7 @@ export class Inventory {
         // What is left to open first, then what may still be closed to this player, and what was empty last.
         const rank = ({ id, corpse }: ItemView) => (this.emptied.has(id) ? 2 : corpse && corpse.owner !== this.ground.ownId() ? 1 : 0);
         const station = STATIONS.find((one) => this.ground.workplaceAtHand(one));
-        const item = chosen ?? this.ground.itemsAtHand().filter((near) => kindOf(near).bag && !this.bags.has(near.id))
+        const item = chosen ?? this.ground.itemsAtHand().filter((near) => kindOf(near).bag && !this.bags.has(near.id) && this.ground.mayUse(near))
           .sort((a, b) => rank(a) - rank(b))[0];
         const house = this.ground.houseAtHand();
         if (this.ground.isGhost() && this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
@@ -1256,6 +1293,12 @@ export class Inventory {
         else if (this.ground.residentAtHand('forester')) this.send({ type: 'forester' });
         else if (house) this.houses.open(house);
         else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the banker, the forester or the sign of a house.');
+        break;
+      }
+      case 'x': {
+        const item = this.ground.itemsAtHand().find((near) => this.canFix(near));
+        if (item) this.openMenu(this.waysToFix(item), { x: window.innerWidth / 2, y: window.innerHeight / 2 });
+        else this.ground.notice('Stand next to something that lies in your own house to fix it there.');
         break;
       }
       case 'r': {
@@ -1318,7 +1361,8 @@ function groupOf(kind: ItemKind): string {
 
 /** All about an item, with lines of their own for what it does when worn. */
 function tipOf(item: ItemView): string {
-  return [itemDetails(item), gearDetails(item)].filter(Boolean).join('\n');
+  const fixed = item.fixed && (kindOf(item).bag ? `Fixed here, ${{ ...FOR_WHOM, owner: 'only for the owner' }[item.fixed]}` : 'Fixed here');
+  return [itemDetails(item), gearDetails(item), fixed].filter(Boolean).join('\n');
 }
 
 /** One thing to make or repair, with what it takes. */

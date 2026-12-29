@@ -1,5 +1,5 @@
 import type { Need } from './crafting.ts';
-import type { ItemKind } from './items.ts';
+import type { Access, ItemKind } from './items.ts';
 import { MONSTERS } from './monsters.ts';
 import type { Point } from './tiles.ts';
 import { contains, tilesIn, type Ground, type Rect } from './world-map.ts';
@@ -16,6 +16,9 @@ export const HOUSE_NEEDS: Record<HouseSize, Need[]> = {
   medium: [{ kind: 'log', amount: 80 }, { kind: 'ingot', amount: 40 }],
 };
 export const MAX_HOUSE_NAME = 30;
+export const MAX_FRIENDS = 10;
+/** How many items can be fixed in a house, counting a stack as one and what is inside bags. */
+export const FIXED_ITEMS: Record<HouseSize, number> = { small: 100, medium: 200 };
 
 /** How far from its builder a house may go up, in tiles. */
 export const BUILD_REACH = 12;
@@ -65,13 +68,17 @@ export interface House extends Site {
   name: string;
   /** The character that built it. */
   builder: string;
-  /** Whether everyone may enter, or only its owner. */
+  /** Whether everyone may enter, or only its owner and friends. */
   open: boolean;
 }
 
 /** The same as one player is told of it. */
 export interface HouseView extends House {
   yours: boolean;
+  /** Whether the player's character is a friend. */
+  friend: boolean;
+  /** The names of all friends. Only its owner is told. */
+  friends?: string[];
 }
 
 /** One picture of a building. */
@@ -307,8 +314,15 @@ export function landFor<House_ extends House>(land: Land<Ground, House_>, mayEnt
   };
 }
 
-/** Whether a player may enter a house, as far as it was told. */
-export const isOpenTo = ({ open, yours }: HouseView): boolean => open || yours;
+/** Whether someone may enter a house: also when its corpse lies there with something in it, at `remains`. */
+export function isOpenTo(house: House & Pick<HouseView, 'yours' | 'friend'>, remains: Point | null = null): boolean {
+  return house.open || house.yours || house.friend || (remains !== null && contains(areaOf(house), remains));
+}
+
+/** Whether someone may put things into a bag that is fixed in a house, and take them out. */
+export function mayUse(access: Access, { yours, friend }: Pick<HouseView, 'yours' | 'friend'>): boolean {
+  return access === 'everyone' || yours || (access === 'friends' && friend);
+}
 
 function keyOf({ x, y }: Point): number {
   return y * 65_536 + x;

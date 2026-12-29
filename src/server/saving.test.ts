@@ -91,11 +91,18 @@ test('metals, what areas hold and what is in the bank are saved, and what is old
 test('houses are saved, changed and removed', async () => {
   const shard = await ShardDatabase.open(database.url);
   const nothing = { time: 0, characters: [], items: [], removedItems: [], resources: [], gold: [] };
-  const house = { id: 3, x: 60, y: 60, size: 'small' as const, design: 'log' as const, door: 'E' as const, name: 'Nook', builder: 'Ann', account: 1, open: false };
+  const house = { id: 3, x: 60, y: 60, size: 'small' as const, design: 'log' as const, door: 'E' as const, name: 'Nook', builder: 'Ann', account: 1, open: false, friends: [2, 5] };
   await shard.save({ ...nothing, houses: [house, { ...house, id: 4, y: 80, account: 2 }] });
-  await shard.save({ ...nothing, houses: [{ ...house, name: 'Oak', builder: 'Anna', open: true }], removedHouses: [4] });
+  await shard.save({ ...nothing, houses: [{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5] }], removedHouses: [4] });
   const loaded = await shard.load();
-  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', open: true }]);
+  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5] }]);
+  const lying = { ...people(['Ann']).items[0]!, id: 950, owner: null, bag: null, slot: null, x: 61, y: 61 };
+  await shard.save({ ...nothing, items: [{ ...lying, expires: null, fixed: 'friends' }] });
+  expect((await shard.load()).items.find(({ id }) => id === 950)).toMatchObject({ fixed: 'friends', expires: null });
+  await shard.save({ ...nothing, items: [{ ...lying, expires: 5, fixed: null }] });
+  expect((await shard.load()).items.find(({ id }) => id === 950)).toMatchObject({ fixed: null, expires: 5 });
+  await expect(shard.save({ ...nothing, items: [{ ...lying, expires: null }] })).rejects.toThrow(); // neither fixed nor about to vanish
+  await shard.save({ ...nothing, removedItems: [950] });
   const sim = new Simulation({ random: Math.random, map: testMap(), ...loaded });
   expect(sim.takeChanges()).toMatchObject({ houses: [], removedHouses: [] });
   expect(sim.putUp({ ...house, y: 80 })).toBe(4); // and never the number of one that stands
@@ -263,7 +270,7 @@ test('a character whose tile was built over is moved to the starting area', asyn
 });
 
 const savedItems = async () => (await other.query<ItemRecord>(
-  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked FROM items ORDER BY id',
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed FROM items ORDER BY id',
 )).rows;
 
 test('items stay where they were after a restart, and their time on the ground carries on', async () => {

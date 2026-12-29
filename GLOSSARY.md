@@ -36,6 +36,14 @@ _Avoid_: Licence, blueprint, permit
 The board next to the door of a house that tells its name and builder, and where its owner changes it.
 _Avoid_: Plaque, label, menu
 
+**Friend**:
+A character whom the owner of a house lets in while it is private, and who can use what is fixed there for friends.
+_Avoid_: Guest, member, co-owner
+
+**Fixed**:
+Of an item on the floor of a house: it does not vanish and nobody can take it until the owner releases it. A fixed bag says who may use it.
+_Avoid_: Locked down, secured, placed
+
 **Upkeep**:
 The recurring gold payment that keeps a house standing.
 _Avoid_: Rent, tax

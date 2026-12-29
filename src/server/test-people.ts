@@ -23,7 +23,7 @@ export function people(names: string[], firstItem = 1): Omit<World, 'time'> {
     characters: names.map((name, i) => character(i + 1, name)),
     items: names.flatMap((_, person) => KIT.map(([kind, amount], i) => ({
       id: firstItem + person * KIT.length + i, kind, amount, owner: person + 1, bag: null, slot: null,
-      x: (i % 8) * ITEM_SIZE, y: Math.floor(i / 8) * ITEM_SIZE, z: 0, expires: null, maker: null, durability: null, maximum: null, material: null, corpse: null, banked: false,
+      x: (i % 8) * ITEM_SIZE, y: Math.floor(i / 8) * ITEM_SIZE, z: 0, expires: null, maker: null, durability: null, maximum: null, material: null, corpse: null, banked: false, fixed: null,
     }))),
   };
 }

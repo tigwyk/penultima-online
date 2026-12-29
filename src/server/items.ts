@@ -1,4 +1,4 @@
-import { ITEM_KINDS, kindOf, newDurability, type Corpse, type ItemKind, type ItemView, type Place, type Slot } from '../shared/items.ts';
+import { ITEM_KINDS, kindOf, newDurability, type Access, type Corpse, type ItemKind, type ItemView, type Place, type Slot } from '../shared/items.ts';
 import { isMaterial, type Material } from '../shared/materials.ts';
 import type { Point } from '../shared/tiles.ts';
 
@@ -18,7 +18,7 @@ export interface ItemRecord {
   x: number;
   y: number;
   z: number;
-  /** World time at which it vanishes from the ground. */
+  /** World time at which it vanishes from the ground; null there too while it is fixed. */
   expires: number | null;
   maker: string | null;
   durability: number | null;
@@ -28,6 +28,8 @@ export interface ItemRecord {
   corpse?: CorpseRecord | null;
   /** Whether it is directly in the bank box of its owner. */
   banked?: boolean;
+  /** Set while it is fixed on the ground in a house. */
+  fixed?: Access | null;
 }
 
 export interface CorpseRecord extends Corpse {
@@ -79,7 +81,7 @@ export class Items {
   /** What is in bank boxes, apart from the rest, so that it weighs nothing and does not go into a corpse. */
   private readonly byBank = new Map<number, Contents>();
   private readonly byBag = new Map<number, Contents>();
-  /** Those on the ground, by how long they may lie there, the first to vanish first. New ones go last. */
+  /** Those on the ground that are not fixed, by how long they may lie there, the first to vanish first. New ones go last. */
   private readonly aging = new Map<number, Set<Item>>();
   /** Those that differ from what `takeChanges` last returned, including removed ones. */
   private readonly changed = new Set<number>();
@@ -91,7 +93,7 @@ export class Items {
   constructor(records: ItemRecord[], listener: Listener) {
     this.listener = listener;
     for (const record of records.toSorted((a, b) => (a.expires ?? 0) - (b.expires ?? 0))) {
-      const { id, kind, amount, expires, maker, durability, maximum, material, corpse } = record;
+      const { id, kind, amount, expires, maker, durability, maximum, material, corpse, fixed } = record;
       if (!Object.hasOwn(ITEM_KINDS, kind)) throw new Error(`Item ${id} is of unknown kind "${kind}"`);
       if (material && !isMaterial(material)) throw new Error(`Item ${id} is of unknown material "${material}"`);
       const item: Item = {
@@ -99,6 +101,7 @@ export class Items {
         ...quality(kind, { maker: maker ?? undefined, material: material ?? undefined }),
         ...(durability !== null && { durability, maximum: maximum! }),
         ...(corpse && { corpse }),
+        ...(fixed && { fixed }),
       };
       this.byId.set(id, item);
       this.index(item);
@@ -247,6 +250,14 @@ export class Items {
     this.listener(item, item.place, item.place);
   }
 
+  /** Fixes an item where it lies, or releases it, which gives it the time of one just put there. */
+  fix(item: Item, access: Access | null, time: number): void {
+    this.unindex(item);
+    if (access) item.fixed = access;
+    else delete item.fixed;
+    this.arrive(item, item.place, item.place, time);
+  }
+
   removeExpired(time: number): void {
     for (const sameLifetime of this.aging.values()) {
       for (const item of sameLifetime) {
@@ -315,7 +326,7 @@ export class Items {
 
   private arrive(item: Item, from: Place | null, to: Place, time: number): void {
     item.place = to;
-    item.expires = to.in === 'ground' ? time + lifetimeOf(item) : null;
+    item.expires = to.in === 'ground' && !item.fixed ? time + lifetimeOf(item) : null;
     this.index(item);
     this.changed.add(item.id);
     this.listener(item, from, to);
@@ -347,6 +358,7 @@ export class Items {
       const there = this.byTile.get(key);
       if (there) there.add(item);
       else this.byTile.set(key, new Set([item]));
+      if (item.fixed) return;
       const lifetime = lifetimeOf(item);
       const aging = this.aging.get(lifetime);
       if (aging) aging.add(item);
@@ -367,7 +379,7 @@ export class Items {
       const there = this.byTile.get(key)!;
       there.delete(item);
       if (there.size === 0) this.byTile.delete(key);
-      this.aging.get(lifetimeOf(item))!.delete(item);
+      if (!item.fixed) this.aging.get(lifetimeOf(item))!.delete(item);
       return;
     }
     this.addWeight(place, -this.weigh(item));
@@ -418,11 +430,11 @@ function quality(kind: ItemKind, { maker, material }: Make): Pick<Item, 'maker' 
   return { ...(maker && { maker }), ...(material && { material }), ...(durability && { durability, maximum: durability }) };
 }
 
-function record({ id, kind, amount, place, expires, maker, material, durability, maximum, corpse }: Item): ItemRecord {
+function record({ id, kind, amount, place, expires, maker, material, durability, maximum, corpse, fixed }: Item): ItemRecord {
   return {
     id, kind, amount, expires, maker: maker ?? null, material: material ?? null,
     durability: durability ?? null, maximum: maximum ?? null, corpse: corpse ?? null,
-    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank',
+    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null,
     ...withoutKind(place),
   };
 }

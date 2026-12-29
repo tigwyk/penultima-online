@@ -249,7 +249,7 @@ export class Bot {
   }
 
   private canStep(tile: Point, direction: Direction): boolean {
-    return canStep(landFor(this.land, isOpenTo), tile, direction);
+    return canStep(landFor(this.land, (house) => isOpenTo(house)), tile, direction);
   }
 
   private send(message: ClientMessage): void {

@@ -301,6 +301,10 @@
       .house p { margin: 0; overflow-wrap: anywhere; }
       .house .choices > div { align-items: center; margin: 0; }
       .house .choices button { padding: 4px 10px; }
+      .house [hidden] { display: none; }
+      .house ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+      .house li { display: flex; justify-content: space-between; align-items: center; }
+      .house li button { padding: 2px 8px; }
       .house .lacking { color: #ffb0a0; }
       .house input:focus { outline: 2px solid #ffe28a; }
       .offered { opacity: 0.45; }
@@ -421,7 +425,9 @@
       <h3>Houses</h3>
       <dl>
         <dt>Build one</dt><dd>Buy a deed from the shopkeeper, gather logs and iron ingots, and use the deed on open grass away from town</dd>
-        <dt>Name it, open it or take it down</dt><dd>Click the sign next to the door, or <kbd>F</kbd></dd>
+        <dt>Name it, open it, let friends in or take it down</dt><dd>Click the sign next to the door, or <kbd>F</kbd></dd>
+        <dt>Keep something safe in it</dt><dd>Drop it on the floor, then right-click it, or <kbd>X</kbd>. Fixed things do not vanish, and nobody can take them. A fixed bag can be for you, for friends or for everyone</dd>
+        <dt>Put someone out</dt><dd>Right-click them</dd>
       </dl>
       <h3>Fight</h3>
       <dl>
@@ -432,7 +438,7 @@
       <h3>Good to know</h3>
       <p>If you die, click the healer, right of the square. Then fetch your belongings from your corpse. What is in your bank box, up and right of the square, stays there.</p>
       <p>Where too many deer are hunted, fewer come back. The forester, at the right edge of the square, knows how the woods are.</p>
-      <p>Leave from inside the inn: only there do you vanish at once.</p>
+      <p>Leave from inside the inn, your own house or a friend's: only there do you vanish at once.</p>
       <button type="button">Show things to try</button>
     </template>
     <!-- Hidden from screen readers, because the log says the same. -->

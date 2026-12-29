@@ -66,10 +66,10 @@ export class ShardDatabase {
       'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health FROM characters ORDER BY id',
     );
     const items = await this.client.query<ItemRecord>(
-      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked FROM items',
+      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed FROM items',
     );
     const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full", holds, hungry FROM resources');
-    const houses = await this.client.query<HouseRecord>('SELECT id, x, y, size, design, door, name, builder, account, open FROM houses ORDER BY id');
+    const houses = await this.client.query<HouseRecord>('SELECT id, x, y, size, design, door, name, builder, account, open, friends FROM houses ORDER BY id');
     // Everyone begins with gold, so the log knows even those who were deleted.
     const last = await this.client.query<{ id: number | null }>(
       'SELECT greatest((SELECT max(id) FROM characters), (SELECT max(who) FROM gold_log)) AS id',
@@ -121,23 +121,23 @@ export class ShardDatabase {
             skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, locks = EXCLUDED.locks, health = EXCLUDED.health
         `, [JSON.stringify(characters)]);
         await this.client.query(`
-          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked)
-          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, coalesce(banked, false)
+          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed)
+          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, coalesce(banked, false), fixed
           FROM jsonb_populate_recordset(NULL::items, $1)
           ON CONFLICT (id) DO UPDATE SET
             kind = EXCLUDED.kind, amount = EXCLUDED.amount, owner = EXCLUDED.owner,
             bag = EXCLUDED.bag, slot = EXCLUDED.slot,
             x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, expires = EXCLUDED.expires,
             maker = EXCLUDED.maker, durability = EXCLUDED.durability, maximum = EXCLUDED.maximum, material = EXCLUDED.material, corpse = EXCLUDED.corpse,
-            banked = EXCLUDED.banked
+            banked = EXCLUDED.banked, fixed = EXCLUDED.fixed
         `, [JSON.stringify(items)]);
         await this.client.query('DELETE FROM items WHERE id = ANY($1)', [removedItems]);
         await this.client.query('DELETE FROM characters WHERE id = ANY($1)', [removedCharacters]);
         await this.client.query('DELETE FROM houses WHERE id = ANY($1)', [removedHouses]);
         await this.client.query(`
-          INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open)
-          SELECT id, x, y, size, design, door, name, builder, account, open FROM jsonb_populate_recordset(NULL::houses, $1)
-          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, builder = EXCLUDED.builder, open = EXCLUDED.open
+          INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, friends)
+          SELECT id, x, y, size, design, door, name, builder, account, open, coalesce(friends, '{}') FROM jsonb_populate_recordset(NULL::houses, $1)
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, builder = EXCLUDED.builder, open = EXCLUDED.open, friends = EXCLUDED.friends
         `, [JSON.stringify(houses)]);
         await this.client.query(`
           INSERT INTO resources SELECT * FROM jsonb_populate_recordset(NULL::resources, $1)

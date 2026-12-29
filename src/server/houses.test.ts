@@ -89,9 +89,9 @@ test('many walk in and out while houses come and go, some of them private, over 
   });
   type Page = (typeof pages)[number];
   let now = 0;
-  const groundOf = (page: Page) => landFor(page.land, isOpenTo);
+  const groundOf = (page: Page) => landFor(page.land, (house) => isOpenTo(house));
   const seek = (page: Page) => {
-    const houses = [...page.land.houses.values()].filter(isOpenTo);
+    const houses = [...page.land.houses.values()].filter((house) => isOpenTo(house));
     const area = houses.length > 0 && some(3) > 0 ? areaOf(houses[some(houses.length)]!) : { x: 0, y: 0, width: SIZE, height: SIZE };
     page.goal = { x: area.x + some(area.width), y: area.y + some(area.height) };
     if (!groundOf(page).isOpen(page.goal)) page.goal = { x: 1, y: 1 };
@@ -137,7 +137,7 @@ test('many walk in and out while houses come and go, some of them private, over 
         const plan = { ...EVERY_KIND[some(EVERY_KIND.length)]!, ...OPEN, open: some(4) > 0, x: 3 + 10 * some(4), y: 3 + 10 * some(4) };
         const put = sim.putUp({ ...plan, account: 99 });
         if (put !== null) {
-          standing.set(put, { ...plan, id: put, yours: false });
+          standing.set(put, { ...plan, id: put, yours: false, friend: false });
           built++;
         }
       }

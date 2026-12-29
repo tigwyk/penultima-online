@@ -1,8 +1,8 @@
 import {
-  DEEDS, HOUSE_NEEDS, HOUSE_SIZES, MAX_HOUSE_NAME, type DoorSide, type HouseDesign, type HouseSize, type HouseView, type Site,
+  DEEDS, FIXED_ITEMS, HOUSE_NEEDS, HOUSE_SIZES, MAX_FRIENDS, MAX_HOUSE_NAME, type DoorSide, type HouseDesign, type HouseSize, type HouseView, type Site,
 } from '../shared/houses.ts';
 import { countLabel, type ItemView } from '../shared/items.ts';
-import { cleanSpeech, type ClientMessage } from '../shared/protocol.ts';
+import { cleanSpeech, isValidName, type ClientMessage } from '../shared/protocol.ts';
 import type { Point } from '../shared/tiles.ts';
 import { ItemWindow } from './item-window.ts';
 
@@ -16,6 +16,7 @@ export interface HouseGround {
   /** One as it is now, if it still stands and the character is at it. */
   houseAtHand(id?: number): HouseView | null;
   setTyping(typing: boolean): void;
+  notice(text: string): void;
 }
 
 const DESIGNS: Record<HouseDesign, string> = { log: 'Logs', stone: 'Stone' };
@@ -39,6 +40,9 @@ export class HouseWindows {
   private readonly about = document.createElement('p');
   private readonly owner = document.createElement('form');
   private readonly name = document.createElement('input');
+  private readonly friends = document.createElement('form');
+  private readonly friendList = document.createElement('ul');
+  private readonly friend = document.createElement('input');
   private readonly doorButton = button('', () => this.send({ type: 'house', open: !this.read?.open }));
   private readonly dialog = document.querySelector<HTMLDialogElement>('#demolish')!;
   /** The house whose sign is shown, as it was last seen. */
@@ -71,9 +75,25 @@ export class HouseWindows {
       if (name) this.send({ type: 'house', name });
       this.name.blur(); // or the keys would not walk
     });
-    this.name.addEventListener('focus', () => ground.setTyping(true));
-    this.name.addEventListener('blur', () => ground.setTyping(false));
-    this.sign.content.append(this.about, this.owner);
+    const friendLabel = document.createElement('label');
+    this.friend.maxLength = 16;
+    this.friend.required = true;
+    this.friend.autocomplete = 'off';
+    friendLabel.append(`Friends, who may enter (up to ${MAX_FRIENDS})`, this.friend);
+    this.friends.append(this.friendList, friendLabel, button('Add a friend by name', null));
+    this.friends.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const befriend = cleanSpeech(this.friend.value);
+      if (isValidName(befriend)) this.send({ type: 'house', befriend });
+      else this.ground.notice('That is not a name.');
+      this.friend.value = '';
+      this.friend.blur();
+    });
+    for (const input of [this.name, this.friend]) {
+      input.addEventListener('focus', () => ground.setTyping(true));
+      input.addEventListener('blur', () => ground.setTyping(false));
+    }
+    this.sign.content.append(this.about, this.friends, this.owner);
     this.sign.moveTo(12, 12);
     this.sign.element.hidden = true;
     this.dialog.querySelector('form')!.addEventListener('submit', (event) => {
@@ -153,8 +173,16 @@ export class HouseWindows {
     if (this.read?.id === house.id && this.read.name !== house.name) this.name.value = house.name;
     this.read = house;
     this.sign.rename(house.name);
-    this.about.textContent = `Built by ${house.builder}. ${house.open ? 'Everyone may enter.' : house.yours ? 'Only you may enter.' : 'It is private.'}`;
-    this.owner.hidden = !house.yours;
+    this.about.textContent = `Built by ${house.builder}. ${house.open ? 'Everyone may enter.' : house.yours ? 'Only you and your friends may enter.' : house.friend ? 'It is private, but you are a friend and may enter.' : 'It is private.'}${
+      house.yours ? ` Right-click something on its floor, or press X next to it, to fix it there. It holds ${FIXED_ITEMS[house.size]} fixed things.` : ''}`;
+    this.owner.hidden = this.friends.hidden = !house.yours;
+    this.friendList.replaceChildren(...(house.friends ?? []).map((name) => {
+      const row = document.createElement('li');
+      const remove = button('Remove', () => this.send({ type: 'house', unfriend: name }));
+      remove.ariaLabel = `Remove ${name}`;
+      row.append(name, remove);
+      return row;
+    }));
     this.doorButton.textContent = house.open ? 'Close it to others' : 'Open it to everyone';
   }
 
@@ -173,7 +201,7 @@ export class HouseWindows {
   private askDemolish(): void {
     if (!this.read) return;
     this.dialog.querySelector('h2')!.textContent = `Take down ${this.read.name}?`;
-    this.dialog.querySelector('p')!.textContent = `The house and its deed are gone for good. You get back ${materialsOf(this.read.size, 1 / 2)}. What lies on its floor stays there, for anyone to take.`;
+    this.dialog.querySelector('p')!.textContent = `The house and its deed are gone for good. You get back ${materialsOf(this.read.size, 1 / 2)}. What lies on its floor, fixed or not, stays there for an hour, for anyone to take.`;
     this.ground.setTyping(true);
     this.dialog.showModal();
   }

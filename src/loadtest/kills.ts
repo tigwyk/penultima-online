@@ -7,6 +7,7 @@
  * own name on it, which shows whether a death was saved half done. No bot can mine, smith or sell steelstone, so
  * recycling must leave as much of it as before: as ingots or, twice as many, still in the rapiers.
  * Builders put up a house and take it down, over and over: the deeds they have left tell what must be left of their logs and ingots.
+ * Keepers put helms and gold into a bag in a house and take them out, and its owner fixes and releases what lies there: every helm stays one, in that house.
  * Some fighters hunt deer and hungry wolves. Corpses show when each animal died, so the herds can be worked out from them.
  */
 import { fork } from 'node:child_process';
@@ -25,7 +26,7 @@ import { character } from '../server/test-people.ts';
 import { createSessions } from '../server/test-sessions.ts';
 import { recycled } from '../shared/crafting.ts';
 import { BANK_ITEMS, ITEM_KINDS, type ItemKind } from '../shared/items.ts';
-import { DEEDS, HOUSE_NEEDS, Land, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
+import { DEEDS, HOUSE_NEEDS, HOUSE_SIZES, Land, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
@@ -43,7 +44,10 @@ const HUNTERS = 20;
 const ALL = BOTS + FIGHTERS;
 /** After all others. */
 const BUILDERS = 20;
-/** What each of them begins with. */
+/** After those, in pairs: the owner of a house and a friend. */
+const KEEPERS = 20;
+const HELMS = 12;
+/** What each builder begins with. */
 const STOCK = { deeds: 110, logs: 10_000, ingots: 5_000 };
 /** Of steelstone, for each bot that works. */
 const RAPIERS = 3;
@@ -64,13 +68,15 @@ const isCalm = (home: Point, away = 25) => map.spawnAreas.every((area) => tilesI
 /** Places that can all have their house at once, with someone before each door. */
 const sites: Site[] = [];
 const land = new Land(map);
-for (const [i, tile] of open.filter(({ x, y }) => x % 4 === 0 && y % 4 === 0 && isCalm({ x, y }, 15)).entries()) {
-  if (sites.length === BUILDERS) break;
+for (const [i, tile] of open.filter(({ x, y }) => x % 2 === 0 && y % 2 === 0 && isCalm({ x, y }, 15)).entries()) {
+  if (sites.length === BUILDERS + KEEPERS / 2) break;
   const site: Site = { ...tile, size: sites.length % 2 ? 'medium' : 'small', design: sites.length % 3 ? 'log' : 'stone', door: 'S' };
   if (!map.isOpen(standFor(site)) || sites.some((other) => contains(yardOf(other), standFor(site))) || whyNotBuild(land, site, standFor(site), sites.map(standFor), () => false)) continue;
   sites.push(site);
   land.put({ ...site, id: i, name: '', builder: '', open: false });
 }
+/** Where the houses of the keepers stand from the beginning. */
+const homesteads = sites.splice(BUILDERS);
 /** Two steps from the door, where nobody is in the way of the house. */
 function standFor(site: Site) {
   const { x, y } = doorstepOf(site);
@@ -83,8 +89,10 @@ const homes = [
   ...huntingGrounds(map, square, HUNTERS, ({ monster }) => monster === 'deer'),
   ...Array.from({ length: GHOSTS }, () => town.healer.tile),
   ...sites.map(standFor),
+  ...homesteads.flatMap(({ x, y }) => [{ x: x + 2, y: y + 2 }, { x: x + 3, y: y + 2 }]),
 ];
-if (homes.length !== ALL + BUILDERS) throw new Error('Too few places without monsters');
+const PEOPLE = ALL + BUILDERS + KEEPERS;
+if (homes.length !== PEOPLE) throw new Error('Too few places without monsters');
 const isGhost = (i: number) => i >= ALL - GHOSTS && i < ALL;
 const isHunter = (i: number) => i >= ALL - GHOSTS - HUNTERS && i < ALL - GHOSTS;
 /** One begins with hungry wolves, the other almost full. */
@@ -101,7 +109,7 @@ const add = (kind: ItemKind, amount: number, change: Partial<ItemRecord> = {}) =
   return items.length;
 };
 /** Not where houses are built, which would never go up. */
-const littered = open.filter((tile) => !sites.some((site) => contains(yardOf(site), tile)));
+const littered = open.filter((tile) => ![...sites, ...homesteads].some((site) => contains(yardOf(site), tile)));
 const lay = (kind: ItemKind, amount: number, count: number) => {
   for (let i = 0; i < count; i++) add(kind, amount, { ...littered[Math.floor(Math.random() * littered.length)]!, expires: GROUND_MS });
 };
@@ -130,6 +138,11 @@ for (const [i, { size }] of sites.entries()) {
   add('log', STOCK.logs, { owner });
   add('ingot', STOCK.ingots, { owner });
 }
+for (const [i, { x, y }] of homesteads.entries()) {
+  add('bag', 1, { x: x + 2, y: y + 3, expires: GROUND_MS });
+  for (let n = 0; n < HELMS; n++) add('platehelm', 1, { owner: ALL + BUILDERS + 2 * i + 1 + n % 2 });
+  for (const n of [1, 2]) add('gold', 100, { owner: ALL + BUILDERS + 2 * i + n });
+}
 lay('gold', 5, 10_000);
 lay('bow', 1, 5_000);
 
@@ -143,11 +156,13 @@ const database = await createTestDatabase();
 const look = new pg.Client(database.url);
 const problems: string[] = [];
 const tally = newTally();
+const kept = { fixed: 0, released: 0, putIn: 0, takenOut: 0 };
 try {
   const seeding = await ShardDatabase.open(database.url);
   await createSessions(database.url, homes.map((_, i) => botName(i)));
   await seeding.save({
-    time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS }],
+    time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * (FIGHTERS + KEEPERS) }],
+    houses: homesteads.map((site, i) => ({ ...site, id: 1_000 + i, name: 'Home', builder: botName(ALL + BUILDERS + 2 * i), account: ALL + BUILDERS + 2 * i + 1, open: false, friends: [ALL + BUILDERS + 2 * i + 2] })),
     characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)) })),
   });
   await seeding.close();
@@ -178,7 +193,7 @@ try {
         restless: false, arrive: false,
         work: (i) => ({
           town, tally,
-          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
         }),
       });
       // Long enough, now and then, to get far on the way to the healer.
@@ -210,7 +225,8 @@ try {
       SELECT count(*)::int AS count FROM items i WHERE
         (bag IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items b WHERE b.id = i.bag AND b.kind IN ('bag', 'corpse')))
         OR (owner IS NOT NULL AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.id = i.owner))
-        OR (owner IS NOT NULL AND bag IS NOT NULL) OR (owner IS NULL AND bag IS NULL AND expires IS NULL)
+        OR (owner IS NOT NULL AND bag IS NOT NULL) OR (owner IS NULL AND bag IS NULL AND (expires IS NULL) <> (fixed IS NOT NULL))
+        OR (fixed IS NOT NULL AND (owner IS NOT NULL OR bag IS NOT NULL))
         OR amount < 1`);
     const [equipped] = await query<{ count: number }>('SELECT count(*)::int AS count FROM items i JOIN characters c ON c.id = i.owner WHERE c.health = 0 AND NOT i.banked');
     const [boxes] = await query<{ most: number; all: number }>(`
@@ -257,7 +273,7 @@ try {
     const builders = await query<{ id: number; deeds: number; logs: number; ingots: number; houses: number }>(`
       SELECT c.id, count(*) FILTER (WHERE i.kind = ANY('{${Object.keys(DEEDS).join()}}'))::int AS deeds, sum(amount) FILTER (WHERE i.kind = 'log')::int AS logs,
         sum(amount) FILTER (WHERE i.kind = 'ingot')::int AS ingots, (SELECT count(*) FROM houses h WHERE h.account = c.account)::int AS houses
-      FROM characters c JOIN items i ON i.owner = c.id WHERE c.id > ${ALL} GROUP BY c.id ORDER BY c.id`);
+      FROM characters c JOIN items i ON i.owner = c.id WHERE c.id > ${ALL} AND c.id <= ${ALL + BUILDERS} GROUP BY c.id ORDER BY c.id`);
     check('builders', builders.length, BUILDERS);
     for (const { id, deeds, houses, ...left } of builders) {
       const built = STOCK.deeds - deeds;
@@ -266,9 +282,17 @@ try {
       if (houses > 1) problems.push(`Kill ${kill}: builder ${id} has ${houses} houses`);
     }
     used = builders.reduce((sum, { deeds }) => sum + STOCK.deeds - deeds, 0);
-    const houses = await query<Site & { account: number }>('SELECT x, y, size, design, door, account FROM houses ORDER BY account');
+    const houses = await query<Site & { account: number }>('SELECT x, y, size, design, door, account FROM houses WHERE id < 1000 OR id >= 1100 ORDER BY account');
     check('houses', houses, houses.map(({ account }) => { const { x, y, size, design, door } = sites[account - ALL - 1]!; return { x, y, size, design, door, account }; }));
     standing += houses.length;
+    // Each house has its own helms: with the owner, with the friend, on the floor or in the bag there.
+    const helms = await query<{ home: number; helms: number; ids: number }>(`
+      SELECT h.id - 1000 AS home, count(*)::int AS helms, count(DISTINCT i.id)::int AS ids FROM houses h
+      JOIN items i ON i.kind = 'platehelm' LEFT JOIN items b ON b.id = i.bag
+      WHERE h.id BETWEEN 1000 AND 1099 AND (i.owner IN (h.account, h.account + 1)
+        OR (coalesce(b.x, i.x) BETWEEN h.x AND h.x + ${HOUSE_SIZES.medium - 1} AND coalesce(b.y, i.y) BETWEEN h.y AND h.y + ${HOUSE_SIZES.medium - 1} AND i.owner IS NULL AND (b.id IS NULL OR b.owner IS NULL)))
+      GROUP BY h.id ORDER BY h.id`);
+    check('helms in each house', helms, homesteads.map((_, home) => ({ home, helms: HELMS, ids: HELMS })));
     const armour = await query<{ id: number; owner: number }>("SELECT id, owner FROM items WHERE kind = 'platetunic' ORDER BY id");
     const owners = armour.map(({ owner }) => owner);
     for (let i = 0; i < TRADERS; i += 2) {
@@ -284,6 +308,8 @@ try {
   console.log(`Ingots from recycled rapiers in the end: ${recycledSteel}`);
   console.log(`Items in bank boxes in the end: ${banked}`);
   console.log(`Killed by the last check of the herds: ${hunted.deer} deer, ${hunted.wolves} wolves`);
+  console.log('In houses:', kept);
+  if (kills > 5 && Object.values(kept).some((count) => count < 100)) problems.push('Too little was done in houses');
   console.log(`Houses built: ${used}, of which ${standing} stood at a kill`);
   if (kills > 5 && (used < 100 || standing < kills)) problems.push(`Only ${used} houses were built, and ${standing} stood at a kill`);
   if (kills > 5 && hunted.deer < 10) problems.push(`Only ${hunted.deer} deer were killed`);

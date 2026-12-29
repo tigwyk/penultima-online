@@ -10,7 +10,7 @@
  },
  "margin": 0,
  "spacing": 0,
- "tilecount": 245,
+ "tilecount": 249,
  "tilewidth": 256,
  "tileheight": 256,
  "tileoffset": {
@@ -2870,6 +2870,38 @@
    "imagewidth": 256,
    "imageheight": 256,
    "type": "roof",
+   "properties": []
+  },
+  {
+   "id": 245,
+   "image": "../public/placeholder/tiles/Door A1_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "doorway",
+   "properties": []
+  },
+  {
+   "id": 246,
+   "image": "../public/placeholder/tiles/Door A1_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "doorway",
+   "properties": []
+  },
+  {
+   "id": 247,
+   "image": "../public/placeholder/tiles/Door A1_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "doorway",
+   "properties": []
+  },
+  {
+   "id": 248,
+   "image": "../public/placeholder/tiles/Door A1_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "doorway",
    "properties": []
   }
  ]

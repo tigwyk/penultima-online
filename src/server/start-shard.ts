@@ -28,6 +28,7 @@ export async function startShard({ databaseUrl, map, snapshotMs, heartbeatMs, on
     const people = accounts = new Accounts(databaseUrl);
     const simulation = new Simulation({ random: Math.random, map, ...await world.load() });
     for (const id of await world.orphans()) simulation.remove(id);
+    for (const id of await world.orphanedHouses()) simulation.tearDown(id);
     const chatLog = new ChatLog(people);
     const forget = () => people.forgetOld().catch((error: unknown) => console.error('Old records could not be deleted:', error));
     void forget();

@@ -3,7 +3,7 @@ import { Walker, type Step } from '../client/walker.ts';
 import { Life, placeAt, type Place, type Work } from './life.ts';
 import { WEAPONS } from '../shared/combat.ts';
 import { testCookie } from '../server/test-sessions.ts';
-import { Land } from '../shared/houses.ts';
+import { Land, isOpenTo, landFor, type HouseView } from '../shared/houses.ts';
 import { randomLooks } from '../shared/looks.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
@@ -55,7 +55,7 @@ export class Bot {
   private readonly home: Point;
   private readonly roam: number;
   private readonly map: WorldMap;
-  private land: Land;
+  private land: Land<WorldMap, HouseView>;
   /** The way to where it goes in particular, first of all home; null once there. */
   private goal: Place | null;
   private readonly size: number;
@@ -172,7 +172,7 @@ export class Bot {
           this.steps++;
           if (this.detour > 0) this.detour--;
           this.send({ type: 'step', ...step, epoch: this.epoch });
-        }, (tile, direction) => canStep(this.land, tile, direction));
+        }, (tile, direction) => this.canStep(tile, direction));
         break;
       case 'houses':
         for (const house of message.houses) this.land.put(house);
@@ -226,7 +226,7 @@ export class Bot {
       tileToScreen({ x: this.target.x - tile.x, y: this.target.y - tile.y }),
     );
     const direction = this.detour > 0 ? this.detourDirection : direct ?? 0;
-    if (canStep(this.land, tile, direction)) return { direction, run: this.run };
+    if (this.canStep(tile, direction)) return { direction, run: this.run };
 
     this.wander(); // the old target may be out of reach
     this.detour = 3;
@@ -245,7 +245,11 @@ export class Bot {
 
   /** Never empty: whoever walked in can walk out. */
   private openDirections(tile: Point): Direction[] {
-    return ([0, 1, 2, 3, 4, 5, 6, 7] as const).filter((d) => canStep(this.land, tile, d));
+    return ([0, 1, 2, 3, 4, 5, 6, 7] as const).filter((d) => this.canStep(tile, d));
+  }
+
+  private canStep(tile: Point, direction: Direction): boolean {
+    return canStep(landFor(this.land, isOpenTo), tile, direction);
   }
 
   private send(message: ClientMessage): void {

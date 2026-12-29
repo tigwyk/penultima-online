@@ -1,5 +1,5 @@
 import { RECIPES, choicesFor, type Craftable } from './crafting.ts';
-import type { House } from './houses.ts';
+import { HOUSE_DESIGNS, MAX_HOUSE_NAME, type DoorSide, type HouseDesign, type HouseView, type Obstacle } from './houses.ts';
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
@@ -72,6 +72,12 @@ export type ClientMessage =
   | { type: 'healer' }
   /** Asks the forester how the deer are. */
   | { type: 'forester' }
+  /** Builds the house of a deed in the backpack. */
+  | ({ type: 'build'; id: number; design: HouseDesign; door: DoorSide } & Point)
+  /** Names the sender's house, or says whether everyone may enter it. */
+  | { type: 'house'; name?: string; open?: boolean }
+  /** Takes the sender's house down for good. */
+  | { type: 'demolish' }
   /** Sets whether a skill or attribute may rise, gives way at the cap, or stays as it is. */
   | { type: 'lock'; what: Skill | Attribute; lock: Lock }
   /** Ends work and a fight. */
@@ -80,7 +86,7 @@ export type ClientMessage =
 /** Why something the player asked for did not happen. */
 export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' | 'deep' | 'worn' | 'unwearable' | 'weak' | 'poor' | 'unwanted' | 'untaught' | 'unwilling' | 'capped'
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
-  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting';
+  | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | Obstacle;
 
 /** Why a character cannot be entered or made. */
 export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crowded';
@@ -107,9 +113,11 @@ export type ServerMessage =
   /** The login needs a choice, of a start too if `start`. `looks` are the present ones of a character who exists already. */
   | { type: 'choose'; looks: Looks | null; start: boolean }
   | ({ type: 'welcome'; id: number; name: string; looks: Looks; worn: Worn; direction: Direction } & Position)
-  /** Houses anywhere in the world: all of them on arrival, if there are any, and each that is put up later. */
-  | { type: 'houses'; houses: House[] }
+  /** Houses anywhere in the world: all of them on arrival, if there are any, and each that is put up or changed later. */
+  | { type: 'houses'; houses: HouseView[] }
   | { type: 'houseGone'; id: number }
+  /** The receiver was in a house that is no longer open to it, and now stands before the door. */
+  | { type: 'putOut' }
   /** Monsters have negative ids, so they never equal those of characters. */
   | ({
     type: 'enter'; id: number; name: string; direction: Direction; working: boolean;
@@ -354,7 +362,17 @@ export function parseClientMessage(text: string): ClientMessage | null {
     return typeof what === 'string' && (Object.hasOwn(SKILLS, what) || Object.hasOwn(ATTRIBUTES, what)) && LOCKS.includes(lock as Lock)
       ? { type: 'lock', what: what as Skill | Attribute, lock: lock as Lock } : null;
   }
-  if (message.type === 'stop') return { type: 'stop' };
+  if (message.type === 'stop' || message.type === 'demolish') return { type: message.type };
+  if (message.type === 'build') {
+    const { id, x, y, design, door } = message;
+    return isWhole(id, 1, MAX_ID) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID) && typeof design === 'string' && Object.hasOwn(HOUSE_DESIGNS, design) && (door === 'S' || door === 'E')
+      ? { type: 'build', id, x, y, design: design as HouseDesign, door } : null;
+  }
+  if (message.type === 'house') {
+    const { name, open } = message;
+    return (name === undefined || isHouseName(name)) && (open === undefined || typeof open === 'boolean')
+      ? { type: 'house', ...(name !== undefined && { name }), ...(open !== undefined && { open }) } : null;
+  }
   return null;
 }
 
@@ -367,6 +385,10 @@ function isWhole(value: unknown, low: number, high: number): value is number {
 
 function isName(value: unknown): value is string {
   return typeof value === 'string' && isValidName(value);
+}
+
+export function isHouseName(value: unknown): value is string {
+  return isSpeech(value) && value.length <= MAX_HOUSE_NAME;
 }
 
 function isSpeech(value: unknown): value is string {

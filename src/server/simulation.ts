@@ -20,7 +20,7 @@ import { attempt, learn, lesson, maxHealth, noLocks, noSkills, titleOf, type Att
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
-import { Land, areaOf, type House } from '../shared/houses.ts';
+import { DEEDS, HOUSE_NEEDS, Land, areaOf, doorstepOf, isAtHouse, landFor, ringOf, whyNotBuild, yardOf, type House, type HouseView } from '../shared/houses.ts';
 import { contains, sightOf, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
@@ -46,8 +46,6 @@ const NEARLY_WORN = 0.1;
 const MAX_OFFERS = 20;
 /** Between asking for one trade and the next, so that nobody is pestered. */
 const ASK_MS = 3_000;
-/** Nobody may be this close to where a house goes up, or walls would appear in front of a player whose page does not know them yet. */
-const BUILDING_ROOM = 2;
 /** How long a character stays in the world after its player disconnects away from an inn. */
 export const LINGER_MS = 120_000;
 /** After striking or being struck, a character lingers in the inn too. */
@@ -85,6 +83,12 @@ export interface CharacterRecord extends Omit<CharacterView, 'looks'>, Sheet {
   account: number | null;
 }
 
+/** A house as it is saved. */
+export interface HouseRecord extends House {
+  /** Whose characters own it. */
+  account: number | null;
+}
+
 /** The whole world, as loaded when the server starts. */
 export interface World {
   /** Milliseconds during which the world has been running. */
@@ -93,6 +97,7 @@ export interface World {
   items: ItemRecord[];
   /** Resource areas that are not full, or were not for a while. */
   resources: ResourceRecord[];
+  houses?: HouseRecord[];
   /** The highest id that any character ever had, because deleted ones may live on in logs. */
   lastCharacter?: number;
 }
@@ -101,6 +106,7 @@ export interface World {
 export interface Changes extends World {
   removedItems: number[];
   removedCharacters?: number[];
+  removedHouses?: number[];
   /** Happened since the last snapshot. */
   gold: GoldRecord[];
 }
@@ -143,7 +149,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'demolish' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -267,8 +273,10 @@ export class Simulation {
   private now = 0;
   private outbox: Outgoing[] = [];
   private readonly random: () => number;
-  private readonly map: Land;
+  private readonly map: Land<Ground, HouseRecord>;
   private lastHouse = 0;
+  /** The ids of houses that were built, changed or taken down since the last call of `takeChanges`. */
+  private readonly rebuilt = new Set<number>();
   private readonly items: Items;
   private readonly resources: Resources;
   private readonly monsters: Monsters;
@@ -280,7 +288,7 @@ export class Simulation {
   private ticked = false;
   private lastTradeVersion = 0;
 
-  constructor({ random, map, characters = [], items = [], resources = [], time = 0, lastCharacter = 0 }: {
+  constructor({ random, map, characters = [], items = [], resources = [], houses = [], time = 0, lastCharacter = 0 }: {
     random: () => number; map: Ground;
   } & Partial<World>) {
     this.timeOffset = time;
@@ -288,6 +296,11 @@ export class Simulation {
     this.resources = new Resources(resources, random);
     this.random = random;
     this.map = new Land(map);
+    for (const house of houses) {
+      if (!this.map.isClear(ringOf(house))) throw new Error(`The map has something where the house "${house.name}" of ${house.builder} stands, at (${house.x}, ${house.y})`);
+      this.map.put(house);
+      this.lastHouse = Math.max(this.lastHouse, house.id);
+    }
     this.sight = sightOf(this.map);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.roster.set(rest.name.toLowerCase(), {
@@ -311,23 +324,110 @@ export class Simulation {
   }
 
   /** Puts up a house at once and returns its id, or null when something or someone is in the way. */
-  putUp(plan: Omit<House, 'id'>): number | null {
-    const { x, y, width, height } = areaOf(plan);
-    const yard = { x: x - BUILDING_ROOM, y: y - BUILDING_ROOM, width: width + 2 * BUILDING_ROOM, height: height + 2 * BUILDING_ROOM };
+  putUp(plan: Omit<HouseRecord, 'id'>): number | null {
+    const yard = yardOf(plan);
     if (!this.map.hasRoom(plan) || [...this.present.values()].some(({ tile }) => contains(yard, tile))) return null;
     const house = { ...plan, id: ++this.lastHouse };
-    this.map.put(house);
+    this.setHouse(house);
     this.monsters.remap(areaOf(house));
-    for (const character of this.present.values()) this.send(character, { type: 'houses', houses: [house] });
     return house.id;
+  }
+
+  /** Puts a house on the land or changes the one there, and tells everyone. */
+  private setHouse(house: HouseRecord): void {
+    this.map.put(house);
+    this.rebuilt.add(house.id);
+    for (const character of this.present.values()) this.send(character, { type: 'houses', houses: [viewHouse(house, character)] });
   }
 
   /** Makes a house vanish. What and who was in it stays where it is. */
   tearDown(id: number): void {
     const house = this.map.remove(id);
     if (!house) return;
+    this.rebuilt.add(id);
     this.monsters.remap(areaOf(house));
     for (const character of this.present.values()) this.send(character, { type: 'houseGone', id });
+  }
+
+  /** The house of an account, which has one at most. */
+  houseOf(account: number | null): HouseRecord | null {
+    return [...this.map.houses.values()].find((house) => house.account === account) ?? null;
+  }
+
+  /** For admins: gives a house another name. */
+  renameHouse(id: number, name: string): void {
+    this.setHouse({ ...this.map.houses.get(id)!, name });
+  }
+
+  /** The house of a deed goes up while deed and materials go, or this returns why neither happens. */
+  private build(character: Character, { id, x, y, design, door }: Command & { type: 'build' }): Refusal | null {
+    const deed = this.items.get(id);
+    if (deed?.place.in !== 'pack' || deed.place.owner !== character.id || !(deed.kind in DEEDS)) return 'gone';
+    if (this.isLocked(character, deed)) return 'locked';
+    if (this.houseOf(character.account)) return 'housed';
+    const size = DEEDS[deed.kind as keyof typeof DEEDS];
+    const needs = HOUSE_NEEDS[size];
+    if (needs.some((need) => this.stacksFor(character, need).reduce((sum, { amount }) => sum + amount, 0) < need.amount)) return 'materials';
+    const site = { x, y, size, design, door };
+    const people = [...this.present.values()].map(({ tile }) => tile);
+    const obstacle = whyNotBuild(this.map, site, character.tile, people, (tile) => this.items.at(tile).size > 0);
+    if (obstacle) return obstacle;
+    for (const need of needs) this.spend(character, need);
+    this.items.take(deed, 1, this.time);
+    this.putUp({ ...site, name: `House of ${character.name}`, builder: character.name, account: character.account, open: false });
+    this.sendLoad(character);
+    return null;
+  }
+
+  /** The house of a character who stands at its door or in it, or why it cannot do anything with it. */
+  private houseAtHand(character: Character): HouseRecord | Refusal {
+    const house = this.houseOf(character.account);
+    return !house ? 'homeless' : isAtHouse(house, character.tile) ? house : 'far';
+  }
+
+  private changeHouse(character: Character, { name, open }: Command & { type: 'house' }): Refusal | null {
+    const house = this.houseAtHand(character);
+    if (typeof house === 'string') return house;
+    const changed = { ...house, ...(name !== undefined && { name }), ...(open !== undefined && { open }) };
+    this.setHouse(changed);
+    for (const guest of this.present.values()) {
+      if (this.map.houseAt(guest.tile) === changed && !mayEnter(changed, guest)) this.putOut(guest, doorstepOf(changed));
+    }
+    return null;
+  }
+
+  private demolish(character: Character): Refusal | null {
+    const house = this.houseAtHand(character);
+    if (typeof house === 'string') return house;
+    this.tearDown(house.id);
+    for (const { kind, amount } of HOUSE_NEEDS[house.size]) this.give(character, kind, amount / 2);
+    return null;
+  }
+
+  /** Moves someone from inside a house to its doorstep. Everyone who sees it is shown the jump, not a walk through the wall. */
+  private putOut(character: Character, doorstep: Point): void {
+    const before = new Set(this.itemsInView(character.tile));
+    this.grid.remove(character);
+    character.tile = { ...doorstep, z: character.tile.z };
+    this.grid.add(character);
+    this.changed.add(character);
+    for (const other of this.updateKnown(character)) {
+      this.send(other, { type: 'leave', id: character.id });
+      this.send(other, this.arrival(character));
+    }
+    const now = this.itemsInView(character.tile);
+    const appeared = now.filter((item) => !before.delete(item));
+    if (appeared.length > 0) this.send(character, { type: 'items', items: appeared.map(viewItem) });
+    if (before.size > 0) this.send(character, { type: 'gone', ids: [...before].map(({ id }) => id) });
+    this.closeLost(character);
+    this.endFarTrade(character);
+    this.correct(character);
+    this.send(character, { type: 'putOut' });
+  }
+
+  /** The land as this character finds it, with the doors of private houses closed. */
+  private landOf(character: Character): Terrain {
+    return landFor(this.map, (house) => mayEnter(house, character));
   }
 
   /** The id of a character who is in the world, or null. */
@@ -380,6 +480,7 @@ export class Simulation {
     const character = [...this.roster.values()].find((other) => other.id === id)!;
     this.roster.delete(character.name.toLowerCase());
     this.items.rename(character.name, name);
+    for (const house of [...this.map.houses.values()]) if (house.builder === character.name) this.setHouse({ ...house, builder: name });
     character.name = name;
     this.roster.set(name.toLowerCase(), character);
     this.changed.add(character);
@@ -442,6 +543,11 @@ export class Simulation {
     }
     if (!this.map.isOpen(character.tile)) { // the map was edited since the last visit
       character.tile = this.spawnTile();
+      this.changed.add(character);
+    }
+    const house = this.map.houseAt(character.tile);
+    if (house && !mayEnter(house, character)) { // it was built or closed since the last visit
+      character.tile = { ...doorstepOf(house), z: 0 };
       this.changed.add(character);
     }
     character.regainAt = this.now + REGAIN_MS;
@@ -564,8 +670,8 @@ export class Simulation {
     this.queueAction(id, command);
   }
 
-  /** Queues anything that has to do with fighting, dying and healing. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' }): void {
+  /** Queues anything that has to do with fighting, dying, healing and houses. */
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'demolish' }): void {
     this.queueAction(id, command);
   }
 
@@ -700,7 +806,11 @@ export class Simulation {
     const characters = [...this.changed].map(record);
     this.changed.clear();
     const { items, removed, gold } = this.items.takeChanges();
+    const houses = [...this.rebuilt].flatMap((id) => this.map.houses.get(id) ?? []);
+    const removedHouses = [...this.rebuilt].filter((id) => !this.map.houses.has(id));
+    this.rebuilt.clear();
     return {
+      houses, removedHouses,
       time: this.time, characters, removedCharacters: this.removed.splice(0), items, removedItems: removed, resources: this.resources.takeChanges(), gold,
     };
   }
@@ -781,6 +891,10 @@ export class Simulation {
           const reason = command.type === 'buy' ? this.purchase(character, command)
             : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
           if (reason) this.refuse(character, reason);
+        } else if (command.type === 'build' || command.type === 'house' || command.type === 'demolish') {
+          const reason = command.type === 'build' ? this.build(character, command)
+            : command.type === 'house' ? this.changeHouse(character, command) : this.demolish(character);
+          if (reason) this.refuse(character, reason);
         } else if (command.type === 'trade') this.askTrade(character, command.id);
         else if (command.type === 'offer') this.offer(character, command.id, command.amount);
         else if (command.type === 'accept') this.accept(character, command.version);
@@ -803,7 +917,7 @@ export class Simulation {
       if (!this.isDue(character.busyUntil)) return;
       character.queue.shift();
       const { direction, run } = command;
-      if (this.isOverloaded(character) || !canStep(this.map, character.tile, direction)) {
+      if (this.isOverloaded(character) || !canStep(this.landOf(character), character.tile, direction)) {
         this.correct(character);
         return;
       }
@@ -818,15 +932,18 @@ export class Simulation {
       const stayed = this.updateKnown(character);
       this.shiftItems(character, from);
       this.closeLost(character);
-      if (character.trade) {
-        const [one, other] = character.trade.sides;
-        if (!canReach(this.map, one.character.tile, other.character.tile)) this.endTrade(character, 'far');
-      }
+      this.endFarTrade(character);
       const message: ServerMessage = {
         type: 'step', id: character.id, direction, run, ...character.tile,
       };
       for (const other of stayed) this.send(other, message);
     }
+  }
+
+  private endFarTrade(character: Character): void {
+    if (!character.trade) return;
+    const [one, other] = character.trade.sides;
+    if (!canReach(this.map, one.character.tile, other.character.tile)) this.endTrade(character, 'far');
   }
 
   private stepMonster(monster: Monster, direction: Direction, hurried: boolean): void {
@@ -922,6 +1039,8 @@ export class Simulation {
 
   private canStrike(fighter: Fighter, target: Fighter, range: number): boolean {
     if (isMonster(target) && target.goingHome) return false;
+    // Or a doorway would be the safest place to hunt.
+    if (this.map.houseAt(fighter.tile) !== this.map.houseAt(target.tile)) return false;
     if (range === 1) return canReach(this.map, fighter.tile, target.tile, 1);
     return distance(fighter.tile, target.tile) <= range && this.isDue(fighter.busyUntil + STEADY_MS)
       && hasLine(this.sight, fighter.tile, target.tile);
@@ -1677,7 +1796,7 @@ export class Simulation {
       && other.amount + amount <= MAX_STACK;
 
     if (to.in === 'ground') {
-      if (!this.map.isOpen(to) || !canReach(this.map, character.tile, to)) return 'far';
+      if (!this.map.isOpen(to) || !canReach(this.landOf(character), character.tile, to)) return 'far';
       if (place.in === 'ground' && place.x === to.x && place.y === to.y) return null;
       const pile = [...this.items.at(to)].find(fits);
       if (pile) this.items.merge(item, amount, pile, this.time);
@@ -1758,7 +1877,7 @@ export class Simulation {
     const place = this.items.outermost(item);
     return this.carries(character, item)
       || (place.in === 'bank' && place.owner === character.id && character.open.has(BANK_BOX))
-      || (place.in === 'ground' && canReach(this.map, character.tile, place));
+      || (place.in === 'ground' && canReach(this.landOf(character), character.tile, place));
   }
 
   private openBag(character: Character, id: number): void {
@@ -1897,18 +2016,22 @@ export class Simulation {
 
   /** Tells a player who just arrived about itself and every item it can see. */
   private introduce(character: Character): void {
-    const { x, y } = character.tile;
-    const items = [...this.items.ownedBy(character.id)];
-    for (let dy = -VIEW_RANGE; dy <= VIEW_RANGE; dy++) {
-      for (let dx = -VIEW_RANGE; dx <= VIEW_RANGE; dx++) items.push(...this.items.at({ x: x + dx, y: y + dy }));
-    }
+    const items = [...this.items.ownedBy(character.id), ...this.itemsInView(character.tile)];
     const { template, skills, attributes, locks } = character;
-    if (this.map.houses.size > 0) this.send(character, { type: 'houses', houses: [...this.map.houses.values()] });
+    if (this.map.houses.size > 0) this.send(character, { type: 'houses', houses: [...this.map.houses.values()].map((house) => viewHouse(house, character)) });
     this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } });
     this.sendLoad(character);
     this.tellHealth(character);
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
     if (items.length > 0) this.send(character, { type: 'items', items: items.map(viewItem) });
+  }
+
+  private itemsInView({ x, y }: Point): Item[] {
+    const items: Item[] = [];
+    for (let dy = -VIEW_RANGE; dy <= VIEW_RANGE; dy++) {
+      for (let dx = -VIEW_RANGE; dx <= VIEW_RANGE; dx++) items.push(...this.items.at({ x: x + dx, y: y + dy }));
+    }
+    return items;
   }
 
   /** After a step, tells the player about the items along the edges that came into and went out of view. */
@@ -2048,6 +2171,16 @@ function viewItem({ expires: _, corpse, ...view }: Item): ItemView {
   if (!corpse) return view;
   const { until: __, ...who } = corpse;
   return { ...view, corpse: who };
+}
+
+function mayEnter({ open, account }: HouseRecord, character: Character): boolean {
+  return open || account === character.account;
+}
+
+/** Says whose it is only to its owner. */
+function viewHouse(house: HouseRecord, character: Character): HouseView {
+  const { account, ...view } = house;
+  return { ...view, yours: account === character.account };
 }
 
 /** What everyone near may know of a thing that someone wears or uses. */

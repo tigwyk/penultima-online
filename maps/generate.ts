@@ -77,6 +77,7 @@ const TILES: TileDefinition[] = [
   ...['Wall C2', 'Wall F10'].flatMap((name) => EDGES.map((edge) => ({ image: art(`${name}_${edge}`), type: 'wall', walls: CORNERS[edge] }))),
   ...['Wall C6', 'Wall F6', 'Door A2'].flatMap((name) => turned(name, { type: 'doorway' })),
   ...['Roof F1', 'Roof F6'].flatMap((name) => turned(name, { type: 'roof' })),
+  ...turned('Door A1', { type: 'doorway' }),
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));

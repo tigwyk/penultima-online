@@ -295,6 +295,14 @@
         width: 74px; padding: 6px;
       }
       .shop input:focus { outline: 2px solid #ffe28a; }
+      .house { width: 290px; display: grid; gap: 10px; }
+      .house form, .house label { display: grid; gap: 6px; }
+      .house form { gap: 10px; }
+      .house p { margin: 0; overflow-wrap: anywhere; }
+      .house .choices > div { align-items: center; margin: 0; }
+      .house .choices button { padding: 4px 10px; }
+      .house .lacking { color: #ffb0a0; }
+      .house input:focus { outline: 2px solid #ffe28a; }
       .offered { opacity: 0.45; }
       .trade > p:first-child { font-size: 15px; }
       .trade .changed { outline: 1px solid #ffe28a; outline-offset: 2px; }
@@ -410,6 +418,11 @@
         <dt>Take the nearest</dt><dd><kbd>E</kbd></dd>
         <dt>Drop the selected</dt><dd><kbd>Q</kbd></dd>
       </dl>
+      <h3>Houses</h3>
+      <dl>
+        <dt>Build one</dt><dd>Buy a deed from the shopkeeper, gather logs and iron ingots, and use the deed on open grass away from town</dd>
+        <dt>Name it, open it or take it down</dt><dd>Click the sign next to the door, or <kbd>F</kbd></dd>
+      </dl>
       <h3>Fight</h3>
       <dl>
         <dt>Attack</dt><dd>Double-click a monster or animal, or <kbd>R</kbd> for the nearest</dd>
@@ -486,6 +499,14 @@
         <p></p>
         <button value="cancel">Keep it</button>
         <button class="danger" value="recycle">Recycle it</button>
+      </form>
+    </dialog>
+    <dialog id="demolish" aria-labelledby="demolish-question">
+      <form method="dialog">
+        <h2 id="demolish-question"></h2>
+        <p></p>
+        <button value="cancel">Keep it</button>
+        <button class="danger" value="demolish">Take it down</button>
       </form>
     </dialog>
     <script type="module" src="/src/client/main.ts"></script>

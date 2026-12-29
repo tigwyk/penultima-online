@@ -280,14 +280,21 @@ test('for everyone but admins, their page does not exist', async () => {
 });
 
 test('an admin bans, renames, invites and announces, and all of it is logged', async () => {
-  await start({ inviteOnly: true });
+  await start();
   await createSessions(database.url, ['Ann', 'Bob']);
+  await look.query("INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open) VALUES (1, 60, 60, 'small', 'log', 'S', 'Nook', 'Ann', 2, true)");
+  await shard!.stop();
+  await start({ inviteOnly: true });
   await look.query('UPDATE accounts SET admin = true WHERE id = 1');
   const act = async (action: string, body: object) => (await call(`/api/admin/${action}`, { cookie: testCookie('Ann'), body })).body.error ?? null;
   let bob = await enter('Bob');
   expect(await act('announce', { text: 'Hello all' })).toBeNull();
   await expect.poll(() => bob.all('announce')).toEqual([{ type: 'announce', text: 'Hello all' }]);
 
+  const renameHouse = (character: string, name: string) => act('rename-house', { character, name, reason: 'Rude' });
+  for (const [character, name] of [['Ann', 'Hall'], ['Bob', ''], ['Bob', 'x'.repeat(31)]] as const) expect(await renameHouse(character, name)).toContain('who has a house');
+  expect(await renameHouse('Bob', 'Hall')).toBeNull();
+  await expect.poll(() => bob.all('houses').at(-1)).toMatchObject({ houses: [{ id: 1, name: 'Hall', yours: true }] });
   expect(await act('rename', { character: 'Bob', name: 'Rob', reason: 'Rude' })).toBeNull();
   expect(await bob.closed).toBe(4002);
   bob = await play('Rob', testCookie('Bob'));
@@ -307,7 +314,7 @@ test('an admin bans, renames, invites and announces, and all of it is logged', a
   await call('/api/link', { body: { email: 'new@example.com' } });
   await expect.poll(async () => (await look.query('SELECT 1 FROM uninvited')).rowCount).toBe(1);
   const overview = (await call('/api/admin/overview', { cookie: testCookie('Ann') })).body;
-  expect(overview.log.map(({ action }: { action: string }) => action)).toEqual(['uninvite', 'invite', 'unban', 'ban', 'rename', 'announce']);
+  expect(overview.log.map(({ action }: { action: string }) => action)).toEqual(['uninvite', 'invite', 'unban', 'ban', 'rename', 'rename house', 'announce']);
   expect(overview.present).toMatchObject([{ name: 'Rob', account: 2 }]);
 });
 
@@ -365,6 +372,8 @@ test('a deleted account leaves neither its address nor its characters, also afte
   ann.close();
   await ann.closed;
   await shard!.stop();
+  const settle = () => look.query("INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open) VALUES (1, 60, 60, 'small', 'log', 'S', 'Nook', 'Ann', 1, true)");
+  await settle();
   await start({ snapshotMs: 1e6 });
   expect((await leave('other@example.com')).status).toBe(400);
   expect((await leave(email)).status).toBe(200);
@@ -372,8 +381,11 @@ test('a deleted account leaves neither its address nor its characters, also afte
   // As after a crash: the character is still saved, and nobody owns it.
   expect((await look.query('SELECT account FROM characters')).rows).toEqual([{ account: 1 }]);
   await shard!.stop();
+  expect((await look.query('SELECT 1 FROM houses')).rowCount).toBe(0); // it was taken down with the account
+  await settle();
   await look.query("INSERT INTO characters SELECT 1, 'Ann', 5, 128, 128, 0, 2, 'smith', '{}', '{\"strength\": 1, \"dexterity\": 1, \"intelligence\": 1}', 10, 1");
   await start({ snapshotMs: 50 });
+  await expect.poll(async () => (await look.query('SELECT 1 FROM houses')).rowCount).toBe(0);
   await expect.poll(async () => (await look.query('SELECT 1 FROM characters')).rowCount).toBe(0);
   const cookie = await signIn(email);
   expect((await call('/api/me', { cookie })).body.account).toMatchObject({ agreed: false, characters: [] });

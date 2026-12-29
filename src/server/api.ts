@@ -49,6 +49,8 @@ export function accountRoutes({ web, accounts, simulation, game, sendLink, invit
       // From here on the characters belong to nobody. After a crash they are removed at the start.
       game.kick({ account: account.id }, CLOSE.signedOut, 'Your account was deleted');
       for (const { id } of simulation.charactersOf(account.id)) simulation.remove(id);
+      const house = simulation.houseOf(account.id);
+      if (house) simulation.tearDown(house.id);
       return [200, {}];
     },
   };

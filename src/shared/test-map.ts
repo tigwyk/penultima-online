@@ -24,6 +24,8 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
     size,
     spawn: { ...spawn, width: 1, height: 1 },
     shopkeeper, healer, banker, forester, spawnAreas,
+    buildings: inn ? [inn] : [],
+    isGrass: () => true,
     isOpen: ({ x, y }) => x >= 0 && y >= 0 && x < size && y < size && !closed.has(y * size + x),
     wallsAt: ({ x, y }) => edges.get(y * size + x) ?? 0,
     workplaceAt: ({ x, y }) => bySource.get(y * size + x) ?? null,

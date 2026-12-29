@@ -13,9 +13,9 @@ import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
 import type { FirstStep } from '../shared/templates.ts';
-import { Land } from '../shared/houses.ts';
+import { Land, distanceToHouse, isAtHouse, isOpenTo, landFor, signOf, whyNotBuild, type HouseView, type Site } from '../shared/houses.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
-import { canReach, canStep, distance, hasLine, stepDuration } from '../shared/world.ts';
+import { canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
 import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cssOf, cutPieces, drawPerson, type Places } from './figures.ts';
@@ -150,6 +150,17 @@ const REFUSALS: Record<Refusal, string> = {
   healing: 'You are already applying a bandage.',
   tended: 'Someone else is already applying a bandage there.',
   unskilled: 'Only a healer with at least 80 Healing can help the dead.',
+  housed: 'You already have a house. Take it down before you build another.',
+  homeless: 'You have no house.',
+  materials: 'You do not have the logs and iron ingots for it in your backpack.',
+  distant: 'That is too far from you. Go closer to where the house should stand.',
+  grass: 'A house needs open grass: no trees, rocks, paths, water or other houses under it.',
+  narrow: 'Something is right next to it. A house needs one free tile all around.',
+  town: 'That is too close to the town.',
+  danger: 'Monsters or wild beasts live too close to it.',
+  pasture: 'Houses already cover as much as they may of the land where these animals live.',
+  people: 'Someone stands too close. Nobody, not even you, may be within two tiles of it.',
+  things: 'Something lies on the ground there.',
 };
 const HINDRANCES: Record<Hindrance, string> = {
   tool: 'You no longer have what you were using.',
@@ -183,6 +194,8 @@ const HEALING_ENDS: Record<HealingEnd, string> = {
   bandage: 'You have no bandages in your backpack.',
   left: 'You stopped healing.',
 };
+/** How far the sign of a house reaches around its foot. */
+const SIGN_SIZE = { side: 11, up: 28 };
 /** How far these reach around the centre of their tile, for clicking on them. */
 const WORKPLACE_SIZES: Record<Workplace, { side: number; up: number; down: number }> = {
   rock: { side: 30, up: 40, down: 16 }, tree: { side: 30, up: 95, down: 12 },
@@ -215,7 +228,10 @@ type Welcome = Extract<ServerMessage, { type: 'welcome' }>;
 
 export class WorldScene extends Phaser.Scene {
   private readonly connection: Connection;
-  private readonly map: Land<WorldMap>;
+  private readonly map: Land<WorldMap, HouseView>;
+  /** The same land with the doors closed that this character may not enter. */
+  private readonly open: Terrain;
+  private readonly signs = new Map<number, Phaser.GameObjects.Image>();
   private readonly chat: Chat;
   private readonly id: number;
   private readonly name: string;
@@ -263,6 +279,7 @@ export class WorldScene extends Phaser.Scene {
     const { id, name, looks, worn, x, y, direction } = welcome;
     this.connection = connection;
     this.map = new Land(map);
+    this.open = landFor(this.map, isOpenTo);
     this.chat = chat;
     this.id = id;
     this.name = name;
@@ -270,7 +287,7 @@ export class WorldScene extends Phaser.Scene {
     this.worn = worn;
     this.walker = new Walker({ x, y }, direction, (step) => {
       connection.send({ type: 'step', direction: step.direction, run: step.run, epoch: this.epoch });
-    }, (tile, towards) => canStep(this.map, tile, towards));
+    }, (tile, towards) => canStep(this.open, tile, towards));
   }
 
   /** Takes a message from the server; those that arrive while loading wait their turn. */
@@ -296,12 +313,22 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'houses':
         for (const house of message.houses) {
+          if (house.yours && this.inventory.houses.planning) {
+            this.inventory.houses.stopPlanning();
+            this.chat.notice('Your house stands. Its sign is next to the door: there you can name it, open it to others or take it down.');
+          }
           this.map.put(house);
           this.mapView.rebuild(house);
+          this.signs.get(house.id)?.destroy();
+          const at = tileToScreen(signOf(house));
+          this.signs.set(house.id, this.add.image(at.x, at.y, 'sign').setOrigin(0.5, 1).setDepth(at.y - 0.2));
         }
         break;
       case 'houseGone': {
         const house = this.map.remove(message.id);
+        this.signs.get(message.id)?.destroy();
+        this.signs.delete(message.id);
+        if (house?.yours) this.chat.notice('Your house is gone. You have half of its logs and ingots back.');
         if (house) this.mapView.rebuild(house);
         break;
       }
@@ -522,6 +549,9 @@ export class WorldScene extends Phaser.Scene {
         this.chat.notice(REFUSALS[message.reason]
           + (message.seconds ? ` It opens to everyone in ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
         break;
+      case 'putOut':
+        this.chat.notice('This house is private now. You stand before its door.');
+        break;
       case 'correct':
         this.epoch = message.epoch;
         this.walker.correct({ x: message.x, y: message.y }, message.direction);
@@ -620,7 +650,7 @@ export class WorldScene extends Phaser.Scene {
       return this.cameras.main.getWorldPoint(x - box.left, y - box.top);
     };
     const reachable = ({ place }: ItemView) =>
-      place.in === 'ground' && canReach(this.map, this.walker.tile, place);
+      place.in === 'ground' && canReach(this.open, this.walker.tile, place);
     return new Inventory(this.game.canvas, {
       itemAt: (screen) => this.itemAt(worldAt(screen)),
       tileAt: (screen) => {
@@ -636,6 +666,18 @@ export class WorldScene extends Phaser.Scene {
           .sort((a, b) => away(a) - away(b)).map(({ item }) => item);
       },
       ownTile: () => this.walker.tile,
+      whyNotBuild: (site) => this.whyNotBuild(site),
+      showPlan: (plan) => this.mapView.showPlan(plan),
+      houseAtHand: (id) => {
+        const { tile } = this.walker;
+        const near = [...this.map.houses.values()].filter((house) => (id === undefined || house.id === id) && isAtHouse(house, tile));
+        return near.sort((a, b) => distanceToHouse(a, tile) - distanceToHouse(b, tile))[0] ?? null;
+      },
+      signUnder: (screen) => {
+        const point = worldAt(screen);
+        const [found] = [...this.signs].filter(([, { x, y }]) => Math.abs(point.x - x) <= SIGN_SIZE.side && point.y <= y + 2 && point.y >= y - SIGN_SIZE.up);
+        return found ? this.map.houses.get(found[0])! : null;
+      },
       workplaceUnder: (kind, screen) => {
         const point = worldAt(screen);
         const { side, up, down } = WORKPLACE_SIZES[kind];
@@ -699,6 +741,14 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
+  /** The server decides; this tells the player beforehand. */
+  private whyNotBuild(site: Site): string | null {
+    if ([...this.map.houses.values()].some(({ yours }) => yours)) return REFUSALS.housed;
+    const people = [this.walker.tile, ...this.people().map(({ mover }) => mover.tile)];
+    const obstacle = whyNotBuild(this.map, site, this.walker.tile, people, ({ x, y }) => [...this.items.values()].some(({ item: { place } }) => place.x === x && place.y === y));
+    return obstacle && REFUSALS[obstacle];
+  }
+
   private people(): (Person & Pick<Other, 'sprite' | 'mover'>)[] {
     return [...this.others].filter(([, { monster }]) => !monster)
       .map(([id, { name, title, sprite, ghost, mover }]) => ({ id, name, title, sprite, ghost, mover }));
@@ -716,7 +766,8 @@ export class WorldScene extends Phaser.Scene {
   private strikingDistance(other: Other | undefined): number {
     if (!other) return 0;
     const { tile } = other.mover;
-    return distance(this.walker.tile, tile) + (hasLine(sightOf(this.map), this.walker.tile, tile) ? 0 : 1_000);
+    const plain = hasLine(sightOf(this.map), this.walker.tile, tile) && this.map.houseAt(this.walker.tile) === this.map.houseAt(tile);
+    return distance(this.walker.tile, tile) + (plain ? 0 : 1_000);
   }
 
   private nameOf(id: number): string | undefined {
@@ -1065,6 +1116,10 @@ export class WorldScene extends Phaser.Scene {
     g.fillStyle(0xb98a52).fillRect(0, 1, 13, 1).fillStyle(0xd8dae0).fillRect(11, 0, 3, 3).fillStyle(0xefe6d2).fillRect(0, 0, 3, 3);
     g.generateTexture('arrow', 14, 3);
     this.textures.get('arrow').add('flight', 0, 0, 0, 14, 3);
+    g.clear().fillStyle(0x4f2e17).fillRect(9, 8, 4, 20).fillStyle(0x7a4a26).fillRect(10, 8, 2, 20)
+      .fillStyle(0x1c1410).fillRect(0, 1, 22, 13).fillStyle(0xb98a52).fillRect(1, 2, 20, 11).fillStyle(0xdcb27a).fillRect(1, 2, 20, 2)
+      .fillStyle(0x4f2e17).fillRect(4, 6, 14, 1).fillRect(4, 9, 10, 1);
+    g.generateTexture('sign', 22, 28);
     const { x, y, width, height } = ARROW_CUT;
     if (this.textures.exists('arrow-art')) this.textures.get('arrow-art').add('flight', 0, x, y, width, height);
     g.destroy();

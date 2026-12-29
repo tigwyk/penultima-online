@@ -406,9 +406,11 @@ export function generate(seed: number) {
 
   // Wide enough that a newcomer can find one skeleton away from the others, and none near the rock
   // straight up from the square. Knights live in the far crags, the graveyard and beyond the lake.
-  for (const [x, y] of [[78, 10], [20, 50], [130, 44], [188, 10], [186, 98], [114, 222], [112, 176], [46, 190]] as const) {
-    const size = x === 112 ? 32 : 26; // the one newcomers go to is the widest
-    areas.push({ name: 'skeleton', type: 'monsters', x, y, width: size, height: size, limit: 10 });
+  // The one newcomers go to is the largest, and the one in Old Varrow keeps away from the bridge.
+  for (const [x, y, width = 26, height = 26] of [
+    [78, 10], [20, 50], [130, 44], [188, 10], [186, 98], [110, 232, 40, 16], [112, 176, 32, 32], [46, 190],
+  ] as [x: number, y: number, width?: number, height?: number][]) {
+    areas.push({ name: 'skeleton', type: 'monsters', x, y, width, height, limit: 10 });
   }
   for (const [x, y] of [[18, 14], [220, 14], [222, 186]] as const) {
     areas.push({ name: 'knight', type: 'monsters', x, y, width: 20, height: 20, limit: 5 });

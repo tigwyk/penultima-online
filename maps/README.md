@@ -2,7 +2,7 @@
 
 - `world.tmj` is the world: 256 x 256 tiles. The game loads this file and never regenerates it.
 - `tiles.tsj` lists the pictures and says what each does: `blocks` stops walking, and `walls` (for example `N` or `SE`) names the edges with a wall.
-- `generate.ts` made the first version from a fixed seed.
+- `generate.ts` made it from a fixed seed. The coast, the strait, the mountains, the roads and the regions are lists near its top.
 
 ## Editing it
 
@@ -25,7 +25,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 | `things` | Trees, rocks, furniture. |
 | `walls-front` | Walls on the south and east edges, and their corner. |
 | `roof-1`, `roof-2`, `roof-3` | Rings of roof, from the eaves up. |
-| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters` or `hunting-ground`. |
+| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `hunting-ground` or `region`. |
 
 - A picture's ending, `_N`, `_E`, `_S` or `_W`, is the edge a wall stands on. North is the upper right of the screen, east the lower right. For the corner `Wall D10`, `_N` covers north and east, `_E` south and east, `_S` south and west, `_W` north and west.
 - Every building needs an area of class `building` over all its tiles. The game uses it to hide the roof and, for `inn`, to know who is resting there.
@@ -33,6 +33,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 - The shopkeeper stands on the first tile of the `shopkeeper` area, the healer on that of the `healer` area, the banker on that of the `banker` area, and the forester on that of the `forester` area.
 - An area of class `monsters` is named after what lives there, such as `skeleton`, `wolf` or `sheep` (the names in `src/shared/monsters.ts`), and has a number property `limit`: how many.
 - An area of class `hunting-ground` is where wolves roam while they are hungry. Its object properties `wolf` and `deer` name the `monsters` area those wolves live in, and that of the deer they live off. It covers all of the wolves' own area.
+- An area of class `region` has the name that players read when they enter it. Where several overlap, the last one counts.
 - Do not flip or rotate tiles; choose another picture. Do not rename layers.
 - The houses of players are not in this file. The game draws them over the map, with pictures from the same tileset (`src/shared/houses.ts`), so do not remove pictures that the map itself does not use.
 - To add a picture, add it to the end of the tileset in Tiled, then run the copy script again.

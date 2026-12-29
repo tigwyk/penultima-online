@@ -12,6 +12,8 @@ const MOST = 20;
 /** How many deer a full herd can bring forth, and how long it takes to grow from none to that. */
 export const HERD = 40;
 export const HERD_REGROW_MS = 60 * 60_000;
+/** How many deer are spared by the death of one hungry wolf. */
+export const SPARED = 2;
 /** Sums of fractions of the regrowth may be off by less than this. */
 const ROUNDING_MS = 0.01;
 
@@ -25,6 +27,8 @@ export interface ResourceRecord {
   full: number;
   /** What is found there besides the plain material, or null when that is not drawn yet. */
   holds?: Material | 'plain' | null;
+  /** For a herd, whether the wolves that live off it are hungry. */
+  hungry?: boolean | null;
 }
 
 /**
@@ -82,6 +86,27 @@ export class Resources {
     this.changed.add(record);
   }
 
+  /** Whether the wolves that live off a herd are hungry: from when less than a third is left until more than half is there again. */
+  isHungry({ x, y }: Point, time: number): boolean {
+    const record = this.used.get(keyOf({ x, y, source: 'deer' }));
+    if (!record) return false;
+    const herd = this.herd({ x, y }, time);
+    const hungry = record.hungry ? herd <= HERD / 2 : herd < HERD / 3;
+    if (hungry !== Boolean(record.hungry)) {
+      record.hungry = hungry;
+      this.changed.add(record);
+    }
+    return hungry;
+  }
+
+  /** A hungry wolf that lived off that herd was killed. */
+  spare({ x, y }: Point, time: number): void {
+    const record = this.used.get(keyOf({ x, y, source: 'deer' }));
+    if (!record) return;
+    record.full = Math.max(time, record.full - SPARED * HERD_REGROW_MS / HERD);
+    this.changed.add(record);
+  }
+
   takeChanges(): ResourceRecord[] {
     const records = [...this.changed].map((record) => ({ ...record }));
     this.changed.clear();
@@ -94,7 +119,7 @@ export function stateOf(herd: number): Herd {
   return herd > HERD * 2 / 3 ? 'plenty' : herd >= HERD / 3 ? 'scarce' : 'gone';
 }
 
-type AreaOfSource = Omit<ResourceRecord, 'full' | 'holds'>;
+type AreaOfSource = Omit<ResourceRecord, 'full' | 'holds' | 'hungry'>;
 
 function areaOf(source: Source, { x, y }: Point): AreaOfSource & { source: Source } {
   return { x: Math.floor(x / AREA_SIZE), y: Math.floor(y / AREA_SIZE), source };

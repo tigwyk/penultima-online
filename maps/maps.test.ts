@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { loadMap } from '../src/server/load-map.ts';
-import { WorldMap, contains, tilesIn, type Rect, type TiledMap } from '../src/shared/world-map.ts';
+import { WorldMap, contains, tilesIn, type Rect, type SpawnArea, type TiledMap } from '../src/shared/world-map.ts';
 import { canWorkOn } from '../src/shared/gathering.ts';
 import { MONSTERS, type MonsterKind } from '../src/shared/monsters.ts';
 import { SHOP_REACH } from '../src/shared/shop.ts';
@@ -81,6 +81,12 @@ test('mistakes made in the editor are explained', () => {
   expect(load((map) => { map.layers[0]!.name = 'grund'; })).toThrow('Unknown layer "grund"');
   expect(load((map) => { map.layers.pop(); })).toThrow('no area of class "spawn"');
   expect(load((map) => { tiles(map).fill(1); })).toThrow('Nobody can stand');
+  const point = (what: string, to: number) => load((map) => {
+    const { objects } = map.layers.at(-1) as Extract<TiledMap['layers'][number], { type: 'objectgroup' }>;
+    objects.find(({ type }) => type === 'hunting-ground')!.properties!.find(({ name }) => name === what)!.value = to;
+  });
+  expect(point('deer', 999)).toThrow('The hunting ground at (161, 40) needs a property "deer" that names an area of "deer"');
+  expect(point('wolf', 1)).toThrow('"wolf" that names an area of "wolf"');
 });
 
 test('what attacks lives far from the town, wolves and bears out of sight of a newcomer, and everywhere they live can be reached', async () => {
@@ -96,7 +102,13 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
   const skeletons = map.spawnAreas.find(({ monster, x, y }) => monster === 'skeleton' && x === 112 && y === 176)!;
   // Where the first steps lead: the rock straight up from the square, the skeletons down and left of it, and the ways there.
   const newcomers = [map.spawn, ...town, { x: 95, y: 95, width: 33, height: 33 }, { x: 112, y: 128, width: 32, height: 48 }, skeletons];
-  for (const area of map.spawnAreas) {
+  const hunting = map.spawnAreas.filter((area) => area.hunting);
+  expect(hunting.map(({ monster, x, y, hunting }) => [monster, x, y, hunting!.deer.x, hunting!.deer.y])).toEqual([['wolf', 161, 40, 144, 84]]);
+  const { ground, deer } = hunting[0]!.hunting!;
+  expect(tilesIn(hunting[0]!).every((tile) => contains(ground, tile))).toBe(true);
+  expect(tilesIn(deer).filter((tile) => contains(ground, tile)).length).toBeGreaterThan(100);
+  const roamed: SpawnArea = { monster: 'wolf', limit: 0, ...ground }; // hungry wolves must keep away from all this too
+  for (const area of [...map.spawnAreas, roamed]) {
     const fromSquare = between(area, map.spawn);
     if (MONSTERS[area.monster].nature === 'hunts') {
       for (const building of town) expect(between(area, building)).toBeGreaterThanOrEqual(25);

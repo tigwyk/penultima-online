@@ -147,7 +147,9 @@ export type ServerMessage =
   /** The healer has nothing to do for the receiver, who is alive. */
   | { type: 'well' }
   /** What the forester knows of each wood with deer, and where its middle is. */
-  | { type: 'woods'; woods: (Point & { herd: Herd })[] }
+  | { type: 'woods'; woods: (Point & { herd: Herd; /** Whether its wolves are. */ hungry: boolean })[] }
+  /** Those of a wood have become hungry or calm, or this character has come where hungry ones roam. */
+  | { type: 'wolves'; are: 'hungry' | 'calm' | 'near' }
   /** Someone puts a bandage on someone, perhaps itself. */
   | { type: 'healing'; id: number; patient: number }
   /** That worked, and gave back so much health, or failed when it is 0. */

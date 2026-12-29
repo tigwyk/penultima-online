@@ -103,6 +103,17 @@ const HERDS: Record<Herd, (where: string) => string> = {
   scarce: (where) => `Deer are getting scarce in the woods, ${where}. Too many hunters.`,
   gone: (where) => `The deer are nearly gone from the woods, ${where}. Leave them be, and they will come back.`,
 };
+/** The same while the wolves of that wood are hungry. */
+const HUNGRY: typeof HERDS = {
+  ...HERDS,
+  scarce: (where) => `The deer are coming back to the woods, ${where}, but the wolves are still hungry.`,
+  gone: (where) => `The deer are nearly gone from the woods, ${where}, and the wolves are hungry. They roam where the deer were. Leave the deer be, or thin the wolves.`,
+};
+const WOLVES: Record<(ServerMessage & { type: 'wolves' })['are'], string> = {
+  hungry: 'There are hardly any deer left here. The wolves are hungry, and roam where the deer were.',
+  calm: 'The wolves are no longer hungry, and go back to where they live.',
+  near: 'Wolves howl close by. They sound hungry.',
+};
 const REFUSALS: Record<Refusal, string> = {
   gone: 'That is no longer there.',
   far: 'That is too far away.',
@@ -364,7 +375,10 @@ export class WorldScene extends Phaser.Scene {
         this.chat.notice('The healer says: You are well. Come back when you are not.');
         break;
       case 'woods':
-        this.chat.notice(`The forester says: ${message.woods.map(({ herd, ...at }) => HERDS[herd](way(this.map.forester!, at))).join(' ')}`);
+        this.chat.notice(`The forester says: ${message.woods.map(({ herd, hungry, ...at }) => (hungry ? HUNGRY : HERDS)[herd](way(this.map.forester!, at))).join(' ')}`);
+        break;
+      case 'wolves':
+        this.chat.notice(WOLVES[message.are]);
         break;
       case 'healing': {
         const { id, patient } = message;

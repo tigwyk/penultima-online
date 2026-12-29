@@ -20,7 +20,7 @@ import { attempt, learn, lesson, maxHealth, noLocks, noSkills, titleOf, type Att
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
-import { sightOf, type Ground } from '../shared/world-map.ts';
+import { contains, sightOf, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
@@ -55,6 +55,8 @@ export const MAX_CHARACTERS = 2;
 export const CLAIM_MS = 120_000;
 /** How long a ghost can think about an offer to bring it back. */
 const ANSWER_MS = 30_000;
+/** How long a character is not warned of hungry wolves again. */
+const WARNING_MS = 10 * 60_000;
 /** What the living hear when a ghost speaks. */
 const GHOSTLY = 'OooOoo';
 
@@ -211,6 +213,10 @@ export interface Character extends Sheet {
   trade: Trade | null;
   /** When it may ask for the next one. */
   askAfter: number;
+  /** The wolves in whose hunting ground it is while they are hungry. */
+  prey: SpawnArea | null;
+  /** When it was last warned of them. */
+  warnedAt: number;
 }
 
 /** Whatever can strike and be struck. */
@@ -467,6 +473,7 @@ export class Simulation {
     character.known.clear();
     for (const monster of character.monsters) monster.known.delete(character);
     character.monsters.clear();
+    character.prey = null;
   }
 
   /** Queues a step; it happens on a tick once the previous step has finished. */
@@ -694,6 +701,7 @@ export class Simulation {
         this.regain(character);
       }
     }
+    this.stirWolves();
     this.monsters.tick();
     for (const monster of this.monsters.present.values()) this.fight(monster);
     for (const id of this.redressed) {
@@ -706,6 +714,29 @@ export class Simulation {
     const messages = this.outbox;
     this.outbox = [];
     return messages;
+  }
+
+  /** Sends hungry wolves to their hunting ground and calm ones back, and tells the characters whom it concerns. */
+  private stirWolves(): void {
+    for (const area of this.map.spawnAreas) {
+      if (!area.hunting) continue;
+      const { ground, deer } = area.hunting;
+      const hungry = this.resources.isHungry(deer, this.time);
+      const isNew = this.monsters.setHungry(area, hungry);
+      if (!hungry && !isNew) continue;
+      for (const character of this.present.values()) {
+        const inside = contains(ground, character.tile);
+        if (isNew && (inside || contains(deer, character.tile))) {
+          this.send(character, { type: 'wolves', are: hungry ? 'hungry' : 'calm' });
+          if (hungry) character.warnedAt = this.now;
+        } else if (inside && character.prey !== area && this.isDue(character.warnedAt + WARNING_MS)) {
+          this.send(character, { type: 'wolves', are: 'near' });
+          character.warnedAt = this.now;
+        }
+        if (inside && hungry) character.prey = area;
+        else if (character.prey === area) character.prey = null;
+      }
+    }
   }
 
   /** Whether a time has come. Half a tick of tolerance, or a tick that fires slightly early would miss it. */
@@ -909,6 +940,8 @@ export class Simulation {
       this.resources.cull(area, this.time);
       this.monsters.remove(monster, refillOf(this.resources.herd(area, this.time)));
     } else this.monsters.remove(monster);
+    const { hunting } = monster.place.area;
+    if (hunting && this.resources.isHungry(hunting.deer, this.time)) this.resources.spare(hunting.deer, this.time);
     const corpse = this.items.createCorpse({
       of: monster.kind, name: MONSTERS[monster.kind].name, direction: monster.direction,
       owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
@@ -1012,6 +1045,7 @@ export class Simulation {
         type: 'woods',
         woods: spawnAreas.filter(({ monster }) => monster === 'deer').map((area) => ({
           x: area.x + Math.floor(area.width / 2), y: area.y + Math.floor(area.height / 2), herd: stateOf(this.resources.herd(area, this.time)),
+          hungry: spawnAreas.some(({ hunting }) => hunting?.deer === area) && this.resources.isHungry(area, this.time),
         })),
       });
     }
@@ -2008,7 +2042,7 @@ function hasMuted(listener: Character, speaker: Character): boolean {
 function atRest() {
   return {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
-    open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0,
+    open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0, prey: null, warnedAt: -Infinity,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
     healing: null, healer: null, title: null, muted: new Set<number>(),
   };

@@ -34,6 +34,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 - An area of class `monsters` is named after what lives there, such as `skeleton`, `wolf` or `sheep` (the names in `src/shared/monsters.ts`), and has a number property `limit`: how many.
 - An area of class `hunting-ground` is where wolves roam while they are hungry. Its object properties `wolf` and `deer` name the `monsters` area those wolves live in, and that of the deer they live off. It covers all of the wolves' own area.
 - Do not flip or rotate tiles; choose another picture. Do not rename layers.
+- The houses of players are not in this file. The game draws them over the map, with pictures from the same tileset (`src/shared/houses.ts`), so do not remove pictures that the map itself does not use.
 - To add a picture, add it to the end of the tileset in Tiled, then run the copy script again.
 
 ## Starting again

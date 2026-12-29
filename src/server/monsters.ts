@@ -137,6 +137,33 @@ export class Monsters {
     return isNew;
   }
 
+  /** Something was built there, or is gone: monsters live and stand only where they now can. */
+  remap(where: Rect): void {
+    const { map } = this.world;
+    const changed = new Map<Range, Set<string>>();
+    for (const { usual, hunting } of this.places) {
+      for (const range of [usual, hunting]) {
+        if (!range || !overlaps(range.area, where)) continue;
+        range.tiles = largestPart(map, range.area);
+        changed.set(range, new Set(range.tiles.map(keyOf)));
+      }
+    }
+    for (const monster of [...this.present.values()]) {
+      const tiles = changed.get(monster.range);
+      const isShutIn = tiles && contains(monster.range.area, monster.tile) && !tiles.has(keyOf(monster.tile));
+      const isHomeless = tiles && !tiles.has(keyOf(monster.home));
+      if (!isShutIn && !isHomeless && !map.buildingAt(monster.tile)) continue;
+      const home = this.freeTile(monster.place);
+      if (!home) {
+        this.remove(monster);
+        continue;
+      }
+      monster.range = monster.place.range;
+      monster.home = home;
+      if (isShutIn || map.buildingAt(monster.tile)) this.putHome(monster);
+    }
+  }
+
   tick(): void {
     for (const place of this.places) {
       while (place.refills.length > 0 && this.world.isDue(place.refills[0]!)) {
@@ -425,6 +452,10 @@ function largestPart(map: Ground, area: Rect): Point[] {
     if (part.length > largest.length) largest = part;
   }
   return largest;
+}
+
+function overlaps(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
 /** How many tiles outside an area a tile is. */

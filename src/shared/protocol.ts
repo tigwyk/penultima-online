@@ -1,4 +1,5 @@
 import { RECIPES, choicesFor, type Craftable } from './crafting.ts';
+import type { House } from './houses.ts';
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
@@ -106,6 +107,9 @@ export type ServerMessage =
   /** The login needs a choice, of a start too if `start`. `looks` are the present ones of a character who exists already. */
   | { type: 'choose'; looks: Looks | null; start: boolean }
   | ({ type: 'welcome'; id: number; name: string; looks: Looks; worn: Worn; direction: Direction } & Position)
+  /** Houses anywhere in the world: all of them on arrival, if there are any, and each that is put up later. */
+  | { type: 'houses'; houses: House[] }
+  | { type: 'houseGone'; id: number }
   /** Monsters have negative ids, so they never equal those of characters. */
   | ({
     type: 'enter'; id: number; name: string; direction: Direction; working: boolean;

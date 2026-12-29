@@ -20,6 +20,7 @@ import { attempt, learn, lesson, maxHealth, noLocks, noSkills, titleOf, type Att
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
+import { Land, areaOf, type House } from '../shared/houses.ts';
 import { contains, sightOf, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
@@ -45,6 +46,8 @@ const NEARLY_WORN = 0.1;
 const MAX_OFFERS = 20;
 /** Between asking for one trade and the next, so that nobody is pestered. */
 const ASK_MS = 3_000;
+/** Nobody may be this close to where a house goes up, or walls would appear in front of a player whose page does not know them yet. */
+const BUILDING_ROOM = 2;
 /** How long a character stays in the world after its player disconnects away from an inn. */
 export const LINGER_MS = 120_000;
 /** After striking or being struck, a character lingers in the inn too. */
@@ -264,7 +267,8 @@ export class Simulation {
   private now = 0;
   private outbox: Outgoing[] = [];
   private readonly random: () => number;
-  private readonly map: Ground;
+  private readonly map: Land;
+  private lastHouse = 0;
   private readonly items: Items;
   private readonly resources: Resources;
   private readonly monsters: Monsters;
@@ -283,8 +287,8 @@ export class Simulation {
     this.items = new Items(items, (item, from, to) => this.announce(item, from, to));
     this.resources = new Resources(resources, random);
     this.random = random;
-    this.map = map;
-    this.sight = sightOf(map);
+    this.map = new Land(map);
+    this.sight = sightOf(this.map);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.roster.set(rest.name.toLowerCase(), {
         ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
@@ -293,7 +297,7 @@ export class Simulation {
     this.lastCharacter = characters.reduce((highest, { id }) => Math.max(highest, id), lastCharacter);
     const world = this;
     this.monsters = new Monsters({
-      map, random,
+      map: this.map, random,
       get now() { return world.now; },
       isDue: (time) => this.isDue(time),
       near: (tile) => this.grid.near(tile),
@@ -304,6 +308,26 @@ export class Simulation {
       step: (monster, direction, hurried) => this.stepMonster(monster, direction, hurried),
       tellHealth: (monster) => this.tellHealth(monster),
     });
+  }
+
+  /** Puts up a house at once and returns its id, or null when something or someone is in the way. */
+  putUp(plan: Omit<House, 'id'>): number | null {
+    const { x, y, width, height } = areaOf(plan);
+    const yard = { x: x - BUILDING_ROOM, y: y - BUILDING_ROOM, width: width + 2 * BUILDING_ROOM, height: height + 2 * BUILDING_ROOM };
+    if (!this.map.hasRoom(plan) || [...this.present.values()].some(({ tile }) => contains(yard, tile))) return null;
+    const house = { ...plan, id: ++this.lastHouse };
+    this.map.put(house);
+    this.monsters.remap(areaOf(house));
+    for (const character of this.present.values()) this.send(character, { type: 'houses', houses: [house] });
+    return house.id;
+  }
+
+  /** Makes a house vanish. What and who was in it stays where it is. */
+  tearDown(id: number): void {
+    const house = this.map.remove(id);
+    if (!house) return;
+    this.monsters.remap(areaOf(house));
+    for (const character of this.present.values()) this.send(character, { type: 'houseGone', id });
   }
 
   /** The id of a character who is in the world, or null. */
@@ -1879,6 +1903,7 @@ export class Simulation {
       for (let dx = -VIEW_RANGE; dx <= VIEW_RANGE; dx++) items.push(...this.items.at({ x: x + dx, y: y + dy }));
     }
     const { template, skills, attributes, locks } = character;
+    if (this.map.houses.size > 0) this.send(character, { type: 'houses', houses: [...this.map.houses.values()] });
     this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } });
     this.sendLoad(character);
     this.tellHealth(character);

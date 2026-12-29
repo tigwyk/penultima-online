@@ -7,13 +7,16 @@ import { createTestDatabase } from '../server/test-database.ts';
 import { createSessions } from '../server/test-sessions.ts';
 import { TICK_MS } from '../server/simulation.ts';
 import { MONSTERS } from '../shared/monsters.ts';
-import { Land, whyNotBuild, type Site } from '../shared/houses.ts';
 import type { Point } from '../shared/tiles.ts';
 import { tilesIn, type SpawnArea, type WorldMap } from '../shared/world-map.ts';
 import { distancesTo } from '../shared/world.ts';
 import { Bot } from './bot.ts';
-import { MELEE, RANGED, findTown, newTally, type Work } from './life.ts';
+import { MELEE, RANGED, findTown, newKept, newTally, type Work } from './life.ts';
+import { botName } from './names.ts';
 import type { ShardReport } from './shard.ts';
+import { homeIn, isTaken, mapWith, planVillage, workIn } from './village.ts';
+
+export { botName };
 
 export const TICK_LIMIT_MS = 50;
 const BOT_UPDATE_MS = 20;
@@ -28,23 +31,25 @@ export interface Scenario {
   seconds: number;
   /** Items lying on the ground, spread over the map. */
   items?: number;
-  /** Whether the bots also gather, craft, shop and trade. */
+  /** Whether the bots also gather, craft, shop and trade, in a world full of houses, of which one collapses. */
   busy?: boolean;
-  /** Whether the crowd is in and around a house full of things that collapses, and takes them. */
+  /** Whether the crowd is in and around the house that collapses, and takes what was in it. */
   collapse?: boolean;
   /** Delays every server tick, to prove that the test notices. */
   slowMs?: number;
 }
 
 export async function runScenario({ name, bots: count, crowd, seconds, items = 0, busy = false, collapse = false, slowMs = 0 }: Scenario) {
-  const map = await loadMap();
-  const square = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
-  const site = collapse ? siteFarFrom(map, square) : null;
+  const empty = await loadMap();
+  const square = tilesIn(empty.spawn).find((tile) => empty.isOpen(tile))!;
+  const village = busy ? planVillage(empty, square, count) : null;
+  const map = village ? mapWith(empty, village) : empty;
+  const site = collapse && village ? village.sites[0]! : null;
   const around = site ? tilesIn({ x: site.x - 3, y: site.y - 3, width: 14, height: 14 }).filter((tile) => map.isOpen(tile)) : [square];
   const looter = site && { site, taken: 0 };
-  const homes = [...Array.from({ length: crowd }, (_, i) => around[i * 7 % around.length]!), ...spreadOut(map, square, count - crowd)];
+  const homes = [...Array.from({ length: crowd }, (_, i) => around[i * 7 % around.length]!), ...spreadOut(map, square, count - crowd, (tile) => !village || !isTaken(village, tile))];
   const database = await createTestDatabase();
-  const shard = fork(fileURLToPath(new URL('./shard.ts', import.meta.url)), [database.url, String(slowMs), String(items), ...(site ? [JSON.stringify(site)] : [])], {
+  const shard = fork(fileURLToPath(new URL('./shard.ts', import.meta.url)), [database.url, String(slowMs), String(items), ...(village ? [JSON.stringify(village)] : [])], {
     execArgv: ['--expose-gc'],
   });
   let players: Players | undefined;
@@ -53,7 +58,8 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     await createSessions(database.url, homes.map((_, i) => botName(i)));
 
     players = new Players();
-    const work = busy ? { town: findTown(map), tally: newTally() } : undefined;
+    const town = findTown(map);
+    const work = busy ? { town, tally: newTally() } : undefined;
     const roles = homes.map((_, i) => (busy && i >= crowd && i % 3 === 0 ? (['warrior', 'archer'] as const)[i % 2]! : 'worker'));
     const grounds = huntingGrounds(map, square, count);
     const pastures = huntingGrounds(map, square, count, ({ monster }) => !MONSTERS[monster].undead);
@@ -62,12 +68,15 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     // And some hunt the deer whose loss makes wolves hungry.
     const wood = huntingGrounds(map, square, count, (area) => map.spawnAreas.some(({ hunting }) => hunting?.deer === area));
     for (const [i, role] of roles.entries()) if (role === 'archer' && i % 24 === 9) homes[i] = wood[i]!;
+    if (village) for (const i of homes.keys()) homes[i] = homeIn(village, i, town.smithy.tile) ?? homes[i]!;
+    const kept = newKept();
     const arms = roles.map((role, i) => { const some = role === 'archer' ? RANGED : MELEE; return some[Math.floor(i / 6) % some.length]!; });
-    await players.join(port, homes, map, { work: work && ((i) => (looter && i < crowd ? { ...work, looter } : { ...work, role: roles[i]!, favourite: arms[i]! })) });
+    await players.join(port, homes, map, { work: work && ((i) => (looter && i < crowd ? { ...work, looter } : i >= village!.firstBot ? { ...work, ...workIn(village!, i, kept) } : { ...work, role: roles[i]!, favourite: arms[i]! })) });
     const { bots } = players;
 
     players.lateMs = [];
     if (work) Object.assign(work.tally, newTally());
+    Object.assign(kept, newKept());
     const before = bots.map(({ steps, corrections, heard, returns, misplaced }) =>
       ({ steps, corrections, heard, returns, misplaced }));
     shard.send('measure');
@@ -103,8 +112,8 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
       tickP95Ms: percentile(durations, 0.95),
       tickP99Ms: percentile(durations, 0.99),
       tickWorstMs: Math.max(...durations),
+      ...(village && { tickP95AfterCollapseMs: percentile(afterFall, 0.95), tickWorstAfterCollapseMs: Math.max(...afterFall) }),
       ...(looter && {
-        tickP95AfterCollapseMs: percentile(afterFall, 0.95), tickWorstAfterCollapseMs: Math.max(...afterFall),
         taken: looter.taken, inWalls: bots.filter((bot) => !bot.isOnOpenGround).length,
       }),
       snapshotTicks: duringSnapshots.length,
@@ -117,6 +126,8 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
         report.ticks.reduce((sum, tick) => sum + tick.bytesSent, 0) / seconds / count,
       heapMb: report.heapMb,
       tally,
+      kept: village && { ...kept },
+      gold: report.gold,
       /** When large, this machine could not run the bots properly and the result means little. */
       botDelayP95Ms: botDelay,
     };
@@ -126,7 +137,8 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
         && !(result.snapshotTickP95Ms >= TICK_LIMIT_MS) // not a number in runs too short for a snapshot
         && disconnected === 0 && result.misplaced === 0
         // A server is not tested by bots that fail to do what they should.
-        && (!looter || result.tickP95AfterCollapseMs! < TICK_LIMIT_MS && looter.taken > 0 && result.inWalls === 0 && result.corrections === 0)
+        && (!village || result.corrections === 0 && result.tickP95AfterCollapseMs! < TICK_LIMIT_MS && report.gold!.logged === report.gold!.existing && Object.values(result.kept!).every((times) => times > 0))
+        && (!looter || looter.taken > 0 && result.inWalls === 0)
         && (!tally || collapse || Object.values(tally).every((count) => typeof count !== 'number' || count > 0) && Object.values(tally.foughtWith).every((blows) => blows > 0)),
     };
   } finally {
@@ -134,15 +146,6 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     shard.kill();
     await database.drop();
   }
-}
-
-/** A place where a medium house could stand, far from a tile, so that it is in nobody's way. */
-function siteFarFrom(map: WorldMap, start: Point): Site {
-  const land = new Land(map);
-  const distances = distancesTo(map, map.size, start);
-  const away = ({ x, y }: Point) => distances[y * map.size + x]!;
-  const sites = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).sort((a, b) => away(b) - away(a)).map((tile): Site => ({ ...tile, size: 'medium', design: 'log', door: 'S' }));
-  return sites.find((site) => !whyNotBuild(land, site, site, [], () => false))!;
 }
 
 /** Bots that all play at once. */
@@ -175,7 +178,7 @@ export class Players {
     }
     const deadline = performance.now() + ARRIVAL_TIMEOUT_MS;
     while (arrive && !this.bots.every((bot) => bot.isHome || bot.disconnected)) {
-      if (performance.now() > deadline) throw new Error('The bots did not reach their places');
+      if (performance.now() > deadline) throw new Error(`These bots did not reach their places: ${this.bots.filter((bot) => !bot.isHome).map((bot) => bot.state).join('; ')}`);
       await sleep(100);
     }
   }
@@ -192,10 +195,10 @@ export function percentile(values: number[], share: number): number {
 }
 
 /** Places on an even grid across the map, each moved to the nearest tile that `start` connects to. */
-export function spreadOut(map: WorldMap, start: Point, count: number): Point[] {
+export function spreadOut(map: WorldMap, start: Point, count: number, isFree: (tile: Point) => boolean = () => true): Point[] {
   const distances = distancesTo(map, map.size, start);
   const reachable = Array.from(distances.keys()).filter((i) => distances[i]! >= 0)
-    .map((i) => ({ x: i % map.size, y: Math.floor(i / map.size) }));
+    .map((i) => ({ x: i % map.size, y: Math.floor(i / map.size) })).filter(isFree);
   const columns = Math.ceil(Math.sqrt(count));
   const spacing = map.size / columns;
   return Array.from({ length: count }, (_, i) => {
@@ -215,10 +218,4 @@ export function huntingGrounds(map: WorldMap, start: Point, count: number, wante
     const tiles = areas[i % areas.length]!;
     return tiles[Math.floor(Math.random() * tiles.length)]!;
   });
-}
-
-/** Names hold only letters, so the number is spelled in them. */
-export function botName(index: number): string {
-  const letter = (n: number) => String.fromCharCode(97 + (n % 26));
-  return `Bot ${letter(index / 26 / 26)}${letter(index / 26)}${letter(index)}`;
 }

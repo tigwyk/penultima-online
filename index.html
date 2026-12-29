@@ -27,7 +27,7 @@
       [type=checkbox] { accent-color: var(--gold); }
       :where(button, input, select, a, [tabindex]):focus-visible { outline: 2px solid #fff3b8; outline-offset: 2px; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #10140f; }
-      #game { height: 100%; }
+      #game { height: 100%; touch-action: none; }
       #welcome {
         position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
         gap: 12px; color: #fff; font: 16px/1.5 system-ui, sans-serif; pointer-events: none;
@@ -271,7 +271,7 @@
       .skills dd button { width: 24px; height: 24px; padding: 0; background: none; border: 0; color: var(--gold); font: 12px/1 system-ui, sans-serif; }
       .skills dd button:hover { background: #0006; }
       .skills > p { margin: 6px 0 0; color: var(--cream); font-size: 13px; }
-      .craft { width: 376px; }
+      .craft { width: min(376px, calc(100vw - 46px)); }
       .craft h3 { margin: 12px 0 6px; }
       .craft li h3 { margin: 6px 0 0; }
       .craft li:has(h3) { display: block; }
@@ -343,6 +343,15 @@
       ::backdrop { background: #0009; }
       dialog form, dialog label { display: grid; gap: 10px; }
       dialog label { gap: 4px; }
+      /* A phone, which has no keys either: the log above the buttons, and those in two rows. */
+      @media (max-width: 600px) {
+        #bar { gap: 8px; }
+        #bar kbd { display: none; }
+        #chat { bottom: 150px; }
+        #log { max-height: 6em; }
+        .ghost { bottom: 250px; }
+        .house, .vendor { max-height: calc(100vh - 230px); }
+      }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -419,7 +428,7 @@
       </dl>
       <h3>People</h3>
       <dl>
-        <dt>Talk</dt><dd><kbd>Enter</kbd>; /help lists commands</dd>
+        <dt>Talk</dt><dd><kbd>Enter</kbd>, or tap the log on a phone; /help lists commands</dd>
         <dt>Look at, trade, write, mute, report</dt><dd>Right-click the player</dd>
         <dt>Trade with the nearest</dt><dd><kbd>T</kbd></dd>
         <dt>Buy, sell and take lessons</dt><dd>Click the shopkeeper</dd>

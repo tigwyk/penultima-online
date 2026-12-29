@@ -56,6 +56,11 @@ export class ItemWindow {
     this.close.ariaLabel = `Close ${title.toLowerCase()}`;
   }
 
+  /** Moves it there, or as near as it fits on a narrow screen. */
+  openAt(x: number, y: number): void {
+    this.moveTo(Math.max(0, Math.min(window.innerWidth - this.element.offsetWidth, x)), y);
+  }
+
   moveTo(x: number, y: number): void {
     const { innerWidth, innerHeight } = window;
     const left = Math.max(GRAB_PIXELS - this.element.offsetWidth, Math.min(innerWidth - GRAB_PIXELS, x));

@@ -150,7 +150,12 @@ export class Bot {
       this.goal = this.life.goal;
       this.life.goal = null;
     }
-    this.walker.update(delta, this.choose(this.walker.tile));
+    let step = this.choose(this.walker.tile);
+    if (step && this.life?.isOverloaded) { // as in the game, nobody sets off with too much
+      this.life.unload(delta, this.walker.tile);
+      step = null;
+    }
+    this.walker.update(delta, step);
     this.untilSpeech -= delta;
     if (this.untilSpeech > 0) return;
     this.untilSpeech += SPEECH_EVERY_MS;
@@ -217,7 +222,8 @@ export class Bot {
 
   private choose(tile: Point): Step | null {
     const { goal } = this;
-    if (goal && distance(tile, goal.tile) > 0) {
+    // Beside it is close enough when somebody put furniture there meanwhile.
+    if (goal && distance(tile, goal.tile) > (this.life?.isFurnished(goal.tile) ? 1 : 0)) {
       const left = (direction: Direction) => {
         const { x, y } = neighbour(tile, direction);
         return goal.route[y * this.size + x]!;
@@ -258,7 +264,7 @@ export class Bot {
   }
 
   private canStep(tile: Point, direction: Direction): boolean {
-    return canStep(landFor(this.land, (house) => isOpenTo(house)), tile, direction);
+    return canStep(landFor(this.land, (house) => isOpenTo(house), (at) => this.life?.isFurnished(at) ?? false), tile, direction);
   }
 
   private send(message: ClientMessage): void {

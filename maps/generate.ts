@@ -7,11 +7,12 @@
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { TOWN_STYLES, piecesOf, roofLift, type DoorSide } from '../src/shared/houses.ts';
-import { contains, type TiledMap, type TiledTileset } from '../src/shared/world-map.ts';
+import { WorldMap, contains, tilesIn, type TiledMap, type TiledTileset } from '../src/shared/world-map.ts';
+import { distancesTo } from '../src/shared/world.ts';
 
 const SIZE = 256;
 const CENTRE = 128;
-const SEED = 1997;
+export const SEED = 1997;
 /** Inside this distance from the centre there is no wild water, rock or forest. */
 const TOWN_RADIUS = 24;
 /** Tiled shows the art at its original size, where a tile is this large. */
@@ -42,6 +43,26 @@ const wall = (name: string) =>
 
 /** Props that characters can work at. */
 const STATIONS: Record<string, string> = { 'Misc C8': 'forge', 'Misc C2': 'anvil', 'Misc B28': 'workbench', 'Misc B60': 'loom' };
+
+/** The pictures of the two corners of each fence that need one; at the other two, straight pieces of different layers meet. */
+const FENCE_CORNERS: Record<string, { NW: string; SE: string }> = {
+  'Wall B2': { NW: 'N', SE: 'S' }, 'Wall B11': { NW: 'N', SE: 'S' }, 'Wall A11': { NW: 'N', SE: 'S' }, 'Wall E16': { NW: 'W', SE: 'E' }, 'Tree B3': { NW: 'W', SE: 'E' },
+};
+/** Straight pieces and corners. */
+const FENCES = { palisade: ['Wall B1', 'Wall B2'], rail: ['Wall B7', 'Wall B11'], picket: ['Wall E15', 'Wall E16'], stone: ['Wall A10', 'Wall A11'], hedge: ['Tree B2', 'Tree B3'] } as const;
+
+/**
+ * Pieces for the edge of a patch: one that reaches in from two sides that meet, and one from a single side. The number is how many
+ * pictures further the one for north (and east) is.
+ */
+type Fringe = { half: [name: string, from: number]; edge: [name: string, from: number] };
+const FRINGES = {
+  grass: { half: ['Ground A3', 0], edge: ['Ground A4', 0] },
+  autumn: { half: ['Ground J2', 0], edge: ['Ground J3', 0] },
+  gloom: { half: ['Ground A19', 1], edge: ['Ground A20', 1] },
+  gravel: { half: ['Ground B2', 1], edge: ['Ground B3', 1] },
+  earth: { half: ['Ground C2', 2], edge: ['Ground C1', 1] },
+} satisfies Record<string, Fringe>;
 
 /** Add new tiles at the end: a tile's number is its place in this list. */
 const TILES: TileDefinition[] = [
@@ -83,6 +104,30 @@ const TILES: TileDefinition[] = [
   ...turned('Stone A10', { type: 'rock', blocks: true }),
   ...['Stone A13', 'Stone A14', 'Stone A15', 'Stone A4', 'Stone A5'].flatMap((name) => turned(name, { type: 'prop', blocks: true })),
   ...turned('Door A1', { type: 'doorway' }),
+  // Edges and patches that lie over the ground
+  ...[
+    'Ground A3', 'Ground A4', 'Ground A7', 'Ground A10', 'Ground A11', 'Ground A12', 'Ground A19', 'Ground A20', 'Ground A22', 'Ground A23', 'Ground J2', 'Ground J3',
+  ].flatMap((name) => turned(name, { type: 'plant' })),
+  ...['Ground B2', 'Ground B3', 'Ground C1', 'Ground C2'].flatMap((name) => turned(name, { type: 'dirt' })),
+  // Tall enough to wade through
+  ...['Misc E5', 'Misc E6'].flatMap((name) => turned(name, { type: 'brush' })),
+  { image: art('Ground F3_S'), type: 'jetty' },
+  ...['Wall B1', 'Wall B7', 'Wall E15', 'Wall A10', 'Tree B2'].flatMap(wall),
+  ...Object.entries(FENCE_CORNERS).flatMap(([name, corners]) => Object.entries(corners).map(([walls, edge]) => ({ image: art(`${name}_${edge}`), type: 'wall', walls }))),
+  // Only the sides that are used, because players download every picture
+  ...Object.entries({
+    NESW: ['Tree A4', 'Tree B1', 'Tree E4', 'Tree E5', 'Wall A8'],
+    NES: ['Misc B8'],
+    ES: ['Wall B6', 'Misc B9', 'Misc B24', 'Misc B41', 'Misc E4'],
+    E: ['Misc B23', 'Misc B50'],
+    S: [
+      'Tree E2', 'Wall A6', 'Misc A3', 'Misc A7', 'Misc A8', 'Misc B3', 'Misc B6', 'Misc B10', 'Misc B11', 'Misc B12', 'Misc B15', 'Misc B19', 'Misc B20', 'Misc B22',
+      'Misc B45', 'Misc B46', 'Misc B47', 'Misc B48', 'Misc B49', 'Misc B53', 'Misc B55', 'Misc B57', 'Misc C6', 'Misc C7', 'Misc C9', 'Misc C14', 'Misc E2', 'Misc E3',
+    ],
+  }).flatMap(([sides, names]) => names.flatMap((name) => [...sides].map((side) => ({ image: art(`${name}_${side}`), type: 'prop', blocks: true })))),
+  { image: art('Torch2'), type: 'torch', blocks: true },
+  { image: art('FirePlace'), type: 'campfire', blocks: true },
+  { image: art('Tree Shadow'), type: 'shadow' },
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));
@@ -197,16 +242,47 @@ const REGIONS = [
 ] as const;
 type Region = (typeof REGIONS)[number]['name'];
 
-/** What grows and lies about: the share of tiles with something on them, at least and where forest is thickest. */
-const GROWTH: Record<Exclude<Region, 'Fallowmead'>, { least: number; most: number; things: string[]; cover?: string; ground?: string }> = {
-  Emberwood: { least: 0.004, most: 0.3, things: ['Tree C1', 'Tree C1', 'Tree C1', 'Tree A2'], cover: 'Ground J1' },
-  'The Hushwood': { least: 0.004, most: 0.27, things: ['Tree D1', 'Tree D2', 'Tree D3'] },
-  'Greymantle Crags': { least: 0.004, most: 0.12, things: ['Tree D2', 'Tree E1'] },
-  Kingsrest: { least: 0.08, most: 0.14, things: ['Stone A13', 'Stone A4', 'Stone A5', 'Stone A15', 'Stone A13', 'Stone A14', 'Tree E1', 'Tree E3'], ground: 'Ground C3' },
-  'The Withered Wood': { least: 0.004, most: 0.3, things: ['Tree E1', 'Tree E1', 'Tree E3'], cover: 'Ground A18', ground: 'Ground C3' },
-  'Old Varrow': { least: 0.02, most: 0.05, things: ['Tree E3', 'Stone A10'], ground: 'Ground B6' },
-  'Hollow Mere': { least: 0.004, most: 0.2, things: ['Tree A1', 'Tree A2', 'Tree A3', 'Tree D2'] },
+const TREES: Record<Exclude<Region, 'Fallowmead'>, string[]> = {
+  Emberwood: ['Tree C1', 'Tree C1', 'Tree C1', 'Tree C1', 'Tree C1', 'Tree A2'],
+  'The Hushwood': ['Tree D1', 'Tree D2', 'Tree D3'],
+  'Greymantle Crags': ['Tree D2', 'Tree D1', 'Tree E1'],
+  Kingsrest: ['Tree E1', 'Tree E3'],
+  'The Withered Wood': ['Tree E1', 'Tree E1', 'Tree E3'],
+  'Old Varrow': ['Tree E3'],
+  'Hollow Mere': ['Tree A1', 'Tree A2', 'Tree A3', 'Tree D2'],
 };
+/** How thick the noise of the forest has to be for woods to begin, and what covers patches of the ground. */
+const GROWTH: Record<Region, { from: number; cover?: string; ground?: string }> = {
+  Fallowmead: { from: 0.64 },
+  Emberwood: { from: 0.55, cover: 'Ground J1' },
+  'The Hushwood': { from: 0.53 },
+  'Greymantle Crags': { from: 0.6 },
+  Kingsrest: { from: 0.66, ground: 'Ground C3' },
+  'The Withered Wood': { from: 0.56, cover: 'Ground A18', ground: 'Ground C3' },
+  'Old Varrow': { from: 0.72, ground: 'Ground B6' },
+  'Hollow Mere': { from: 0.61 },
+};
+
+/**
+ * Skeletons live where a newcomer can find one away from the others, and none near the rock straight up from the square. The one
+ * newcomers go to is the largest, and the one in Old Varrow keeps away from the bridge. Knights live in the far crags, the graveyard
+ * and beyond the lake. Harmless animals live around the town. Wolves live in the thickest forest and bears at the edge of the world,
+ * both out of sight of everything a newcomer is sent to.
+ */
+const LAIRS = ([
+  ['skeleton', 10, 78, 10, 26, 26], ['skeleton', 10, 20, 50, 26, 26], ['skeleton', 10, 130, 44, 26, 26], ['skeleton', 10, 188, 10, 26, 26],
+  ['skeleton', 10, 186, 98, 26, 26], ['skeleton', 10, 110, 232, 40, 16], ['skeleton', 10, 112, 176, 32, 32], ['skeleton', 10, 46, 190, 26, 26],
+  ['knight', 5, 18, 14, 20, 20], ['knight', 5, 220, 14, 20, 20], ['knight', 5, 222, 186, 20, 20],
+  ['chicken', 6, 146, 112, 14, 14], ['chicken', 6, 95, 126, 14, 14],
+  ['sheep', 8, 146, 130, 20, 16], ['sheep', 8, 112, 141, 20, 14],
+  ['boar', 5, 80, 118, 14, 20], ['boar', 5, 144, 150, 18, 18],
+  ['deer', 8, 144, 84, 28, 24], ['deer', 8, 166, 148, 24, 19],
+  ['wolf', 8, 161, 40, 28, 28], ['wolf', 6, 200, 42, 24, 24], ['wolf', 6, 50, 222, 26, 22],
+  ['bear', 4, 224, 66, 20, 20], ['bear', 4, 12, 212, 20, 20], ['bear', 4, 192, 230, 20, 18],
+] as const).map(([name, limit, x, y, width, height]) => ({ name, limit, x, y, width, height }));
+
+/** Where hungry wolves roam, down to where the deer are. Too thick a wood would keep them from it. */
+const HUNTING_GROUND = { x: 161, y: 40, width: 28, height: 55 };
 
 // ---- The world ------------------------------------------------------------
 
@@ -233,6 +309,8 @@ export function generate(seed: number) {
   // Roads, three tiles wide, are planned first, because lakes and mountains give way to them.
   const road = new Set<number>();
   const beside = new Set<number>();
+  /** Where no tree hides the road. */
+  const verge = new Set<number>();
   const mark = (into: Set<number>, x: number, y: number, reach: number) => {
     for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++) into.add((y + dy) * SIZE + x + dx);
   };
@@ -245,8 +323,16 @@ export function generate(seed: number) {
       const y = Math.round(ay + ((by - ay) * at + (bx - ax) * bend) / length);
       mark(road, x, y, 1);
       mark(beside, x, y, 4);
+      mark(verge, x, y, 2);
     }
   }));
+
+  const treesOf = (region: Region, x: number, y: number) => {
+    if (region !== 'Fallowmead') return TREES[region];
+    return noise(seed, 4, x, y, 60) > 0.5 ? ['Tree D1', 'Tree D2', 'Tree D3'] : ['Tree A1', 'Tree A1', 'Tree A2', 'Tree A2', 'Tree A3', 'Tree A3', 'Tree C1'];
+  };
+  /** What would grow on each tile, for places that have to be filled later. */
+  const regions: Region[] = [];
 
   // Wilderness
   for (let y = 0; y < SIZE; y++) {
@@ -254,7 +340,10 @@ export function generate(seed: number) {
       put('ground', x, y, `Ground A2_${turn(1, x, y)}`);
       const fromCentre = Math.hypot(x - CENTRE, y - CENTRE);
       const fromTown = fromCentre - TOWN_RADIUS;
-      if (fromTown < 0) continue;
+      if (fromTown < 0) {
+        if (noise(seed, 21, x, y, 10) > 0.55 && chance(seed, 22, x, y) < 0.35) put('detail', x, y, `${pick(4, x, y, ['Ground A7', 'Ground A8', 'Ground A9', 'Flora A1', 'Flora A3'])}_${turn(5, x, y)}`);
+        continue;
+      }
       // Fades the wilderness in, so that the town has open land around it.
       const wild = Math.min(1, fromTown / 12);
       // The old lakes and rocks around the town, where newcomers go, end where the regions begin.
@@ -266,6 +355,7 @@ export function generate(seed: number) {
       // Uneven borders between regions.
       const [wx, wy] = [x + (noise(seed, 9, x, y, 20) - 0.5) * 22, y + (noise(seed, 10, x, y, 20) - 0.5) * 22];
       const region = near > 0.5 ? 'Fallowmead' : REGIONS.findLast((r) => contains(r, { x: wx, y: wy }))?.name ?? 'Fallowmead';
+      regions[y * SIZE + x] = region;
       const isBeside = beside.has(y * SIZE + x);
       const ridge = Math.min(...RIDGES.map((places) => fromLine(places, x, y))) + (noise(seed, 11, x, y, 10) - 0.5) * 5;
       const lake = Math.hypot((x - LAKE.x) / LAKE.width, (y - LAKE.y) / LAKE.height) + (noise(seed, 12, x, y, 16) - 0.5) * 0.7;
@@ -276,24 +366,22 @@ export function generate(seed: number) {
         put('ground', x, y, `Ground B1_${turn(3, x, y)}`);
         if (ridge < 3.5 && !isBeside) put('things', x, y, `${pick(4, x, y, ['Stone A2', 'Stone A10'])}_${turn(5, x, y)}`);
         else if (roll < 0.22) rock();
-      } else if (region === 'Fallowmead') {
-        if (roll < (near > 0 ? Math.max(0.01, (forest - 0.45) * 1.1) : Math.max(0.004, (forest - 0.55) * 2))) {
-          const cold = noise(seed, 4, x, y, 60) > 0.5;
-          const kinds = cold
-            ? ['Tree D1', 'Tree D2', 'Tree D3']
-            : ['Tree A1', 'Tree A1', 'Tree A2', 'Tree A2', 'Tree A3', 'Tree A3', 'Tree C1'];
-          put('things', x, y, `${pick(4, x, y, kinds)}_${turn(5, x, y)}`);
-        } else if (roll > 0.93) {
-          const plants = ['Ground A8', 'Ground A9', 'Flora A1', 'Flora A2', 'Flora A3', 'Flora B1'];
-          put('detail', x, y, `${pick(4, x, y, plants)}_${turn(5, x, y)}`);
-        }
       } else {
-        const { least, most, things, cover, ground } = GROWTH[region];
+        // Woods are solid masses with ragged borders. Where something lives there is more room to walk and fight.
+        const { from, ground, cover } = GROWTH[region];
+        const depth = forest + (noise(seed, 17, x, y, 8) - 0.5) * 0.3 - from;
+        const isLair = [...LAIRS, HUNTING_GROUND].some((lair) => contains(lair, { x, y }));
         const patch = noise(seed, 13, x, y, 12);
+        const isVerge = verge.has(y * SIZE + x);
         if (ground && patch < (cover ? 0.24 : 0.5)) put('ground', x, y, `${ground}_${turn(3, x, y)}`);
-        if (cover && patch > 0.42) put('detail', x, y, `${cover}_${turn(6, x, y)}`);
-        if (roll < Math.max(least, Math.min(most, (forest - 0.5) * most * 8))) put('things', x, y, `${pick(4, x, y, things)}_${turn(5, x, y)}`);
-        else if (!cover && !ground && roll > 0.93) put('detail', x, y, `${pick(4, x, y, ['Ground A8', 'Ground A9', 'Flora A2'])}_${turn(5, x, y)}`);
+        else if (cover && patch > 0.42) put('detail', x, y, `${cover}_${turn(6, x, y)}`);
+        else if (depth > -0.05 && depth < 0.1 && patch > 0.4) put('detail', x, y, `${pick(4, x, y, ['Ground A10', 'Ground A10', 'Ground A11', 'Ground A12'])}_${turn(5, x, y)}`);
+        else if (depth < 0 && noise(seed, 19, x, y, 9) > 0.72 && chance(seed, 22, x, y) < 0.45) put('detail', x, y, `${pick(4, x, y, ['Ground A23', 'Ground A23', 'Ground A22'])}_${turn(5, x, y)}`);
+        else if (noise(seed, 21, x, y, 10) > 0.62 && chance(seed, 22, x, y) < 0.5) put('detail', x, y, `${pick(4, x, y, ['Ground A7', 'Ground A8', 'Ground A9', 'Flora A1', 'Flora A3'])}_${turn(5, x, y)}`);
+        if (isVerge) continue;
+        if (roll < (depth > 0 ? (isLair ? 0.3 : 0.56) : 0.002)) put('things', x, y, `${pick(4, x, y, treesOf(region, x, y))}_${turn(5, x, y)}`);
+        else if (depth > -0.08 && depth < 0.03 && roll > 0.965) put('things', x, y, `${pick(4, x, y, ['Tree A4', 'Tree E4', 'Tree E5', 'Tree B1', 'Tree B1', 'Stone A1'])}_${turn(5, x, y)}`);
+        else if (region === 'Kingsrest' || region === 'Old Varrow' ? roll > 0.95 : region !== 'Emberwood' && roll > 0.998) rock();
       }
     }
   }
@@ -304,7 +392,7 @@ export function generate(seed: number) {
   };
   const dirt = (x: number, y: number) => {
     clear(x, y);
-    put('ground', x, y, `${pick(6, x, y, ['Ground A1', 'Ground A1', 'Ground B6'])}_${turn(7, x, y)}`);
+    put('ground', x, y, `${noise(seed, 6, x, y, 9) > 0.62 ? 'Ground B6' : 'Ground A1'}_${turn(7, x, y)}`);
   };
 
   // The streets of the town, and the roads they lead to
@@ -397,36 +485,184 @@ export function generate(seed: number) {
     });
   }
 
+  props.push(
+    // The market
+    [126, 133, 'Misc B19_S'], [130, 133, 'Misc B12_S'], [125, 133, 'Misc B20_S'], [131, 124, 'Misc A8_S'], [133, 126, 'Misc B10_S'], [123, 132, 'Misc B11_S'], [124, 126, 'Misc A3_S'],
+    [123, 123, 'Misc B45_S'], [133, 123, 'Misc B45_S'], [123, 133, 'Misc B45_S'], [133, 133, 'Misc B45_S'],
+    [126, 126, 'Torch2'], [130, 126, 'Torch2'], [126, 130, 'Torch2'], [130, 130, 'Torch2'],
+    // Before the doors
+    [118, 119, 'Torch2'], [120, 119, 'Torch2'], [121, 119, 'Misc B26_S'], [116, 119, 'Misc A9_S'], [131, 120, 'Torch2'], [133, 120, 'Torch2'],
+    [138, 123, 'Tree B1_S'], [140, 123, 'Tree B1_E'], [142, 123, 'Tree B1_N'], [115, 126, 'Misc B53_S'], [116, 126, 'Misc B8_S'], [112, 126, 'Misc B8_E'],
+    [115, 134, 'Misc B57_S'], [115, 135, 'Misc B8_S'], [115, 129, 'Misc A9_S'], [141, 136, 'Misc B2_S'], [142, 136, 'Misc A3_S'], [138, 136, 'Misc B20_S'], [143, 134, 'Misc B6_S'],
+    // The yard of the inn
+    [113, 114, 'Misc E3_S'], [113, 116, 'Misc E2_S'], [112, 118, 'Misc B5_S'], [111, 114, 'Misc E4_S'],
+    // Trees among the houses
+    [121, 109, 'Tree A1_S'], [109, 119, 'Tree A2_E'], [107, 124, 'Tree A1_N'], [140, 112, 'Tree A3_S'], [151, 126, 'Tree A2_S'], [145, 134, 'Tree A1_E'], [122, 137, 'Tree A2_W'],
+    [119, 141, 'Tree A1_S'], [135, 142, 'Tree A3_E'], [110, 139, 'Tree A1_W'], [146, 125, 'Tree B1_S'], [120, 136, 'Tree B1_W'],
+  );
   for (const [x, y, name] of props) put('things', x, y, name);
+
+
+  // ---- Places to find ----
+
+  const isRoad = (x: number, y: number) => road.has(y * SIZE + x);
+  /** Makes room for something, but leaves the roads alone. */
+  const plot = (x0: number, y0: number, x1: number, y1: number, ground = 'Ground A2') => fill(x0, y0, x1, y1, (x, y) => {
+    if (isRoad(x, y)) return;
+    clear(x, y);
+    put('ground', x, y, `${ground}_${turn(1, x, y)}`);
+  });
+  /** A plot with ragged corners, so that it does not look measured. */
+  const yard = (x0: number, y0: number, x1: number, y1: number, ground = 'Ground A1') => {
+    plot(x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+    fill(x0, y0, x1, y1, (x, y) => {
+      const isCorner = (x === x0 || x === x1) && (y === y0 || y === y1);
+      if (!isRoad(x, y) && !isCorner) put('ground', x, y, `${ground}_${turn(7, x, y)}`);
+    });
+  };
+  const place = (...these: [x: number, y: number, name: string][]) => {
+    for (const [x, y, name] of these) if (!isRoad(x, y)) put('things', x, y, name);
+  };
+  /** Along the inside of a rectangle, open at the gates and wherever a road goes through. */
+  const fence = (style: keyof typeof FENCES, x0: number, y0: number, x1: number, y1: number, gates: [x: number, y: number][] = []) => {
+    const [straight, corner] = FENCES[style];
+    const isOpen = (x: number, y: number) => isRoad(x, y) || gates.some(([gx, gy]) => gx === x && gy === y);
+    const at = (x: number, y: number) => [y === y0 ? 'N' : '', y === y1 ? 'S' : '', x === x0 ? 'W' : '', x === x1 ? 'E' : ''].join('');
+    fill(x0, y0, x1, y1, (x, y) => {
+      const sides = at(x, y);
+      if (!sides || isOpen(x, y)) return;
+      if (sides === 'NW' || sides === 'SE') put(sides === 'NW' ? 'walls-back' : 'walls-front', x, y, `${corner}_${FENCE_CORNERS[corner]![sides]}`);
+      else for (const side of sides) put('NW'.includes(side) ? 'walls-back' : 'walls-front', x, y, `${straight}_${side}`);
+    });
+  };
+  /** A field of wheat with rounded corners. */
+  const wheat = (x0: number, y0: number, x1: number, y1: number) => fill(x0, y0, x1, y1, (x, y) => {
+    put('ground', x, y, `Ground C3_${turn(1, x, y)}`);
+    const inward = [y > y0, x < x1, y < y1, x > x0];
+    const corner = inward.filter(Boolean).length === 2;
+    put('things', x, y, corner ? `Misc E6_${EDGES[inward.findIndex((side, i) => side && inward[(i + 1) % 4])]}` : `Misc E5_${turn(5, x, y)}`);
+  });
+
+  // Gardens in the town, and signposts where its streets end
+  plot(131, 108, 136, 113);
+  fence('picket', 131, 108, 136, 113, [[131, 110], [131, 111]]);
+  fill(132, 109, 135, 112, (x, y) => { if (x !== 133) put('detail', x, y, `${pick(4, x, y, ['Ground A23', 'Flora A1', 'Ground A22'])}_${turn(5, x, y)}`); });
+  plot(123, 113, 126, 118);
+  fence('hedge', 123, 113, 126, 118, [[125, 118], [124, 118]]);
+  place([125, 115, 'Misc C6_S'], [124, 114, 'Tree B1_S'], [126, 114, 'Tree B1_E']);
+  place([130, 104, 'Misc B24_S'], [131, 152, 'Misc B24_S'], [152, 131, 'Misc B24_E'], [104, 131, 'Misc B24_E']);
+
+  // The farm that feeds the town, on the way to the east coast
+  plot(159, 108, 174, 124);
+  fill(160, 115, 173, 116, dirt);
+  fill(158, 115, 159, 134, dirt);
+  yard(160, 118, 164, 123);
+  wheat(161, 109, 172, 113);
+  wheat(167, 118, 172, 122);
+  fence('rail', 160, 108, 173, 114, [[164, 114], [165, 114]]);
+  fence('rail', 166, 117, 173, 123, [[166, 120], [166, 121]]);
+  place(
+    [166, 110, 'Misc B15_S'], [161, 118, 'Misc E3_S'], [163, 118, 'Misc E2_S'], [160, 120, 'Misc E4_E'], [163, 122, 'Misc B6_S'], [161, 122, 'Misc B20_S'],
+    [162, 122, 'Misc A7_S'], [164, 120, 'Misc B9_E'], [157, 117, 'Misc B24_S'], [160, 114, 'Misc E1_S'],
+  );
+
+  // A palisade camp among the autumn trees
+  yard(214, 127, 227, 138);
+  fill(220, 122, 221, 128, (x, y) => { if (!isRoad(x, y)) dirt(x, y); });
+  fence('palisade', 215, 128, 226, 137, [[220, 128], [221, 128], [215, 133]]);
+  place(
+    [220, 132, 'FirePlace'], [219, 126, 'Torch2'], [222, 126, 'Torch2'], [216, 130, 'Misc B47_S'], [216, 132, 'Misc B47_S'], [217, 135, 'Misc B46_S'],
+    [224, 130, 'Misc B55_S'], [225, 133, 'Misc E3_S'], [225, 134, 'Misc E2_S'], [223, 136, 'Misc B6_S'], [221, 136, 'Misc A9_S'], [222, 134, 'Misc B26_S'],
+    [218, 131, 'Misc B15_S'], [218, 126, 'Misc B45_S'], [223, 126, 'Misc B45_S'], [213, 130, 'Wall B6_S'], [213, 135, 'Wall B6_E'], [219, 135, 'Misc B2_S'],
+  );
+
+  // Where the pines are felled
+  yard(144, 15, 154, 24);
+  fill(149, 24, 150, 34, (x, y) => { if (!isRoad(x, y)) dirt(x, y); });
+  place(
+    [148, 19, 'FirePlace'], [146, 17, 'Misc B41_S'], [152, 17, 'Misc B41_E'], [145, 20, 'Misc B8_S'], [145, 21, 'Misc B8_E'], [151, 21, 'Misc B53_S'],
+    [152, 22, 'Tree E2_S'], [154, 20, 'Misc B5_S'], [147, 23, 'Tree A4_S'], [146, 26, 'Tree A4_E'], [156, 21, 'Tree A4_N'], [142, 18, 'Tree A4_W'],
+    [148, 13, 'Tree A4_S'], [152, 13, 'Tree A4_E'], [155, 16, 'Misc B8_N'], [149, 17, 'Misc A8_S'], [148, 30, 'Misc B24_S'],
+  );
+
+  // Miners in the crags
+  yard(84, 64, 94, 72);
+  place(
+    [89, 68, 'FirePlace'], [86, 66, 'Misc B47_S'], [86, 69, 'Misc B47_S'], [92, 66, 'Misc B48_S'], [92, 69, 'Misc B9_S'], [90, 65, 'Misc B2_S'],
+    [91, 71, 'Misc B3_S'], [88, 71, 'Misc A9_S'], [93, 71, 'Stone A2_S'], [94, 68, 'Stone A1_E'], [85, 71, 'Misc B57_S'], [87, 65, 'Torch2'],
+  );
+
+  // The graveyard: rows of graves with room between them
+  plot(195, 14, 214, 30, 'Ground C3');
+  fence('stone', 196, 15, 213, 29, [[204, 29], [205, 29]]);
+  for (let y = 17; y <= 28; y += 3) {
+    for (let x = 198; x <= 212; x += 2) {
+      if (Math.abs(x - 205) < 2 || chance(seed, 24, x, y) < 0.15) continue;
+      place([x, y, `${pick(25, x, y, ['Stone A13', 'Stone A13', 'Stone A5', 'Stone A15', 'Stone A4', 'Stone A14'])}_S`]);
+    }
+  }
+  place(
+    [205, 17, 'Misc C6_S'], [203, 17, 'Misc C9_S'], [207, 17, 'Misc C9_S'], [197, 16, 'Tree E3_S'], [212, 16, 'Tree E1_S'], [212, 28, 'Tree E3_E'], [203, 30, 'Torch2'], [206, 30, 'Torch2'],
+    [198, 28, 'Misc B22_S'], [200, 27, 'Misc B23_E'],
+  );
+
+  // What is left of a temple of Old Varrow
+  plot(134, 241, 146, 250);
+  fill(135, 242, 145, 249, (x, y) => {
+    if (inland(x, y) >= 0 && chance(seed, 26, x, y) < 0.85) put('ground', x, y, `Ground H1_${turn(8, x, y)}`);
+  });
+  for (let x = 135; x <= 145; x += 2) for (const y of [242, 249]) place([x, y, chance(seed, 27, x, y) < 0.6 ? 'Wall A6_S' : `Wall A8_${turn(5, x, y)}`]);
+  place([140, 245, 'Misc C14_S'], [138, 244, 'Misc C7_S'], [138, 247, 'Misc C7_S'], [143, 246, 'Wall A8_E']);
+
+  // A jetty on the great lake
+  const isWater = (x: number, y: number) => layers.get('ground')![y * SIZE + x] === tile('water');
+  let shore = 198;
+  while (!isWater(206, shore) || !isWater(207, shore)) shore++;
+  fill(206, 196, 207, shore, dirt);
+  fill(206, shore, 207, shore + 7, (x, y) => put('ground', x, y, 'Ground F3_S'));
+  place(
+    [208, shore + 4, 'Misc B49_S'], [204, shore + 6, 'Misc B50_E'], [207, shore + 7, 'Misc A9_S'], [206, shore + 7, 'Torch2'],
+    [205, shore - 3, 'Misc B2_S'], [208, shore - 3, 'Misc A8_S'], [203, shore - 4, 'Misc B41_S'],
+  );
+
+  // Ragged edges where two materials meet
+  const at = (layer: string, x: number, y: number) => layers.get(layer)![y * SIZE + x]!;
+  const isOneOf = (...names: string[]) => {
+    const numbers = new Set(names.flatMap((name) => (name === 'water' ? [tile(name)] : EDGES.map((edge) => tile(`${name}_${edge}`)))));
+    return (layer: string, x: number, y: number) => numbers.has(at(layer, x, y));
+  };
+  const blend = ({ half, edge }: Fringe, isPatch: (x: number, y: number) => boolean, takes: (x: number, y: number) => boolean, layer = 'detail') => {
+    fill(1, 1, SIZE - 2, SIZE - 2, (x, y) => {
+      if ((layer === 'detail' && at(layer, x, y)) || isPatch(x, y) || !takes(x, y)) return;
+      const sides = [isPatch(x, y - 1), isPatch(x + 1, y), isPatch(x, y + 1), isPatch(x - 1, y)];
+      const pair = sides.findIndex((side, i) => side && sides[(i + 1) % 4]);
+      const one = sides.indexOf(true);
+      if (one < 0) return;
+      const [[name, from], side] = pair < 0 ? [edge, one] : [half, pair];
+      put(layer, x, y, `${name}_${EDGES[(side + from) % 4]}`);
+    });
+  };
+  const isBare = isOneOf('water', 'Ground A1', 'Ground B6', 'Ground B1', 'Ground B2', 'Ground B3', 'Ground C1', 'Ground C2', 'Ground C3', 'Ground H1');
+  const isLawn = isOneOf('Ground A2');
+  const isAutumn = isOneOf('Ground J1');
+  const isGloom = isOneOf('Ground A18');
+  const isOutdoors = (x: number, y: number) => !areas.some((area) => area.type === 'building' && contains(area, { x, y }));
+  const isSoil = (x: number, y: number) => isOutdoors(x, y) && (isBare('ground', x, y) || isLawn('ground', x, y));
+  const [isGravel, isEarth, isDirt] = [isOneOf('Ground B1'), isOneOf('Ground C3'), isOneOf('Ground A1', 'Ground B6')];
+  blend(FRINGES.gravel, (x, y) => isGravel('ground', x, y), (x, y) => isDirt('ground', x, y), 'ground');
+  blend(FRINGES.earth, (x, y) => isEarth('ground', x, y), (x, y) => isDirt('ground', x, y), 'ground');
+  blend(FRINGES.autumn, (x, y) => isAutumn('detail', x, y), isSoil);
+  blend(FRINGES.gloom, (x, y) => isGloom('detail', x, y), isSoil);
+  blend(FRINGES.grass, (x, y) => isLawn('ground', x, y), (x, y) => isOutdoors(x, y) && isBare('ground', x, y));
   areas.push({ name: 'shopkeeper', type: 'shopkeeper', x: 139, y: 132, width: 1, height: 1 });
   areas.push({ name: 'healer', type: 'healer', x: 139, y: 119, width: 1, height: 1 });
   areas.push({ name: 'banker', type: 'banker', x: 132, y: 116, width: 1, height: 1 });
   areas.push({ name: 'forester', type: 'forester', x: 134, y: 124, width: 1, height: 1 });
   areas.push({ name: 'arrivals', type: 'spawn', x: 125, y: 129, width: 7, height: 4 });
 
-  // Wide enough that a newcomer can find one skeleton away from the others, and none near the rock
-  // straight up from the square. Knights live in the far crags, the graveyard and beyond the lake.
-  // The one newcomers go to is the largest, and the one in Old Varrow keeps away from the bridge.
-  for (const [x, y, width = 26, height = 26] of [
-    [78, 10], [20, 50], [130, 44], [188, 10], [186, 98], [110, 232, 40, 16], [112, 176, 32, 32], [46, 190],
-  ] as [x: number, y: number, width?: number, height?: number][]) {
-    areas.push({ name: 'skeleton', type: 'monsters', x, y, width, height, limit: 10 });
-  }
-  for (const [x, y] of [[18, 14], [220, 14], [222, 186]] as const) {
-    areas.push({ name: 'knight', type: 'monsters', x, y, width: 20, height: 20, limit: 5 });
-  }
-  // Harmless animals around the town. Wolves live in the thickest forest and bears at the edge of the world, both out of sight of
-  // everything a newcomer is sent to.
-  for (const [name, limit, x, y, width, height] of [
-    ['chicken', 6, 146, 112, 14, 14], ['chicken', 6, 95, 126, 14, 14],
-    ['sheep', 8, 146, 130, 20, 16], ['sheep', 8, 112, 141, 20, 14],
-    ['boar', 5, 80, 118, 14, 20], ['boar', 5, 144, 150, 18, 18],
-    ['deer', 8, 144, 84, 28, 24], ['deer', 8, 166, 148, 24, 19],
-    ['wolf', 8, 161, 40, 28, 28], ['wolf', 6, 200, 42, 24, 24], ['wolf', 6, 50, 222, 26, 22],
-    ['bear', 4, 224, 66, 20, 20], ['bear', 4, 12, 212, 20, 20], ['bear', 4, 192, 230, 20, 18],
-  ] as const) areas.push({ name, type: 'monsters', x, y, width, height, limit });
+  areas.push(...LAIRS.map((lair) => ({ type: 'monsters', ...lair })));
   const idOf = (monster: string) => areas.findIndex(({ name }) => name === monster) + 1;
-  areas.push({ name: 'hungry wolves', type: 'hunting-ground', x: 161, y: 40, width: 28, height: 55, hunts: [idOf('wolf'), idOf('deer')] });
+  areas.push({ name: 'hungry wolves', type: 'hunting-ground', ...HUNTING_GROUND, hunts: [idOf('wolf'), idOf('deer')] });
 
   for (const region of REGIONS) areas.push({ type: 'region', ...region });
 
@@ -481,6 +717,14 @@ export function generate(seed: number) {
       })),
     }],
   };
+  // Nobody can get into a clearing without a way in, so it grows over.
+  const world = new WorldMap(map, makeTileset());
+  const steps = distancesTo(world, SIZE, { x: CENTRE, y: CENTRE + 2 });
+  for (const { x, y } of tilesIn({ x: 0, y: 0, width: SIZE, height: SIZE })) {
+    if (!world.isOpen({ x, y }) || steps[y * SIZE + x]! >= 0) continue;
+    const kinds = isLawn('ground', x, y) ? treesOf(regions[y * SIZE + x] ?? 'Fallowmead', x, y) : ['Stone A1', 'Stone A2', 'Stone A18'];
+    put('things', x, y, `${pick(4, x, y, kinds)}_${turn(5, x, y)}`);
+  }
   return map satisfies TiledMap;
 }
 

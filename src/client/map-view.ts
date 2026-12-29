@@ -2,6 +2,7 @@ import type Phaser from 'phaser';
 import { TILE_HEIGHT, TILE_WIDTH, screenToTile, tileToScreen, type Point } from '../shared/tiles.ts';
 import { DOORS, HOUSE_DESIGNS, areaOf, doorstepOf, piecesOf, type House, type Land, type Site } from '../shared/houses.ts';
 import type { WorldMap } from '../shared/world-map.ts';
+import { addFire, isFire } from './atmosphere.ts';
 import { ANCHOR, ATLAS } from './tile-atlas.ts';
 
 /** Tiles along each side of a chunk. */
@@ -17,6 +18,9 @@ const FRONT_WALL_ALPHA = 0.35;
 /** Trees, and whatever else is taller than a figure, while they hide someone who matters. */
 const HIDING_ALPHA = 0.35;
 const FADE_MS = 150;
+const SHADOW_ALPHA = 0.22;
+/** Lifts what lies on the ground over all of it, or the next row of ground would cut its edge off along the tile. */
+const OVER_GROUND = 1e5;
 /** A house that is only planned, by whether it could stand there. */
 const PLAN = { alpha: 0.6, allowed: 0x8dff8d, refused: 0xff8080 };
 /** The part of a figure that has to stay in sight, around its feet. */
@@ -41,6 +45,8 @@ export class MapView {
   /** The numbers of the tiles by the names of their pictures. */
   private readonly numbers: Map<string, number>;
   private readonly flat: Phaser.GameObjects.Layer;
+  /** Shadows of trees, which fall on the ground of the tiles around them. */
+  private readonly shade: Phaser.GameObjects.Layer;
   private readonly across: number;
   private inside: object | null = null;
   private plan: { key: string; images: Phaser.GameObjects.GameObject[] } | null = null;
@@ -51,6 +57,7 @@ export class MapView {
     this.numbers = new Map([...land.map.tiles].map(([id, { image }]) => [image.slice(image.lastIndexOf('/') + 1, -'.png'.length), id]));
     this.across = Math.ceil(land.map.size / CHUNK);
     this.flat = scene.add.layer().setDepth(-4);
+    this.shade = scene.add.layer().setDepth(-3.5);
   }
 
   /** Keeps the view up to date with the visible size, in pixels of the map, and the player's place. */
@@ -172,8 +179,18 @@ export class MapView {
             .setScale(ART_SCALE);
           chunk.images.push(image);
           if (name === 'ground' || name === 'detail') {
-            this.flat.add(image.setDepth(at.y + (name === 'detail' ? 1 : 0)));
+            this.flat.add(image.setDepth(at.y + (name === 'detail' ? OVER_GROUND : 0)));
             continue;
+          }
+          const kind = this.land.map.tiles.get(id)?.kind;
+          if (kind === 'tree') {
+            const shadow = this.addPicture('Tree Shadow', at);
+            if (shadow) {
+              this.shade.add(shadow.setAlpha(SHADOW_ALPHA));
+              chunk.images.push(shadow);
+            }
+          } else if (isFire(kind)) {
+            chunk.images.push(...addFire(this.scene, kind, at, ART_SCALE));
           }
           const roof = name.startsWith('roof-');
           this.scene.add.existing(image.setDepth(depthOf(name, at.y)));

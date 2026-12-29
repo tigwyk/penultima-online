@@ -10,7 +10,7 @@
  },
  "margin": 0,
  "spacing": 0,
- "tilecount": 293,
+ "tilecount": 462,
  "tilewidth": 256,
  "tileheight": 256,
  "tileoffset": {
@@ -3446,6 +3446,1928 @@
    "imagewidth": 256,
    "imageheight": 256,
    "type": "doorway",
+   "properties": []
+  },
+  {
+   "id": 293,
+   "image": "../public/placeholder/tiles/Ground A3_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 294,
+   "image": "../public/placeholder/tiles/Ground A3_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 295,
+   "image": "../public/placeholder/tiles/Ground A3_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 296,
+   "image": "../public/placeholder/tiles/Ground A3_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 297,
+   "image": "../public/placeholder/tiles/Ground A4_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 298,
+   "image": "../public/placeholder/tiles/Ground A4_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 299,
+   "image": "../public/placeholder/tiles/Ground A4_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 300,
+   "image": "../public/placeholder/tiles/Ground A4_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 301,
+   "image": "../public/placeholder/tiles/Ground A7_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 302,
+   "image": "../public/placeholder/tiles/Ground A7_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 303,
+   "image": "../public/placeholder/tiles/Ground A7_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 304,
+   "image": "../public/placeholder/tiles/Ground A7_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 305,
+   "image": "../public/placeholder/tiles/Ground A10_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 306,
+   "image": "../public/placeholder/tiles/Ground A10_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 307,
+   "image": "../public/placeholder/tiles/Ground A10_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 308,
+   "image": "../public/placeholder/tiles/Ground A10_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 309,
+   "image": "../public/placeholder/tiles/Ground A11_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 310,
+   "image": "../public/placeholder/tiles/Ground A11_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 311,
+   "image": "../public/placeholder/tiles/Ground A11_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 312,
+   "image": "../public/placeholder/tiles/Ground A11_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 313,
+   "image": "../public/placeholder/tiles/Ground A12_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 314,
+   "image": "../public/placeholder/tiles/Ground A12_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 315,
+   "image": "../public/placeholder/tiles/Ground A12_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 316,
+   "image": "../public/placeholder/tiles/Ground A12_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 317,
+   "image": "../public/placeholder/tiles/Ground A19_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 318,
+   "image": "../public/placeholder/tiles/Ground A19_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 319,
+   "image": "../public/placeholder/tiles/Ground A19_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 320,
+   "image": "../public/placeholder/tiles/Ground A19_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 321,
+   "image": "../public/placeholder/tiles/Ground A20_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 322,
+   "image": "../public/placeholder/tiles/Ground A20_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 323,
+   "image": "../public/placeholder/tiles/Ground A20_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 324,
+   "image": "../public/placeholder/tiles/Ground A20_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 325,
+   "image": "../public/placeholder/tiles/Ground A22_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 326,
+   "image": "../public/placeholder/tiles/Ground A22_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 327,
+   "image": "../public/placeholder/tiles/Ground A22_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 328,
+   "image": "../public/placeholder/tiles/Ground A22_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 329,
+   "image": "../public/placeholder/tiles/Ground A23_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 330,
+   "image": "../public/placeholder/tiles/Ground A23_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 331,
+   "image": "../public/placeholder/tiles/Ground A23_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 332,
+   "image": "../public/placeholder/tiles/Ground A23_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 333,
+   "image": "../public/placeholder/tiles/Ground J2_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 334,
+   "image": "../public/placeholder/tiles/Ground J2_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 335,
+   "image": "../public/placeholder/tiles/Ground J2_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 336,
+   "image": "../public/placeholder/tiles/Ground J2_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 337,
+   "image": "../public/placeholder/tiles/Ground J3_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 338,
+   "image": "../public/placeholder/tiles/Ground J3_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 339,
+   "image": "../public/placeholder/tiles/Ground J3_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 340,
+   "image": "../public/placeholder/tiles/Ground J3_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "plant",
+   "properties": []
+  },
+  {
+   "id": 341,
+   "image": "../public/placeholder/tiles/Ground B2_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 342,
+   "image": "../public/placeholder/tiles/Ground B2_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 343,
+   "image": "../public/placeholder/tiles/Ground B2_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 344,
+   "image": "../public/placeholder/tiles/Ground B2_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 345,
+   "image": "../public/placeholder/tiles/Ground B3_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 346,
+   "image": "../public/placeholder/tiles/Ground B3_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 347,
+   "image": "../public/placeholder/tiles/Ground B3_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 348,
+   "image": "../public/placeholder/tiles/Ground B3_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 349,
+   "image": "../public/placeholder/tiles/Ground C1_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 350,
+   "image": "../public/placeholder/tiles/Ground C1_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 351,
+   "image": "../public/placeholder/tiles/Ground C1_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 352,
+   "image": "../public/placeholder/tiles/Ground C1_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 353,
+   "image": "../public/placeholder/tiles/Ground C2_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 354,
+   "image": "../public/placeholder/tiles/Ground C2_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 355,
+   "image": "../public/placeholder/tiles/Ground C2_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 356,
+   "image": "../public/placeholder/tiles/Ground C2_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "dirt",
+   "properties": []
+  },
+  {
+   "id": 357,
+   "image": "../public/placeholder/tiles/Misc E5_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "brush",
+   "properties": []
+  },
+  {
+   "id": 358,
+   "image": "../public/placeholder/tiles/Misc E5_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "brush",
+   "properties": []
+  },
+  {
+   "id": 359,
+   "image": "../public/placeholder/tiles/Misc E5_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "brush",
+   "properties": []
+  },
+  {
+   "id": 360,
+   "image": "../public/placeholder/tiles/Misc E5_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "brush",
+   "properties": []
+  },
+  {
+   "id": 361,
+   "image": "../public/placeholder/tiles/Misc E6_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "brush",
+   "properties": []
+  },
+  {
+   "id": 362,
+   "image": "../public/placeholder/tiles/Misc E6_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "brush",
+   "properties": []
+  },
+  {
+   "id": 363,
+   "image": "../public/placeholder/tiles/Misc E6_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "brush",
+   "properties": []
+  },
+  {
+   "id": 364,
+   "image": "../public/placeholder/tiles/Misc E6_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "brush",
+   "properties": []
+  },
+  {
+   "id": 365,
+   "image": "../public/placeholder/tiles/Ground F3_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "jetty",
+   "properties": []
+  },
+  {
+   "id": 366,
+   "image": "../public/placeholder/tiles/Wall B1_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "N"
+    }
+   ]
+  },
+  {
+   "id": 367,
+   "image": "../public/placeholder/tiles/Wall B1_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "E"
+    }
+   ]
+  },
+  {
+   "id": 368,
+   "image": "../public/placeholder/tiles/Wall B1_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "S"
+    }
+   ]
+  },
+  {
+   "id": 369,
+   "image": "../public/placeholder/tiles/Wall B1_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "W"
+    }
+   ]
+  },
+  {
+   "id": 370,
+   "image": "../public/placeholder/tiles/Wall B7_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "N"
+    }
+   ]
+  },
+  {
+   "id": 371,
+   "image": "../public/placeholder/tiles/Wall B7_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "E"
+    }
+   ]
+  },
+  {
+   "id": 372,
+   "image": "../public/placeholder/tiles/Wall B7_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "S"
+    }
+   ]
+  },
+  {
+   "id": 373,
+   "image": "../public/placeholder/tiles/Wall B7_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "W"
+    }
+   ]
+  },
+  {
+   "id": 374,
+   "image": "../public/placeholder/tiles/Wall E15_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "N"
+    }
+   ]
+  },
+  {
+   "id": 375,
+   "image": "../public/placeholder/tiles/Wall E15_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "E"
+    }
+   ]
+  },
+  {
+   "id": 376,
+   "image": "../public/placeholder/tiles/Wall E15_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "S"
+    }
+   ]
+  },
+  {
+   "id": 377,
+   "image": "../public/placeholder/tiles/Wall E15_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "W"
+    }
+   ]
+  },
+  {
+   "id": 378,
+   "image": "../public/placeholder/tiles/Wall A10_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "N"
+    }
+   ]
+  },
+  {
+   "id": 379,
+   "image": "../public/placeholder/tiles/Wall A10_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "E"
+    }
+   ]
+  },
+  {
+   "id": 380,
+   "image": "../public/placeholder/tiles/Wall A10_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "S"
+    }
+   ]
+  },
+  {
+   "id": 381,
+   "image": "../public/placeholder/tiles/Wall A10_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "W"
+    }
+   ]
+  },
+  {
+   "id": 382,
+   "image": "../public/placeholder/tiles/Tree B2_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "N"
+    }
+   ]
+  },
+  {
+   "id": 383,
+   "image": "../public/placeholder/tiles/Tree B2_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "E"
+    }
+   ]
+  },
+  {
+   "id": 384,
+   "image": "../public/placeholder/tiles/Tree B2_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "S"
+    }
+   ]
+  },
+  {
+   "id": 385,
+   "image": "../public/placeholder/tiles/Tree B2_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "W"
+    }
+   ]
+  },
+  {
+   "id": 386,
+   "image": "../public/placeholder/tiles/Wall B2_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "NW"
+    }
+   ]
+  },
+  {
+   "id": 387,
+   "image": "../public/placeholder/tiles/Wall B2_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "SE"
+    }
+   ]
+  },
+  {
+   "id": 388,
+   "image": "../public/placeholder/tiles/Wall B11_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "NW"
+    }
+   ]
+  },
+  {
+   "id": 389,
+   "image": "../public/placeholder/tiles/Wall B11_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "SE"
+    }
+   ]
+  },
+  {
+   "id": 390,
+   "image": "../public/placeholder/tiles/Wall A11_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "NW"
+    }
+   ]
+  },
+  {
+   "id": 391,
+   "image": "../public/placeholder/tiles/Wall A11_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "SE"
+    }
+   ]
+  },
+  {
+   "id": 392,
+   "image": "../public/placeholder/tiles/Wall E16_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "NW"
+    }
+   ]
+  },
+  {
+   "id": 393,
+   "image": "../public/placeholder/tiles/Wall E16_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "SE"
+    }
+   ]
+  },
+  {
+   "id": 394,
+   "image": "../public/placeholder/tiles/Tree B3_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "NW"
+    }
+   ]
+  },
+  {
+   "id": 395,
+   "image": "../public/placeholder/tiles/Tree B3_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "wall",
+   "properties": [
+    {
+     "name": "walls",
+     "type": "string",
+     "value": "SE"
+    }
+   ]
+  },
+  {
+   "id": 396,
+   "image": "../public/placeholder/tiles/Tree A4_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 397,
+   "image": "../public/placeholder/tiles/Tree A4_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 398,
+   "image": "../public/placeholder/tiles/Tree A4_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 399,
+   "image": "../public/placeholder/tiles/Tree A4_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 400,
+   "image": "../public/placeholder/tiles/Tree B1_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 401,
+   "image": "../public/placeholder/tiles/Tree B1_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 402,
+   "image": "../public/placeholder/tiles/Tree B1_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 403,
+   "image": "../public/placeholder/tiles/Tree B1_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 404,
+   "image": "../public/placeholder/tiles/Tree E4_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 405,
+   "image": "../public/placeholder/tiles/Tree E4_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 406,
+   "image": "../public/placeholder/tiles/Tree E4_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 407,
+   "image": "../public/placeholder/tiles/Tree E4_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 408,
+   "image": "../public/placeholder/tiles/Tree E5_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 409,
+   "image": "../public/placeholder/tiles/Tree E5_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 410,
+   "image": "../public/placeholder/tiles/Tree E5_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 411,
+   "image": "../public/placeholder/tiles/Tree E5_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 412,
+   "image": "../public/placeholder/tiles/Wall A8_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 413,
+   "image": "../public/placeholder/tiles/Wall A8_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 414,
+   "image": "../public/placeholder/tiles/Wall A8_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 415,
+   "image": "../public/placeholder/tiles/Wall A8_W.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 416,
+   "image": "../public/placeholder/tiles/Misc B8_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 417,
+   "image": "../public/placeholder/tiles/Misc B8_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 418,
+   "image": "../public/placeholder/tiles/Misc B8_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 419,
+   "image": "../public/placeholder/tiles/Wall B6_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 420,
+   "image": "../public/placeholder/tiles/Wall B6_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 421,
+   "image": "../public/placeholder/tiles/Misc B9_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 422,
+   "image": "../public/placeholder/tiles/Misc B9_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 423,
+   "image": "../public/placeholder/tiles/Misc B24_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 424,
+   "image": "../public/placeholder/tiles/Misc B24_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 425,
+   "image": "../public/placeholder/tiles/Misc B41_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 426,
+   "image": "../public/placeholder/tiles/Misc B41_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 427,
+   "image": "../public/placeholder/tiles/Misc E4_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 428,
+   "image": "../public/placeholder/tiles/Misc E4_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 429,
+   "image": "../public/placeholder/tiles/Misc B23_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 430,
+   "image": "../public/placeholder/tiles/Misc B50_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 431,
+   "image": "../public/placeholder/tiles/Tree E2_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 432,
+   "image": "../public/placeholder/tiles/Wall A6_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 433,
+   "image": "../public/placeholder/tiles/Misc A3_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 434,
+   "image": "../public/placeholder/tiles/Misc A7_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 435,
+   "image": "../public/placeholder/tiles/Misc A8_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 436,
+   "image": "../public/placeholder/tiles/Misc B3_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 437,
+   "image": "../public/placeholder/tiles/Misc B6_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 438,
+   "image": "../public/placeholder/tiles/Misc B10_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 439,
+   "image": "../public/placeholder/tiles/Misc B11_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 440,
+   "image": "../public/placeholder/tiles/Misc B12_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 441,
+   "image": "../public/placeholder/tiles/Misc B15_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 442,
+   "image": "../public/placeholder/tiles/Misc B19_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 443,
+   "image": "../public/placeholder/tiles/Misc B20_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 444,
+   "image": "../public/placeholder/tiles/Misc B22_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 445,
+   "image": "../public/placeholder/tiles/Misc B45_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 446,
+   "image": "../public/placeholder/tiles/Misc B46_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 447,
+   "image": "../public/placeholder/tiles/Misc B47_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 448,
+   "image": "../public/placeholder/tiles/Misc B48_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 449,
+   "image": "../public/placeholder/tiles/Misc B49_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 450,
+   "image": "../public/placeholder/tiles/Misc B53_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 451,
+   "image": "../public/placeholder/tiles/Misc B55_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 452,
+   "image": "../public/placeholder/tiles/Misc B57_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 453,
+   "image": "../public/placeholder/tiles/Misc C6_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 454,
+   "image": "../public/placeholder/tiles/Misc C7_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 455,
+   "image": "../public/placeholder/tiles/Misc C9_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 456,
+   "image": "../public/placeholder/tiles/Misc C14_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 457,
+   "image": "../public/placeholder/tiles/Misc E2_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 458,
+   "image": "../public/placeholder/tiles/Misc E3_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 459,
+   "image": "../public/placeholder/tiles/Torch2.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "torch",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 460,
+   "image": "../public/placeholder/tiles/FirePlace.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "campfire",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 461,
+   "image": "../public/placeholder/tiles/Tree Shadow.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "shadow",
    "properties": []
   }
  ]

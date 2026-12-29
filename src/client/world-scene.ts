@@ -17,6 +17,7 @@ import { dateOf } from './house-windows.ts';
 import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, VENDOR_ITEMS, distanceToHouse, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site, type Vendor } from '../shared/houses.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
+import { Mist, createAtmosphere, loadFlames } from './atmosphere.ts';
 import { Bursts } from './bursts.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
@@ -303,6 +304,7 @@ export class WorldScene extends Phaser.Scene {
   /** Which way those who work are facing and what tool they use, by their id. */
   private readonly working = new Map<number, { direction: Direction; tool?: Worn[number]; hit?: boolean }>();
   private bursts!: Bursts;
+  private mist!: Mist;
   /** What lies on the ground in view. */
   private readonly items = new Map<number, GroundItem>();
   private readonly looks: Looks;
@@ -660,6 +662,7 @@ export class WorldScene extends Phaser.Scene {
 
   preload() {
     loadTiles(this, this.map.map);
+    loadFlames(this);
     this.load.image('arrow-art', 'placeholder/arrow.png');
     this.load.image(PEOPLE, PIECES.picture);
     this.load.json(PEOPLE, PIECES.places);
@@ -676,7 +679,9 @@ export class WorldScene extends Phaser.Scene {
   create() {
     this.drawTextures();
     buildAtlas(this, this.map.map);
+    createAtmosphere(this);
     this.mapView = new MapView(this, this.map);
+    this.mist = new Mist(this);
     this.bursts = new Bursts(this, this.map);
     this.createAnimations();
     this.avatar = this.addFigure('player', this.looks, this.worn);
@@ -730,6 +735,7 @@ export class WorldScene extends Phaser.Scene {
     if (region && region !== this.region) this.chat.notice(`${this.region = region}.`);
 
     this.mapView.update(this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM, this.walker.tile);
+    this.mist.update(delta, this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM);
     const target = this.target !== null && this.others.get(this.target)?.sprite;
     // Corpses it may open: its own, and those of what it killed.
     const corpses = [...this.items.values()].filter(({ item }) => item.corpse?.owner === this.id).map(({ image }) => image);

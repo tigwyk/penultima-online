@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
 import { loadMap } from '../src/server/load-map.ts';
 import { NOTICE_RANGE } from '../src/server/monsters.ts';
@@ -6,12 +7,47 @@ import { canWorkOn } from '../src/shared/gathering.ts';
 import { MONSTERS, type MonsterKind } from '../src/shared/monsters.ts';
 import { SHOP_REACH } from '../src/shared/shop.ts';
 import type { Point } from '../src/shared/tiles.ts';
-import { VIEW_RANGE, canReach, distancesTo, type Terrain } from '../src/shared/world.ts';
-import { generate, makeTileset } from './generate.ts';
+import { EDGE, VIEW_RANGE, canReach, distancesTo, type Terrain } from '../src/shared/world.ts';
+import { Land, whyNotBuild, type HouseSize } from '../src/shared/houses.ts';
+import { SEED, generate, makeTileset } from './generate.ts';
 
 test('a seed always gives the same map, and another seed a different one', () => {
   expect(generate(7)).toEqual(generate(7));
   expect(generate(7).layers[0]).not.toEqual(generate(8).layers[0]);
+});
+
+// Once somebody edits the map by hand, this has done its work and can go.
+test('the committed map is what its generator makes', async () => {
+  const read = async (name: string) => JSON.parse(await readFile(new URL(name, import.meta.url), 'utf8'));
+  const [map, tileset] = await Promise.all([read('./world.tmj'), read('./tiles.tsj')]);
+  const made = JSON.parse(JSON.stringify(generate(SEED)));
+  // Compared as text, because showing what differs between so many numbers takes minutes.
+  expect(JSON.stringify(map) === JSON.stringify(made)).toBe(true);
+  expect(tileset).toEqual(JSON.parse(JSON.stringify(makeTileset())));
+});
+
+test('nobody is shut out of any open tile, so no house can be built where there is no way to it', async () => {
+  const map = await loadMap();
+  const distances = distancesTo(map, map.size, tilesIn(map.spawn).find((tile) => map.isOpen(tile))!);
+  const all = tilesIn({ x: 0, y: 0, width: map.size, height: map.size });
+  expect(all.filter((tile) => map.isOpen(tile) && distances[tile.y * map.size + tile.x]! < 0)).toEqual([]);
+});
+
+test('there is at least as much room for houses as before the woods grew thick', async () => {
+  const map = await loadMap();
+  const land = new Land(map);
+  const all = tilesIn({ x: 0, y: 0, width: map.size, height: map.size });
+  const sites = (size: HouseSize) => all.filter((tile) => !whyNotBuild(land, { ...tile, size, design: 'log', door: 'S' }, tile, [], () => false)).length;
+  expect(sites('small')).toBeGreaterThanOrEqual(4_322);
+  expect(sites('medium')).toBeGreaterThanOrEqual(2_648);
+});
+
+test('walls stand in the layers for their side, and nothing flat gets in the way', async () => {
+  const map = await loadMap();
+  const kinds = (name: string) => [...new Set(map.layers.find((layer) => layer.name === name)!.tiles)].flatMap((id) => map.tiles.get(id) ?? []);
+  expect(kinds('detail').filter(({ blocks, walls }) => blocks || walls)).toEqual([]);
+  expect(kinds('walls-back').filter(({ walls }) => walls & (EDGE.S | EDGE.E))).toEqual([]);
+  expect(kinds('walls-front').filter(({ walls }) => walls & (EDGE.N | EDGE.W))).toEqual([]);
 });
 
 // The committed map may have been edited by hand, so these protect it from mistakes in the editor.
@@ -109,6 +145,10 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
   const { ground, deer } = hunting[0]!.hunting!;
   expect(tilesIn(hunting[0]!).every((tile) => contains(ground, tile))).toBe(true);
   expect(tilesIn(deer).filter((tile) => contains(ground, tile)).length).toBeGreaterThan(100);
+  // Walking only inside their ground, they get from their home to the deer.
+  const inside = distancesTo({ isOpen: (tile) => contains(ground, tile) && map.isOpen(tile), wallsAt: (tile) => map.wallsAt(tile) }, map.size,
+    tilesIn(hunting[0]!).find((tile) => map.isOpen(tile) && distances[tile.y * map.size + tile.x]! >= 0)!);
+  expect(tilesIn(deer).filter(({ x, y }) => inside[y * map.size + x]! >= 0).length).toBeGreaterThan(60);
   const roamed: SpawnArea = { monster: 'wolf', limit: 0, ...ground }; // hungry wolves must keep away from all this too
   for (const area of [...map.spawnAreas, roamed]) {
     const fromSquare = between(area, map.spawn);

@@ -23,6 +23,14 @@ for (const image of tiles) {
   const name = path.basename(image);
   await copyFile(path.join(pack, 'Environment', name), path.join(target, 'tiles', name));
 }
+/** The folder of each flame. Every other picture is enough. */
+const FLAMES = { torch: 'Torch 1', campfire: 'Fire2' };
+await mkdir(path.join(target, 'flames'), { recursive: true });
+for (const [name, folder] of Object.entries(FLAMES)) {
+  for (let i = 0; i < 8; i++) {
+    await copyFile(path.join(pack, 'Animations/Props', folder, `${String(i * 4 + 1).padStart(4, '0')}.png`), path.join(target, 'flames', `${name}-${i}.png`));
+  }
+}
 const SHEETS = {
   skeleton: ['Enemy 1', 'Idle', 'Walk', 'Attack1', 'Die'],
   knight: ['Enemy 3', 'Idle', 'Walk', 'Attack1', 'Die'],

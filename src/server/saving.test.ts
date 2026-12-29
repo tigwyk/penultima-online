@@ -9,6 +9,7 @@ import { WebSocket } from 'ws';
 import { testMap } from '../shared/test-map.ts';
 import { ShardDatabase, WRITE_TIMEOUT_MS } from './database.ts';
 import { reportGold } from './gold.ts';
+import { HERD } from './resources.ts';
 import { SNAPSHOT_MS, Saver } from './saver.ts';
 import { GROUND_MS, type ItemRecord } from './items.ts';
 import { Simulation, type Changes, type CharacterRecord } from './simulation.ts';
@@ -430,6 +431,27 @@ test('areas stay used and carry on regrowing after a restart, also when a write 
   };
   expect(why(9_000_100)).toMatchObject({ type: 'rest', reason: 'empty' });
   expect(why(9_000_000 + 5 * 60_000)).toMatchObject({ type: 'work' });
+});
+
+test('after a crash the herds are as in the last snapshot, and deer killed since then are back in them', async () => {
+  const deer = { monster: 'deer', limit: 8, x: 140, y: 100, width: 10, height: 10 } as const;
+  const map = testMap({ spawnAreas: [deer] });
+  const first = await ShardDatabase.open(database.url);
+  const sim = new Simulation({ random: () => 0, map, ...await first.load() });
+  const ann = sim['present'].get(sim.join('Ann', { looks: looksFrom(77), template: 'smith' }))!;
+  const kill = (count: number) => { for (let i = 0; i < count; i++) sim['wound']([...sim['monsters'].present.values()][0]!, ann, 1_000); };
+  sim.tick(0);
+  sim.tick(60_000);
+  kill(5);
+  await first.save(sim.takeChanges());
+  kill(3);
+  await first.close(); // without saving again
+
+  const second = await ShardDatabase.open(database.url);
+  const world = await second.load();
+  await second.close();
+  const again = new Simulation({ random: () => 0, map, ...world });
+  expect(again['resources'].herd(deer, world.time)).toBeCloseTo(HERD - 5);
 });
 
 test('an exceptional item still names its maker after a restart', async () => {

@@ -317,6 +317,7 @@ export function generate(seed: number) {
   areas.push({ name: 'shopkeeper', type: 'shopkeeper', x: 139, y: 132, width: 1, height: 1 });
   areas.push({ name: 'healer', type: 'healer', x: 139, y: 119, width: 1, height: 1 });
   areas.push({ name: 'banker', type: 'banker', x: 132, y: 116, width: 1, height: 1 });
+  areas.push({ name: 'forester', type: 'forester', x: 134, y: 124, width: 1, height: 1 });
   areas.push({ name: 'arrivals', type: 'spawn', x: 125, y: 129, width: 7, height: 4 });
 
   // Wide enough that a newcomer can find one skeleton away from the others, and none near the rock

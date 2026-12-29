@@ -69,6 +69,8 @@ export type ClientMessage =
   | { type: 'answer'; yes: boolean }
   /** Asks the healer for life. */
   | { type: 'healer' }
+  /** Asks the forester how the deer are. */
+  | { type: 'forester' }
   /** Sets whether a skill or attribute may rise, gives way at the cap, or stays as it is. */
   | { type: 'lock'; what: Skill | Attribute; lock: Lock }
   /** Ends work and a fight. */
@@ -91,6 +93,8 @@ export interface TradeSide {
   offers: Offer[];
   accepted: boolean;
 }
+/** How many deer a wood can still bring forth, in the forester's words: above two thirds, above one, or less. */
+export type Herd = 'plenty' | 'scarce' | 'gone';
 /** How a trade ended. Only `done` moved anything. */
 export type TradeEnd = 'done' | 'declined' | 'cancelled' | 'far' | 'left' | 'died';
 /** Why a bandage came to nothing. */
@@ -142,6 +146,8 @@ export type ServerMessage =
   | { type: 'remains'; at: Point | null; left: number }
   /** The healer has nothing to do for the receiver, who is alive. */
   | { type: 'well' }
+  /** What the forester knows of each wood with deer, and where its middle is. */
+  | { type: 'woods'; woods: (Point & { herd: Herd })[] }
   /** Someone puts a bandage on someone, perhaps itself. */
   | { type: 'healing'; id: number; patient: number }
   /** That worked, and gave back so much health, or failed when it is 0. */
@@ -236,7 +242,7 @@ export function isValidName(name: string): boolean {
 
 const RESERVED = new Set([
   'admin', 'admins', 'administrator', 'moderator', 'mod', 'gm', 'gamemaster', 'staff', 'support', 'official', 'system', 'server',
-  'penultima', 'healer', 'shopkeeper', 'banker',
+  'penultima', 'healer', 'shopkeeper', 'banker', 'forester',
 ]);
 
 /** Whether a name could pass for the game itself. */
@@ -336,7 +342,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
   if (message.type === 'cancel') return { type: 'cancel' };
   if (message.type === 'attack') return isWhole(message.id, -MAX_ID, MAX_ID) ? { type: 'attack', id: message.id } : null;
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
-  if (message.type === 'healer') return { type: 'healer' };
+  if (message.type === 'healer' || message.type === 'forester') return { type: message.type };
   if (message.type === 'lock') {
     const { what, lock } = message;
     return typeof what === 'string' && (Object.hasOwn(SKILLS, what) || Object.hasOwn(ATTRIBUTES, what)) && LOCKS.includes(lock as Lock)

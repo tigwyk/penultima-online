@@ -6,7 +6,7 @@ import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
 import { rankOf } from '../shared/materials.ts';
 import { strideOf, type MonsterKind } from '../shared/monsters.ts';
-import type { ClientMessage, HealingEnd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
+import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
 import { ATTRIBUTES, LESSON_MOST, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
 import {
@@ -18,7 +18,7 @@ import { canReach, canStep, distance, hasLine, stepDuration } from '../shared/wo
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
 import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cutPieces, type Places } from './figures.ts';
-import { GhostPanel } from './ghost-panel.ts';
+import { GhostPanel, way } from './ghost-panel.ts';
 import { HealthBars } from './health.ts';
 import { Inventory, type Person, type Resident } from './inventory.ts';
 import { ART_SIZE, drawItem } from './item-art.ts';
@@ -95,6 +95,14 @@ const MAX_FRAME_MS = 250;
 const ZOOM = 2;
 /** Where words appear above a character's feet, just over the head. */
 const HEAD_HEIGHT = PERSON.up;
+const FORESTER: Looks = {
+  skin: 'tan', hair: 'shoulder', hairColour: 'grey', beard: 'full', top: 'coat', topDye: 'green', legs: 'trousers', legsDye: 'brown',
+};
+const HERDS: Record<Herd, (where: string) => string> = {
+  plenty: (where) => `The woods, ${where}, are full of deer.`,
+  scarce: (where) => `Deer are getting scarce in the woods, ${where}. Too many hunters.`,
+  gone: (where) => `The deer are nearly gone from the woods, ${where}. Leave them be, and they will come back.`,
+};
 const REFUSALS: Record<Refusal, string> = {
   gone: 'That is no longer there.',
   far: 'That is too far away.',
@@ -355,6 +363,9 @@ export class WorldScene extends Phaser.Scene {
       case 'well':
         this.chat.notice('The healer says: You are well. Come back when you are not.');
         break;
+      case 'woods':
+        this.chat.notice(`The forester says: ${message.woods.map(({ herd, ...at }) => HERDS[herd](way(this.map.forester!, at))).join(' ')}`);
+        break;
       case 'healing': {
         const { id, patient } = message;
         if (id === this.id) this.inventory.firstSteps.did('bandage');
@@ -523,6 +534,7 @@ export class WorldScene extends Phaser.Scene {
     this.addResident('shopkeeper');
     this.addResident('healer');
     this.addResident('banker');
+    this.addResident('forester', 'player');
 
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,SHIFT', false) as typeof this.keys;
     this.setTyping(this.typing);
@@ -611,7 +623,7 @@ export class WorldScene extends Phaser.Scene {
       },
       residentUnder: (screen) => {
         const point = worldAt(screen);
-        return (['shopkeeper', 'healer', 'banker'] as const)
+        return (['shopkeeper', 'healer', 'banker', 'forester'] as const)
           .find((who) => this.residentAtHand(who) && isOnPerson(point, tileToScreen(this.map[who]!))) ?? null;
       },
       residentAtHand: (who) => this.residentAtHand(who),
@@ -690,12 +702,12 @@ export class WorldScene extends Phaser.Scene {
     return at !== null && canReach(this.map, this.walker.tile, at, SHOP_REACH);
   }
 
-  private addResident(who: Resident): void {
+  private addResident(who: Resident, look: Look = who as Exclude<Resident, 'forester'>): void {
     if (!this.map[who]) return;
     const at = tileToScreen(this.map[who]);
-    const sprite = this.addFigure(who).setPosition(at.x, at.y).setDepth(at.y);
+    const sprite = this.addFigure(look, FORESTER).setPosition(at.x, at.y).setDepth(at.y);
     const facing = directionToward(tileToScreen({ x: 0, y: 1 }))!; // towards the door
-    if (this.drawn.has(who)) sprite.play(`${who}-idle-${facing}`);
+    if (this.drawn.has(look)) sprite.play(`${look}-idle-${facing}`);
   }
 
   /** Gives a figure the colour it should have now: its own, that of the target, or that of a ghost. */

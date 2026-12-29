@@ -65,7 +65,7 @@ test('fighting and healing need little, but that must be right', () => {
   const parse = (message: object) => parseClientMessage(JSON.stringify(message));
   for (const good of [
     { type: 'attack', id: -1 }, { type: 'attack', id: 2 }, { type: 'takeAll', id: 3 }, { type: 'bandage', id: 1 },
-    { type: 'answer', yes: false }, { type: 'healer' },
+    { type: 'answer', yes: false }, { type: 'healer' }, { type: 'forester' },
   ]) expect(parse({ ...good, extra: 1 })).toEqual(good);
   for (const bad of [
     { type: 'attack' }, { type: 'attack', id: 0.5 }, { type: 'attack', id: '1' }, { type: 'attack', id: -(2 ** 40) },

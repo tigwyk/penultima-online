@@ -1,5 +1,6 @@
 import type { Source } from '../shared/gathering.ts';
 import { drawMaterial, type Material } from '../shared/materials.ts';
+import type { Herd } from '../shared/protocol.ts';
 import type { Point } from '../shared/tiles.ts';
 
 /** Tiles along each side of a resource area. */
@@ -8,15 +9,18 @@ export const AREA_SIZE = 8;
 export const REGROW_MS = 20 * 60_000;
 const LEAST = 10;
 const MOST = 20;
+/** How many deer a full herd can bring forth, and how long it takes to grow from none to that. */
+export const HERD = 40;
+export const HERD_REGROW_MS = 60 * 60_000;
 /** Sums of fractions of the regrowth may be off by less than this. */
 const ROUNDING_MS = 0.01;
 
-/** What was taken from the rock or the trees of one resource area. */
+/** What was taken from the rock or the trees of one resource area, or from the herd of a spawn area of deer. */
 export interface ResourceRecord {
-  /** The area's place, counted in areas. */
+  /** The area's place, counted in areas. For deer, the first tile of theirs. */
   x: number;
   y: number;
-  source: Source;
+  source: Source | 'deer';
   /** World time at which it will be full again. */
   full: number;
   /** What is found there besides the plain material, or null when that is not drawn yet. */
@@ -63,6 +67,21 @@ export class Resources {
     return { area: key, holds: holds === 'plain' ? null : holds };
   }
 
+  /** How many deer the herd of a spawn area can still bring forth. */
+  herd({ x, y }: Point, time: number): number {
+    const missing = Math.max(0, (this.used.get(keyOf({ x, y, source: 'deer' }))?.full ?? 0) - time);
+    return HERD * (1 - missing / HERD_REGROW_MS);
+  }
+
+  /** A deer of that area was killed. */
+  cull({ x, y }: Point, time: number): void {
+    const key = keyOf({ x, y, source: 'deer' });
+    let record = this.used.get(key);
+    if (!record) this.used.set(key, record = { x, y, source: 'deer', full: 0, holds: null });
+    record.full = Math.min(time + HERD_REGROW_MS, Math.max(record.full, time) + HERD_REGROW_MS / HERD);
+    this.changed.add(record);
+  }
+
   takeChanges(): ResourceRecord[] {
     const records = [...this.changed].map((record) => ({ ...record }));
     this.changed.clear();
@@ -70,9 +89,14 @@ export class Resources {
   }
 }
 
+/** What the forester says of a herd. */
+export function stateOf(herd: number): Herd {
+  return herd > HERD * 2 / 3 ? 'plenty' : herd >= HERD / 3 ? 'scarce' : 'gone';
+}
+
 type AreaOfSource = Omit<ResourceRecord, 'full' | 'holds'>;
 
-function areaOf(source: Source, { x, y }: Point): AreaOfSource {
+function areaOf(source: Source, { x, y }: Point): AreaOfSource & { source: Source } {
   return { x: Math.floor(x / AREA_SIZE), y: Math.floor(y / AREA_SIZE), source };
 }
 
@@ -81,7 +105,7 @@ export function keyOf({ x, y, source }: AreaOfSource): string {
 }
 
 /** Always the same for the same area, so it does not have to be saved. */
-function capacity({ x, y, source }: AreaOfSource): number {
+function capacity({ x, y, source }: AreaOfSource & { source: Source }): number {
   let n = Math.imul(x + 1, 0x9e3779b1) ^ Math.imul(y + 1, 0x85ebca77) ^ (source === 'rock' ? 0 : 0x5bd1e995);
   n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d);
   return LEAST + ((n ^ (n >>> 13)) >>> 0) % (MOST - LEAST + 1);

@@ -3,7 +3,7 @@ import type { Point } from './tiles.ts';
 import { contains, type Ground, type Rect, type SpawnArea } from './world-map.ts';
 
 /** An empty square map for tests, with obstacles where asked. Everyone starts around `spawn`. */
-export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], shopkeeper = null, healer = null, banker = null, spawnAreas = [] }: {
+export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], shopkeeper = null, healer = null, banker = null, forester = null, spawnAreas = [] }: {
   size?: number;
   blocked?: [x: number, y: number][];
   walls?: [x: number, y: number, edges: number][];
@@ -12,6 +12,7 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
   shopkeeper?: Point | null;
   healer?: Point | null;
   banker?: Point | null;
+  forester?: Point | null;
   spawnAreas?: SpawnArea[];
   /** These block their tiles. */
   sources?: [x: number, y: number, source: Workplace][];
@@ -22,7 +23,7 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
   return {
     size,
     spawn: { ...spawn, width: 1, height: 1 },
-    shopkeeper, healer, banker, spawnAreas,
+    shopkeeper, healer, banker, forester, spawnAreas,
     isOpen: ({ x, y }) => x >= 0 && y >= 0 && x < size && y < size && !closed.has(y * size + x),
     wallsAt: ({ x, y }) => edges.get(y * size + x) ?? 0,
     workplaceAt: ({ x, y }) => bySource.get(y * size + x) ?? null,

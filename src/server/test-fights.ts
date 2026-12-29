@@ -55,7 +55,7 @@ export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random
   const count = (kind: ItemKind, owner?: number) => [...known.values()]
     .filter((record) => record.kind === kind && (owner === undefined || record.owner === owner))
     .reduce((sum, { amount }) => sum + amount, 0);
-  type Order = ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' };
+  type Order = ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' };
   return {
     sim, run, known, saved, count, first,
     do: (id: number, command: Order) => sim.command(id, command),

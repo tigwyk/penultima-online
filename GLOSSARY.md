@@ -263,7 +263,7 @@ A creature that is not a monster but is fought in the same way. Some run away, s
 _Avoid_: Critter, beast, wildlife
 
 **Spawn Area**:
-A region that keeps a limited population of particular monsters or animals, refilling after they are killed.
+A region that keeps a limited population of particular monsters or animals, refilling after they are killed. Some, like shepherd dogs, are only there some of the time.
 _Avoid_: Spawner, camp, mob zone
 
 **Herd**:

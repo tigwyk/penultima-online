@@ -12,6 +12,8 @@ import { SpatialGrid } from './spatial-grid.ts';
 export const REFILL_MS = 3 * 60_000;
 /** The same for a deer whose herd is empty. */
 export const SLOWEST_REFILL_MS = 9 * 60_000;
+/** How long one that is not always there stays or stays away, before chance decides again. */
+export const STAY_MS = 10 * 60_000;
 /** How far away a monster notices a character it can see. */
 export const NOTICE_RANGE = 5;
 /** How far away others of a pack are when they join in. */
@@ -61,6 +63,8 @@ export interface Monster {
   lookAt: number;
   wanderAt: number;
   trail: Point[];
+  /** When it may leave again, if its kind is not always there. */
+  staysUntil: number;
 }
 
 interface Range {
@@ -167,6 +171,11 @@ export class Monsters {
   tick(): void {
     for (const place of this.places) {
       while (place.refills.length > 0 && this.world.isDue(place.refills[0]!)) {
+        if (place.area.chance !== undefined && this.world.random() >= place.area.chance) {
+          place.refills.shift();
+          place.refills.push(this.world.now + STAY_MS);
+          continue;
+        }
         const home = this.freeTile(place);
         if (!home) break;
         place.refills.shift();
@@ -177,6 +186,7 @@ export class Monsters {
       if (monster.known.size > 0) this.think(monster);
       else if (monster.range !== monster.place.range) this.resettle(monster);
       else if (monster.target || monster.fears || monster.goingHome || monster.damage.size > 0) this.putHome(monster);
+      else if (monster.place.area.chance !== undefined && this.world.isDue(monster.staysUntil)) this.remove(monster, 0);
     }
   }
 
@@ -191,7 +201,7 @@ export class Monsters {
     } else if (!monster.target) this.hunt(monster, by);
   }
 
-  /** Takes a dead one out of the world. Another comes later. */
+  /** Takes one that is dead or leaves out of the world. Another comes later. */
   remove(monster: Monster, refillMs = REFILL_MS): void {
     this.leave(monster, true);
     this.present.delete(monster.id);
@@ -211,6 +221,7 @@ export class Monsters {
       id: -++this.lastId, kind: place.area.monster, place, range: place.range, home, tile: { ...home, z: 0 },
       direction: Math.floor(random() * 8) as Direction, busyUntil: 0, swingAt: 0, swungAt: -Infinity, health: 0, known: new Set(),
       target: null, fears: null, damage: new Map(), goingHome: false, since: 0, lookAt: 0, wanderAt: 0, trail: [],
+      staysUntil: this.world.now + STAY_MS,
     };
     this.refresh(monster);
     this.present.set(monster.id, monster);
@@ -414,6 +425,7 @@ const SPOILS: Partial<Record<MonsterKind, { kind: ItemKind; least: number; most:
   cow: { kind: 'hide', least: 2, most: 3 },
   deer: { kind: 'hide', least: 3, most: 5 },
   boar: { kind: 'hide', least: 3, most: 5 },
+  dog: { kind: 'hide', least: 1, most: 2 },
   wolf: { kind: 'hide', least: 2, most: 3 },
   bear: { kind: 'hide', least: 6, most: 8, material: 'thick' },
 };

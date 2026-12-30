@@ -115,16 +115,16 @@ test('at the cap a gain is taken from the highest that is set to fall and can, o
   expect(values).toEqual({ a: 100, b: 59, c: 56, d: 10 });
 });
 
-test('with sixteen skills, lessons and changing locks, no limit is ever passed', () => {
+test('with seventeen skills, lessons and changing locks, no limit is ever passed', () => {
   for (const luck of [() => 0, seeded()]) {
-    const random = seeded(77);
+    const random = seeded(78);
     const pick = <T>(all: readonly T[]) => all[Math.floor(random() * all.length)]!;
     const made = ['fencing', 'macefighting', 'parrying', 'tailoring', 'carpentry', 'tinkering'];
     const now = sheet();
     const skills: Record<string, number> = Object.assign(now.skills, Object.fromEntries(made.map((name) => [name, 0])));
     const locks: Record<string, Lock> = Object.assign(now.locks, Object.fromEntries(made.map((name) => [name, 'rise' as Lock])));
     const names = Object.keys(skills);
-    expect(names).toHaveLength(16);
+    expect(names).toHaveLength(17);
     let falls = 0;
     let most = 0;
     let lessons = 0;

@@ -350,6 +350,9 @@ const CRYPT_PROPS: [x: number, y: number, name: string][] = [
   [36, 0, 'Torch2'], [46, 0, 'Torch2'], [35, 11, 'Torch2'], [41, 1, 'dungeon/Object B8_E'], [46, 2, 'dungeon/Object A1_E'], [37, 3, 'dungeon/Object B5_S'], [44, 4, 'dungeon/Object B5_S'], [37, 9, 'dungeon/Object B1_S'], [45, 9, 'dungeon/Object B1_S'],
 ];
 
+/** On the chests of the knights' hall and the lich. */
+const CRYPT_LOCKS = [{ name: 'strong', x: 46, y: 21 }, { name: 'masterly', x: 46, y: 2 }];
+
 /** Where hungry wolves roam, down to where the deer are. Too thick a wood would keep them from it. */
 const HUNTING_GROUND = { x: 161, y: 40, width: 28, height: 55 };
 
@@ -760,6 +763,7 @@ export function generate(seed: number) {
   areas.push({ name: 'Kingsrest Crypt', type: 'region', x: DEEP - 4, y: DEEP - 4, width: MAP_SIZE - DEEP + 4, height: MAP_SIZE - DEEP + 4 });
   areas.push({ name: 'town', type: 'town', x: SIZE / 2 - TOWN_RADIUS, y: SIZE / 2 - TOWN_RADIUS, width: 2 * TOWN_RADIUS + 1, height: 2 * TOWN_RADIUS + 1 });
 
+  areas.push(...CRYPT_LOCKS.map(({ name, x, y }) => ({ name, type: 'lock', x: DEEP + x, y: DEEP + y, width: 1, height: 1 })));
   areas.push(...HERB_PLACES.map((place) => ({ type: 'herbs', ...place })));
   areas.push(...DOGS.map((dog) => ({ type: 'monsters', ...dog })));
 

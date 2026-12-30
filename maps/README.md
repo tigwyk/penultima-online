@@ -26,7 +26,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 | `things` | Trees, rocks, furniture, and tall wheat, which does not block. |
 | `walls-front` | Walls on the south and east edges, and their corner. |
 | `roof-1`, `roof-2`, `roof-3` | Rings of roof, from the eaves up. |
-| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region`, `stairs` or `town`. |
+| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region`, `stairs`, `lock` or `town`. |
 
 - A picture's ending, `_N`, `_E`, `_S` or `_W`, is the edge a wall stands on. North is the upper right of the screen, east the lower right. For the corner `Wall D10`, `_N` covers north and east, `_E` south and east, `_S` south and west, `_W` north and west.
 - The straight walls of the dungeon pack are named differently: what stands on the north edge ends in `_W`, on the east in `_S`, on the south in `_E` and on the west in `_N`. Go by the property `walls`.
@@ -38,6 +38,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 - An area of class `hunting-ground` is where wolves roam while they are hungry. Its object properties `wolf` and `deer` name the `monsters` area those wolves live in, and that of the deer they live off. It covers all of the wolves' own area.
 - An area of class `region` has the name that players read when they enter it. Where several overlap, the last one counts.
 - Two areas of class `stairs` with the same name lead to each other. Each covers one tile, and whoever steps on it stands beside the other. Only players take stairs, not monsters.
+- An area of class `lock` covers one chest and is named after its lock, `strong` or `masterly` (`src/shared/locks.ts`). Only a lockpick opens that chest.
 - A tile with a property `breaks` (`barrel`, `crate`, `pot`, `hay` or `chest`) can be smashed, except in an area of class `town`. A `chest` is opened instead, and is full again after 30 minutes. Rocks and trees break by themselves when they are empty.
 - Fences, hedges and palisades are walls too: they stop steps, sight and arrows. Keep them out of the areas of animals, whose flight they would end.
 - `Torch2` (class `torch`) and `FirePlace` (class `campfire`) get a flame and light in the game. Trees get their shadows there, so do not draw any.

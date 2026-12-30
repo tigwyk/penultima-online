@@ -78,6 +78,8 @@ export type ClientMessage =
   | { type: 'drink'; id: number }
   /** Puts a potion of poison directly in the backpack on a blade in the backpack or in hand. */
   | { type: 'envenom'; id: number; weapon: number }
+  /** Tries lockpicks, again and again, on a practice lock in the backpack or on the locked chest at a tile. */
+  | ({ type: 'pick'; id: number } & ({ lock: number } | Point))
   /** Whether a ghost lets the one who asked bring it back. */
   | { type: 'answer'; yes: boolean }
   /** Asks the healer for life. */
@@ -132,7 +134,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead'
   | 'vendorsFull' | 'occupied' | 'stocked' | 'vendors' | 'filled' | 'vendorFull' | 'sold' | 'repriced' | 'idle'
   | 'novice' | 'cloth'
-  | 'empty' | 'hunted'
+  | 'empty' | 'hunted' | 'padlocked'
   | 'spellbook' | 'noHerbs' | 'mana' | 'unlearned' | 'casting' | 'unseen' | 'inhuman' | 'lifeless'
   | 'unpoisoned' | 'immune' | 'useless' | 'sated' | 'blunt' | 'coated'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
@@ -143,7 +145,8 @@ export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crow
 
 /** Why work did not begin or did not go on. */
 export type Hindrance = 'tool' | 'needed' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'
-  | 'unrepairable' | 'spent' | 'whole' | 'unrecyclable' | 'takeoff' | 'locked' | 'craft' | 'beyond';
+  | 'unrepairable' | 'spent' | 'whole' | 'unrecyclable' | 'takeoff' | 'locked' | 'craft' | 'beyond' | 'nolock'
+  | 'emptied' | 'hunted' | 'tooHard' | 'hurt';
 
 /** One side of a trade. */
 export interface TradeSide {
@@ -250,6 +253,8 @@ export type ServerMessage =
   | { type: 'repaired'; kind: ItemKind; success: boolean }
   /** The receiver recycled this, which always works. */
   | { type: 'recycled'; kind: ItemKind; material?: Material }
+  /** How the receiver's attempt at a lock ended. `left` is how many lockpicks remain, if one broke. */
+  | { type: 'picked'; success: boolean; left?: number }
   /** An item of the receiver is nearly worn out, or was destroyed. */
   | { type: 'wear'; kind: ItemKind; broken: boolean }
   /** The receiver bought or sold this for so much gold in all. */
@@ -453,6 +458,12 @@ export function parseClientMessage(text: string): ClientMessage | null {
   if (message.type === 'envenom') {
     const { id, weapon } = message;
     return isWhole(id, 1, MAX_ID) && isWhole(weapon, 1, MAX_ID) ? { type: 'envenom', id, weapon } : null;
+  }
+  if (message.type === 'pick') {
+    const { id, lock, x, y } = message;
+    if (!isWhole(id, 1, MAX_ID)) return null;
+    if (lock === undefined) return isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID) ? { type: 'pick', id, x, y } : null;
+    return isWhole(lock, 1, MAX_ID) ? { type: 'pick', id, lock } : null;
   }
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
   if (message.type === 'healer' || message.type === 'forester') return { type: message.type };

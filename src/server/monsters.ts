@@ -1,5 +1,6 @@
 import type { ItemKind } from '../shared/items.ts';
 import type { Material } from '../shared/materials.ts';
+import { CHEST_LOCKS, type ChestLock } from '../shared/locks.ts';
 import { MONSTERS, kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
 import type { Direction, Point, Position } from '../shared/tiles.ts';
 import { contains, sightOf, tilesIn, type Ground, type Rect, type SpawnArea } from '../shared/world-map.ts';
@@ -470,11 +471,12 @@ export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
   return loot;
 }
 
-/** What is in a chest of a dungeon. */
-export function chestLoot(random: () => number): Loot[] {
+/** What is in a chest of a dungeon. A lock guards more gold. */
+export function chestLoot(random: () => number, lock?: ChestLock | null): Loot[] {
   const between = (least: number, most: number) => least + Math.floor(random() * (most - least + 1));
   const [kind, material, least, most] = ([['ingot', 'silver', 6, 10], ['ingot', 'steelstone', 4, 8], ['log', 'yew', 6, 10]] as const)[between(0, 2)]!;
-  return [{ kind, material, amount: between(least, most) }, { kind: 'gold', amount: between(20, 40) }];
+  const [few, many] = lock ? CHEST_LOCKS[lock].gold : [20, 40];
+  return [{ kind, material, amount: between(least, most) }, { kind: 'gold', amount: between(few, many) }];
 }
 
 /** The open tiles of an area that belong together, without pockets that nothing could leave. */

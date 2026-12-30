@@ -4,6 +4,7 @@ import { DOORS, HOUSE_DESIGNS, areaOf, doorstepOf, piecesOf, type House, type La
 import type { WorldMap } from '../shared/world-map.ts';
 import { addFire, isFire } from './atmosphere.ts';
 import { ANCHOR, ATLAS } from './tile-atlas.ts';
+import { drawItem } from './item-art.ts';
 import { addRemains, effectOf, hasWrecks, playWreck } from './wrecks.ts';
 
 /** Tiles along each side of a chunk. */
@@ -23,6 +24,8 @@ const SHADOW_ALPHA = 0.22;
 /** What is left of a tree. */
 const STUMP = 'Tree A4_S';
 const OPEN_CHEST = 'Object A92_E';
+/** Where the padlock hangs on a closed chest, from the middle of its tile, in pixels of the map. */
+const PADLOCK = { x: -4.5, y: -4, scale: 0.5 };
 /** What is broken, when there is no picture of its remains. */
 const BROKEN_ALPHA = 0.35;
 /** Not all of a house comes down in the same moment. */
@@ -177,6 +180,12 @@ export class MapView {
     return this.scene.add.image(at.x, at.y, ATLAS, id).setDisplayOrigin(ANCHOR.x, ANCHOR.y).setScale(ART_SCALE);
   }
 
+  private addPadlock(at: Point): Phaser.GameObjects.Image {
+    const key = 'item-practicelock-plain'; // as for items on the ground
+    if (!this.scene.textures.exists(key)) this.scene.textures.addCanvas(key, drawItem({ kind: 'practicelock' }));
+    return this.scene.add.image(at.x + PADLOCK.x, at.y + PADLOCK.y, key).setScale(PADLOCK.scale);
+  }
+
   private erase(index: number, chunk: Chunk): void {
     for (const image of chunk.images) image.destroy();
     this.chunks.delete(index);
@@ -231,6 +240,7 @@ export class MapView {
             .setDisplayOrigin(ANCHOR.x, ANCHOR.y)
             .setScale(ART_SCALE).setAlpha(broken ? BROKEN_ALPHA : 1);
           chunk.images.push(image);
+          if (name === 'things' && !broken && this.land.lockAt({ x, y })) chunk.images.push(this.addPadlock(at).setDepth(depthOf(name, at.y) + 0.1));
           if (name === 'ground' || name === 'detail') {
             this.flat.add(image.setDepth(at.y + (name === 'detail' ? OVER_GROUND : 0)));
             continue;

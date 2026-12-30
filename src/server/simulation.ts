@@ -12,6 +12,7 @@ import {
   BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
   type Destination, type ItemKind, type ItemView, type Offer, type Place, type Repairs, type Worn,
 } from '../shared/items.ts';
+import { CHEST_LOCKS, CHEST_PICK_MS, PRACTICE, PRACTICE_BREAKS } from '../shared/locks.ts';
 import { looksFrom, randomLooks, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, kindOfMonster, strideOf } from '../shared/monsters.ts';
@@ -158,7 +159,11 @@ type Job = { target: Point } & (
   /** Itself, or with the contract of this id. */
   | { type: 'repair'; item: number; contract?: number }
   | { type: 'craft'; kind: Craftable; material?: Material }
+  /** With a lockpick: on this practice lock, where one stands, or else on the chest at the tile. */
+  | { type: 'pick'; item: number; lock?: number }
 );
+
+const isChestJob = (job: Job): boolean => job.type === 'pick' && job.lock === undefined;
 
 type VendorCommand = ClientMessage & { type: 'hire' | 'let' | 'rent' | 'notice' | 'collectRent' | 'dress' | 'dismiss' | 'stock' | 'unstock' | 'leaveGold' | 'collectGold' | 'purchase' };
 type TradeCommand = ClientMessage & { type: 'trade' | 'offer' | 'accept' | 'cancel' };
@@ -194,7 +199,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -1238,7 +1243,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1445,23 +1450,35 @@ export class Simulation {
   private smash(character: Character, target: Point): Refusal | null {
     const kind = this.map.breakableAt(target);
     if (!kind) return 'gone';
-    if (kind === 'chest') return this.openChest(character, target);
+    if (kind === 'chest') {
+      const reason = this.whyNotOpen(character, target);
+      if (this.map.lockAt(target) && (!reason || reason === 'hunted')) return 'padlocked';
+      if (!reason) this.openChest(character, target);
+      return reason;
+    }
     if (this.broken.has(placeOf(target))) return 'gone';
     if (!canWorkOn(this.map, character.tile, target)) return 'far';
     this.handle(character, target, WRECK_MS);
     return null;
   }
 
-  /** Gives what is in it to whoever stands beside it and is not hunted. */
-  private openChest(character: Character, target: Point): Refusal | null {
+  /** Only someone beside it whom nothing hunts can open a chest. */
+  private whyNotOpen(character: Character, target: Point): 'empty' | 'far' | 'hunted' | null {
     if (this.broken.has(placeOf(target))) return 'empty';
     if (!canWorkOn(this.map, character.tile, target) || distance(character.tile, target) > 1) return 'far';
     if ([...this.monsters.present.values()].some((monster) => monster.target === character)) return 'hunted';
+    return null;
+  }
+
+  /** Gives what is in it to whoever opened it. */
+  private openChest(character: Character, target: Point): void {
     this.handle(character, target, CHEST_MS);
-    const contents = chestLoot(this.random);
+    for (const other of this.present.values()) {
+      if (other.work && isChestJob(other.work.job) && isDeepStrictEqual(other.work.job.target, target)) this.rest(other, { reason: 'emptied' });
+    }
+    const contents = chestLoot(this.random, this.map.lockAt(target));
     for (const { kind, amount, material } of contents) this.give(character, kind, amount, { material }, { who: character.id, reason: 'loot' });
     this.send(character, { type: 'chest', contents });
-    return null;
   }
 
   /** Turns to something and leaves it broken or empty for a while. */
@@ -1510,6 +1527,10 @@ export class Simulation {
         else if (command.type === 'open') this.openBag(character, command.id);
         else if (command.type === 'close') this.closeBag(character, command.id);
         else if (command.type === 'work') this.beginWork(character, command.job);
+        else if (command.type === 'pick') {
+          const { x, y } = 'lock' in command ? character.tile : command;
+          this.beginWork(character, { type: 'pick', item: command.id, ...('lock' in command && { lock: command.lock }), target: { x, y } });
+        }
         else if (command.type === 'buy' || command.type === 'sell' || command.type === 'learn') {
           const reason = command.type === 'buy' ? this.purchase(character, command)
             : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
@@ -1800,6 +1821,7 @@ export class Simulation {
     if (struck) this.wearDown(character, struck, 1);
     this.endHealing(character, 'hurt');
     this.endCasting(character, 'hurt');
+    if (character.work && isChestJob(character.work.job)) this.rest(character, { reason: 'hurt' });
     this.setHealth(character, character.health - damage);
     if (character.health === 0) this.die(character);
   }
@@ -2123,7 +2145,7 @@ export class Simulation {
     this.setTarget(character, null);
     this.endHealing(character, 'left');
     const { target } = job;
-    const duration = job.type === 'use' ? GATHER_MS : CRAFT_MS;
+    const duration = isChestJob(job) ? CHEST_PICK_MS : job.type === 'use' || job.type === 'pick' ? GATHER_MS : CRAFT_MS;
     const tool = this.toolOf(character, job);
     character.work = { job, due: Math.max(this.now, character.busyUntil) + duration, ...(tool && { tool: seenOf(tool) }) };
     const { x, y } = character.tile;
@@ -2140,6 +2162,18 @@ export class Simulation {
     const item = this.items.get(job.item);
     if (!item || !this.carries(character, item)) return 'tool';
     if (this.isLocked(character, item)) return 'locked';
+    if (job.type === 'pick') {
+      if (item.kind !== 'lockpick') return 'tool';
+      if (job.lock === undefined) {
+        const kind = this.map.lockAt(target);
+        if (!kind) return 'nolock';
+        const reason = this.whyNotOpen(character, target);
+        return reason === 'empty' ? 'emptied' : reason ?? (character.skills.lockpicking < CHEST_LOCKS[kind].task.from * 10 ? 'tooHard' : null);
+      }
+      const lock = this.items.get(job.lock);
+      if (!lock || !this.carries(character, lock)) return 'tool';
+      return this.isLocked(character, lock) ? 'locked' : lock.kind === 'practicelock' ? null : 'nolock';
+    }
     if (job.type === 'repair') {
       if (!isCraftable(item.kind)) return 'unrepairable';
       const { material, amount } = repairCost(item.kind);
@@ -2199,6 +2233,7 @@ export class Simulation {
   /** What someone who can do this job does it with. */
   private toolOf(character: Character, job: Job): Item | undefined {
     if (job.type === 'craft') return this.toolFor(character, job.kind);
+    if (job.type === 'pick') return undefined;
     const item = this.items.get(job.item)!;
     if (job.type === 'use') return useOf(item)!.at === 'forge' ? undefined : item;
     if (job.type === 'repair' && job.contract !== undefined) return undefined;
@@ -2206,7 +2241,7 @@ export class Simulation {
   }
 
   private explain(job: Job, reason: Hindrance): { reason: Hindrance; tool?: ItemKind } {
-    if (reason !== 'needed' || job.type === 'use') return { reason };
+    if (reason !== 'needed' || job.type === 'use' || job.type === 'pick') return { reason };
     const kind = job.type === 'craft' ? job.kind : this.items.get(job.item)!.kind as Craftable;
     return { reason, tool: recipeOf(kind).tool };
   }
@@ -2228,6 +2263,13 @@ export class Simulation {
     } else if (job.type === 'recycle') {
       this.takeApart(character, this.items.get(job.item)!);
       this.rest(character);
+    } else if (job.type === 'pick') {
+      const pick = this.items.get(job.item)!;
+      work.due += isChestJob(job) ? CHEST_PICK_MS : GATHER_MS;
+      if (job.lock === undefined) this.pickChest(character, pick, job.target);
+      else this.practise(character, pick, this.items.get(job.lock)!);
+      // That the last lockpick or the lock broke, or the chest opened, has been reported already.
+      if (character.work && this.whyNotWork(character, job)) this.rest(character);
     } else {
       work.due += GATHER_MS;
       const { at } = useOf(this.items.get(job.item)!)!;
@@ -2239,6 +2281,27 @@ export class Simulation {
         if (after) this.rest(character, this.explain(job, after));
       }
     }
+  }
+
+  /** One attempt at a practice lock, which gives nothing but skill. */
+  private practise(character: Character, pick: Item, lock: Item): void {
+    const success = this.useSkill(character.id, 'lockpicking', PRACTICE);
+    if (!success && this.random() < PRACTICE_BREAKS) this.breakPick(character, pick);
+    else this.send(character, { type: 'picked', success });
+    this.wearDown(character, lock, 1);
+  }
+
+  /** One attempt at a locked chest. */
+  private pickChest(character: Character, pick: Item, target: Point): void {
+    if (this.useSkill(character.id, 'lockpicking', CHEST_LOCKS[this.map.lockAt(target)!].task)) this.openChest(character, target);
+    else this.breakPick(character, pick);
+  }
+
+  private breakPick(character: Character, pick: Item): void {
+    const left = pick.amount - 1;
+    this.items.take(pick, 1, this.time);
+    this.sendLoad(character);
+    this.send(character, { type: 'picked', success: false, left });
   }
 
   /** One attempt at getting something out of a rock or tree, or out of the item itself. */

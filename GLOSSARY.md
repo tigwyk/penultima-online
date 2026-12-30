@@ -246,6 +246,22 @@ _Avoid_: Damage over time, debuff, toxin
 The poison on a blade for one hit. A potion of poison gives a dagger or rapier five.
 _Avoid_: Charge, stack
 
+**Lockpicking**:
+The skill of opening locks with a lockpick. It opens nothing that belongs to a player.
+_Avoid_: Thieving, burglary, lock (alone, because of Skill Lock)
+
+**Lockpick**:
+What a tinker makes for opening locks. It can break when an attempt fails.
+_Avoid_: Key, pick (which could be a pickaxe)
+
+**Locked Chest**:
+A chest that only a lockpick opens, with more gold in it than others. It locks again when it fills.
+_Avoid_: Strongbox, safe
+
+**Practice Lock**:
+A lock to carry along and open again and again, to learn Lockpicking. There is nothing in it.
+_Avoid_: Training dummy, padlock
+
 ## Crime
 
 **Innocent**:

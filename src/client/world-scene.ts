@@ -48,6 +48,7 @@ const PERSON: Figure = { frame: 128, feet: { x: 64, y: 83 }, up: 48, side: 14 };
 const ANIMALS: Partial<Record<Look, Figure>> = {
   chicken: { frame: 64, feet: { x: 32, y: 41 }, up: 14, side: 11 },
   sheep: { frame: 64, feet: { x: 32, y: 41 }, up: 18, side: 14 },
+  cow: { frame: 74, feet: { x: 37, y: 48 }, up: 24, side: 21 },
   deer: { frame: 96, feet: { x: 48, y: 60 }, up: 34, side: 20 },
   boar: { frame: 84, feet: { x: 42, y: 54 }, up: 20, side: 17 },
   wolf: { frame: 64, feet: { x: 32, y: 41 }, up: 20, side: 18 },
@@ -61,6 +62,7 @@ const SHEETS = {
   knight: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   chicken: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   sheep: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
+  cow: { idle: 'Idle', walk: 'Walk', run: 'Run', die: 'Die' },
   deer: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   boar: { idle: 'Idle', walk: 'Run', strike: 'Attack1', die: 'Die' },
   wolf: { idle: 'Idle', walk: 'Run', strike: 'Attack1', die: 'Die' },

@@ -21,6 +21,7 @@ import { MOVE_MANA, MOVE_REST_MS, REND, damageOfMove, kindOfMove, type Move } fr
 import { DOSES, DRINK_MS, POISON, healthFor, isPotion, kindOfPotion, takesPoison } from '../shared/potions.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
 import { attempt, learn, lesson, maxHealth, maxMana, noLocks, noSkills, successChance, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { addedBy } from '../shared/properties.ts';
 import { kindOfSet, wornSet } from '../shared/sets.ts';
 import { SPELL_RANGE, damageOfSpell, healingOf, isForPeople, kindOfSpell, manaMs, wearsMetal, type Spell } from '../shared/spells.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
@@ -309,6 +310,8 @@ export interface Character extends Sheet {
   mana: number;
   /** When the next point of mana returns. */
   manaAt: number;
+  /** What the things it wears add to its most health and mana. */
+  added: { health: number; mana: number };
   /** What it fights. */
   target: Monster | null;
   /** The earliest moment of its next swing or shot, whatever happens until then. */
@@ -1175,6 +1178,7 @@ export class Simulation {
     this.present.set(character.id, character);
     this.grid.add(character);
     this.send(character, { type: 'welcome', ...describe(character), worn: this.wornOn(character) });
+    this.refit(character);
     this.updateKnown(character);
     this.introduce(character);
     return character.id;
@@ -1420,7 +1424,7 @@ export class Simulation {
       this.send(character, { type: 'learned', what, value });
       if (what === 'intelligence') this.setMana(character, character.mana); // the most it can have changed
       if (what !== 'strength') continue;
-      character.health = Math.min(character.health, maxHealth(character.attributes)); // it may have fallen
+      character.health = Math.min(character.health, mostHealth(character)); // it may have fallen
       this.sendLoad(character);
       this.tellHealth(character);
     }
@@ -1482,6 +1486,7 @@ export class Simulation {
       const character = this.present.get(id);
       if (!character) continue;
       if (character.readied && !this.wornBy(character).some((item) => item.id === character.readied)) this.unready(character);
+      this.refit(character);
       const message: ServerMessage = { type: 'worn', id, worn: this.wornOn(character) };
       for (const other of [character, ...character.known]) this.send(other, message);
     }
@@ -1537,7 +1542,7 @@ export class Simulation {
     this.handle(character, target, CHEST_MS);
     this.interruptPickers(target, 'emptied');
     const contents = chestLoot(this.random, this.map.lockAt(target));
-    for (const { kind, amount, material } of contents) this.give(character, kind, amount, { material }, { who: character.id, reason: 'loot' });
+    for (const { kind, amount, material, properties } of contents) this.give(character, kind, amount, { material, properties }, { who: character.id, reason: 'loot' });
     this.send(character, { type: 'chest', contents });
   }
 
@@ -1569,7 +1574,7 @@ export class Simulation {
     this.items.take(this.items.get(map)!, 1, this.time);
     this.interruptPickers({ x, y }, 'opened');
     const contents = treasureLoot(kind, this.random);
-    for (const { kind, amount, material } of contents) this.give(digger, kind, amount, { material }, { who: digger.id, reason: 'loot' });
+    for (const { kind, amount, material, properties } of contents) this.give(digger, kind, amount, { material, properties }, { who: digger.id, reason: 'loot' });
     this.send(digger, { type: 'chest', contents });
     if (character !== digger) this.send(character, { type: 'chest', contents, to: digger.name });
   }
@@ -1824,7 +1829,7 @@ export class Simulation {
     if (!target || !this.isDue(fighter.swingAt) || target.health === 0 || (!isMonster(fighter) && fighter.casting)) return;
     const stance = this.stanceOf(fighter, target);
     const { weapon } = stance;
-    const pace = swingMs(weapon, stance.dexterity, stance.item?.material ?? undefined) * (1 - (stance.haste ?? 0));
+    const pace = swingMs(weapon, stance.dexterity, stance.item?.material ?? undefined, stance.item?.properties) * (1 - (stance.haste ?? 0));
     const due = Math.max(fighter.swingAt, fighter.swungAt + pace);
     if (!this.isDue(due)) return;
     const shot = weapon.range > 1;
@@ -1851,7 +1856,7 @@ export class Simulation {
     const asked = !isMonster(fighter) && stance.item && fighter.readied === stance.item.id ? weapon.move : undefined;
     const hindrance = asked ? this.whyNoMove(fighter as Character, asked, target as Monster) : null;
     const move = hindrance ? undefined : asked;
-    const hit = Boolean(move && kindOfMove(move).sure) || this.random() < hitChance(stance.skill, other.skill);
+    const hit = Boolean(move && kindOfMove(move).sure) || this.random() < hitChance(stance.skill, other.skill, stance.item?.properties);
     const shield = isMonster(target) ? undefined : this.wornBy(target).find(({ kind }) => SHIELDS[kind]);
     const blocked = hit && shield !== undefined && this.random() < blockChance(shield, (target as Character).skills.parrying);
     const blow = () => damageOf(weapon, stance, other.armour, this.random());
@@ -1930,6 +1935,18 @@ export class Simulation {
     };
   }
 
+  /** Counts what the things it wears add to its health and mana, and takes what is then too much. */
+  private refit(character: Character): void {
+    const worn = this.wornBy(character);
+    const added = { health: addedBy(worn, 'health'), mana: addedBy(worn, 'mana') };
+    if (isDeepStrictEqual(added, character.added)) return;
+    const wasFull = character.mana >= mostMana(character);
+    character.added = added;
+    this.setHealth(character, character.health);
+    this.setMana(character, character.mana);
+    if (wasFull) character.manaAt = this.now + this.manaPace(character); // or the first point more would come at once
+  }
+
   private wornBy(character: Character): Item[] {
     return [...this.items.ownedBy(character.id)].filter(({ place }) => place.in === 'worn');
   }
@@ -1997,10 +2014,11 @@ export class Simulation {
       owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
     }, { in: 'ground', ...monster.tile }, this.time);
     if (monster.place.isGuarded) return;
-    for (const { kind, amount, left, material } of lootOf(monster.kind, this.random)) {
+    for (const { kind, amount, left, material, properties } of lootOf(monster.kind, this.random)) {
       const item = this.items.create(
-        kind, amount, this.spotIn({ in: 'bag', bag: corpse.id }), this.time, { material }, { who: heir.id, reason: 'loot' },
+        kind, amount, this.spotIn({ in: 'bag', bag: corpse.id }), this.time, { material, properties }, { who: heir.id, reason: 'loot' },
       );
+      if (properties) this.send(heir, { type: 'found', on: monster.kind, kind, properties });
       if (left) this.items.setDurability(item, left, item.maximum!);
     }
   }
@@ -2017,7 +2035,7 @@ export class Simulation {
   }
 
   private setHealth(character: Character, health: number): void {
-    const most = maxHealth(character.attributes);
+    const most = mostHealth(character);
     if (character.health >= most) character.regainAt = this.now + REGAIN_MS;
     character.health = Math.max(0, Math.min(most, health));
     this.changed.add(character);
@@ -2028,7 +2046,7 @@ export class Simulation {
     if (character.health === 0 || !this.isDue(character.regainAt)) return;
     character.regainAt = this.now + REGAIN_MS;
     if (this.poisoned.has(character)) return;
-    if (character.health < maxHealth(character.attributes)) this.setHealth(character, character.health + 1);
+    if (character.health < mostHealth(character)) this.setHealth(character, character.health + 1);
   }
 
   /** How long the next point of mana takes. */
@@ -2037,7 +2055,7 @@ export class Simulation {
   }
 
   private setMana(character: Character, mana: number): void {
-    const maximum = maxMana(character.attributes);
+    const maximum = mostMana(character);
     if (character.mana >= maximum) character.manaAt = this.now + this.manaPace(character);
     character.mana = Math.min(maximum, mana);
     this.changed.add(character);
@@ -2046,7 +2064,7 @@ export class Simulation {
 
   /** Each point that returns may raise Meditation. */
   private meditate(character: Character): void {
-    if (character.health === 0 || character.mana >= maxMana(character.attributes) || !this.isDue(character.manaAt)) return;
+    if (character.health === 0 || character.mana >= mostMana(character) || !this.isDue(character.manaAt)) return;
     character.manaAt = this.now + this.manaPace(character);
     this.setMana(character, character.mana + 1);
     if (!wearsMetal(this.wornBy(character))) this.tellLearned(character, learn(character, 'meditation', this.random));
@@ -2079,7 +2097,7 @@ export class Simulation {
     if (character.skills.magery < task.from * 10) return 'unlearned';
     if (character.mana < mana) return 'mana';
     if (herbs.some((herb) => this.stacksOf(character, herb).length === 0)) return 'noHerbs';
-    if (cures ? !this.poisoned.has(target) : !isMonster(target) && target.health >= maxHealth(target.attributes)) return cures ? 'unpoisoned' : 'healthy';
+    if (cures ? !this.poisoned.has(target) : !isMonster(target) && target.health >= mostHealth(target)) return cures ? 'unpoisoned' : 'healthy';
     if (poisons && isMonster(target) && kindOfMonster(target.kind).immune) return 'immune';
     return (isMonster(target) && target.goingHome) || !this.isInRange(character, target, SPELL_RANGE) ? 'unseen' : null;
   }
@@ -2108,7 +2126,7 @@ export class Simulation {
     const hits = works && (isForPeople(spell) || harms?.sure || this.random() < hitChance(magery, other.skill));
     const amount = !hits || !(harms || heals) ? 0 : harms
       ? Math.min(target.health, damageOfSpell(spell, { intelligence, magery }, other.armour, distance(character.tile, target.tile), this.random()))
-      : Math.min(maxHealth((target as Character).attributes) - target.health, healthFor(healingOf(spell, magery, this.random()), this.poisoned.has(target)));
+      : Math.min(mostHealth(target as Character) - target.health, healthFor(healingOf(spell, magery, this.random()), this.poisoned.has(target)));
     this.tellWitnesses([character, target], {
       type: 'spell', id: character.id, spell, target: target.id, direction: character.direction, result: !works ? 'fails' : hits ? 'works' : 'misses', amount,
     });
@@ -2138,7 +2156,7 @@ export class Simulation {
   private tellHealth(who: Fighter): void {
     const { id, health } = who;
     if (!isMonster(who)) {
-      this.send(who, { type: 'health', id, health, maximum: maxHealth(who.attributes) });
+      this.send(who, { type: 'health', id, health, maximum: mostHealth(who) });
       return;
     }
     const maximum = MONSTERS[who.kind].health;
@@ -2180,7 +2198,7 @@ export class Simulation {
   }
 
   private resurrect(character: Character, share: number): void {
-    this.setHealth(character, Math.ceil(maxHealth(character.attributes) * share));
+    this.setHealth(character, Math.ceil(mostHealth(character) * share));
     character.regainAt = this.now + REGAIN_MS;
     character.manaAt = this.now + this.manaPace(character);
     this.tellGhost(character);
@@ -2219,7 +2237,7 @@ export class Simulation {
       : patient.healer ? 'tended'
       : this.stacksOf(character, 'bandage').length === 0 ? 'bandage'
       : patient.health === 0 ? (character.skills.healing < RESURRECT_TASK.from * 10 ? 'unskilled' : null)
-      : patient.health >= maxHealth(patient.attributes) && !(this.poisoned.has(patient) && character.skills.healing >= CURE_TASK.from * 10) ? 'healthy' : null;
+      : patient.health >= mostHealth(patient) && !(this.poisoned.has(patient) && character.skills.healing >= CURE_TASK.from * 10) ? 'healthy' : null;
     if (reason) {
       this.refuse(character, reason);
       return;
@@ -2263,8 +2281,8 @@ export class Simulation {
       this.endHealing(character);
       const { skills } = character;
       const poisoned = this.poisoned.has(patient);
-      const amount = ghost ? Math.ceil(maxHealth(patient.attributes) * RETURN_HEALTH.bandage)
-        : Math.min(maxHealth(patient.attributes) - patient.health, healthFor(healed(skills.healing, this.random()), poisoned));
+      const amount = ghost ? Math.ceil(mostHealth(patient) * RETURN_HEALTH.bandage)
+        : Math.min(mostHealth(patient) - patient.health, healthFor(healed(skills.healing, this.random()), poisoned));
       const success = this.useSkill(character.id, 'healing', ghost ? RESURRECT_TASK : HEAL_TASK);
       const cured = success && poisoned && this.useSkill(character.id, 'healing', CURE_TASK);
       const message: ServerMessage = { type: 'healed', id: character.id, patient: patient.id, amount: success ? amount : 0, ...(cured && { cured }) };
@@ -2284,7 +2302,7 @@ export class Simulation {
     const { kind } = potion;
     const { health, mana, cures } = kindOfPotion(kind);
     const poisoned = this.poisoned.has(character);
-    const lacking = health ? maxHealth(character.attributes) - character.health : mana ? maxMana(character.attributes) - character.mana : 0;
+    const lacking = health ? mostHealth(character) - character.health : mana ? mostMana(character) - character.mana : 0;
     if (cures ? !poisoned : lacking <= 0) return this.refuse(character, 'useless');
     if (!this.isDue(character.drinkAt)) return this.refuse(character, 'sated', Math.ceil((character.drinkAt - this.now) / 1_000));
     character.drinkAt = this.now + DRINK_MS;
@@ -2981,9 +2999,9 @@ export class Simulation {
     const counts = new Map<string, NonNullable<Offer['inside']>[number]>();
     const count = (from: Item) => {
       for (const item of this.items.inBag(from.id)) {
-        const { kind, material, amount } = item;
-        const key = `${kind} ${material}`;
-        counts.set(key, { kind, material, amount: (counts.get(key)?.amount ?? 0) + amount });
+        const { kind, material, properties, amount } = item;
+        const key = `${kind} ${material} ${JSON.stringify(properties)}`;
+        counts.set(key, { kind, material, properties, amount: (counts.get(key)?.amount ?? 0) + amount });
         count(item);
       }
     };
@@ -3312,7 +3330,7 @@ export class Simulation {
     this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } });
     this.sendLoad(character);
     this.tellHealth(character);
-    this.send(character, { type: 'mana', mana: character.mana, maximum: maxMana(attributes) });
+    this.send(character, { type: 'mana', mana: character.mana, maximum: mostMana(character) });
     if (this.poisoned.has(character)) this.send(character, { type: 'poisoned', id: character.id, poisoned: true });
     if (character.moveAt > this.now) this.tellReady(character);
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
@@ -3502,8 +3520,17 @@ function atRest() {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
     open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, readied: null, moveAt: 0, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
-    healing: null, healer: null, casting: null, manaAt: 0, title: null, muted: new Set<number>(),
+    healing: null, healer: null, casting: null, manaAt: 0, added: { health: 0, mana: 0 }, title: null, muted: new Set<number>(),
   };
+}
+
+/** With what the things it wears add. */
+function mostHealth({ attributes, added }: Character): number {
+  return maxHealth(attributes) + added.health;
+}
+
+function mostMana({ attributes, added }: Character): number {
+  return maxMana(attributes) + added.mana;
 }
 
 function looksOf({ looks, tint }: Character): Looks {

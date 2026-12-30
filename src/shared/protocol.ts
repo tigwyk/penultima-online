@@ -9,6 +9,7 @@ import {
   ACCESS, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
 } from './items.ts';
 import type { Potion } from './potions.ts';
+import type { Properties } from './properties.ts';
 import { isWare, type Ware } from './shop.ts';
 import { isSpell, type Spell } from './spells.ts';
 import { ATTRIBUTES, LESSON_MOST, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
@@ -180,7 +181,9 @@ export type ServerMessage =
   | { type: 'houses'; houses: HouseView[] }
   | { type: 'houseGone'; id: number; collapsed?: true }
   /** The receiver opened a chest, and has all this now or at its feet. */
-  | { type: 'chest'; contents: Pick<ItemView, 'kind' | 'amount' | 'material'>[]; to?: string }
+  | { type: 'chest'; contents: Pick<ItemView, 'kind' | 'amount' | 'material' | 'properties'>[]; to?: string }
+  /** A monster that the receiver may search carried this magic item. */
+  | { type: 'found'; on: MonsterKind; kind: ItemKind; properties: Properties }
   /** The receiver was in a house where it may no longer be, and now stands before the door. */
   | { type: 'putOut' }
   /** Monsters have negative ids, so they never equal those of characters. */

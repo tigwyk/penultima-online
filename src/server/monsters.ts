@@ -1,8 +1,9 @@
-import type { ItemKind } from '../shared/items.ts';
+import { ITEM_KINDS, kindOf, type ItemKind } from '../shared/items.ts';
 import type { Material } from '../shared/materials.ts';
 import { TREASURES, type TreasureMap } from '../shared/charts.ts';
 import { CHEST_LOCKS, type ChestLock } from '../shared/locks.ts';
 import { MONSTERS, kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
+import { MAX_STEP, PROPERTIES, type Properties, type Property } from '../shared/properties.ts';
 import type { Direction, Point, Position } from '../shared/tiles.ts';
 import { contains, sightOf, tilesIn, type Ground, type Rect, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, type Terrain } from '../shared/world.ts';
@@ -453,6 +454,8 @@ export interface Loot {
   kind: ItemKind;
   amount: number;
   material?: Material;
+  /** Only on magic items. */
+  properties?: Properties;
   /** What is left of its durability, for something its bearer has used. */
   left?: number;
 }
@@ -472,6 +475,45 @@ const SPOILS: Partial<Record<MonsterKind, { kind: ItemKind; least: number; most:
 /** What a skeleton alchemist may have finished. */
 const BREWS = ['curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const;
 
+/** How likely a magic item is there, and the least and the highest step of its properties. */
+const FINDS = {
+  skeleton: { chance: 0.01, steps: [1, 2] },
+  alchemist: { chance: 0.03, steps: [1, 3] },
+  knight: { chance: 0.05, steps: [1, 4] },
+  chest: { chance: 0.05, steps: [1, 4] },
+  lockedChest: { chance: 0.15, steps: [1, 4] },
+  fadedmap: { chance: 1, steps: [1, 4] },
+  ancientmap: { chance: 1, steps: [3, MAX_STEP] },
+  lich: { chance: 1, steps: [3, MAX_STEP] },
+} as const;
+const SECOND_PROPERTY = 0.25;
+/** The chance that a step is followed by the next. */
+const NEXT_STEP = 0.5;
+/** Each is as likely as the others. Those in one group never come together. */
+const ON_WEAPONS: readonly (readonly Property[])[] = [['damage'], ['accuracy'], ['speed'], ['undead', 'animals'], ['durability']];
+const ON_ARMOUR: readonly (readonly Property[])[] = [['protection'], ['health'], ['mana'], ['durability']];
+const WORN = (Object.keys(ITEM_KINDS) as ItemKind[]).filter((kind) => kindOf({ kind }).slot);
+
+/** A magic item, or nothing: any weapon, or any piece of armour or shield. */
+export function magicFind(where: keyof typeof FINDS, random: () => number): Loot[] {
+  const { chance, steps: [least, highest] } = FINDS[where];
+  if (random() >= chance) return [];
+  const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
+  const armed = random() < 0.5;
+  const kind = pick(WORN.filter((one) => (kindOf({ kind: one }).slot === 'right') === armed));
+  const properties: Properties = {};
+  let groups = armed ? ON_WEAPONS : ON_ARMOUR;
+  do {
+    const group = pick(groups);
+    const property = pick(group);
+    let step: number = least;
+    while (step < highest && random() < NEXT_STEP) step++;
+    properties[property] = 'single' in PROPERTIES[property] ? 1 : step;
+    groups = groups.filter((other) => other !== group);
+  } while (Object.keys(properties).length < 2 && random() < SECOND_PROPERTY);
+  return [{ kind, amount: 1, properties }];
+}
+
 /** What a monster carried. */
 export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
   const between = (least: number, most: number) => least + Math.floor(random() * (most - least + 1));
@@ -484,7 +526,7 @@ export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
     if (random() < 0.3) loot.push({ kind: 'bandage', amount: between(2, 6) });
     if (random() < 0.3) loot.push({ kind: 'arrow', amount: between(3, 10) });
     if (random() < 0.01) loot.push({ kind: 'fadedmap', amount: 1 });
-    return loot;
+    return [...loot, ...magicFind(kind, random)];
   }
   if (kind === 'alchemist') {
     loot.push({ kind: 'gold', amount: between(15, 30) });
@@ -492,29 +534,29 @@ export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
     if (random() < 0.3) loot.push({ kind: 'nightshade', amount: between(2, 5) });
     if (random() < 0.15) loot.push({ kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 });
     if (random() < 0.04) loot.push({ kind: 'fadedmap', amount: 1 });
-    return loot;
+    return [...loot, ...magicFind(kind, random)];
   }
   if (kind === 'lich') {
     return [
       { kind: 'gold', amount: between(100, 200) }, { kind: 'ingot', amount: between(6, 10), material: 'steelstone' },
-      { kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 }, { kind: 'ancientmap', amount: 1 },
+      { kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 }, { kind: 'ancientmap', amount: 1 }, ...magicFind(kind, random),
     ];
   }
   loot.push({ kind: 'gold', amount: between(40, 80) }, { kind: 'ingot', amount: between(3, 8) });
   if (random() < 0.25) loot.push({ kind: 'sword', amount: 1, left: between(30, 90) });
   if (random() < 0.25) loot.push({ kind: 'shield', amount: 1, left: between(30, 90) });
   if (random() < 0.02) loot.push({ kind: 'ancientmap', amount: 1 });
-  return loot;
+  return [...loot, ...magicFind('knight', random)];
 }
 
 /** What is in a chest of a dungeon. A lock guards more gold. */
 export function chestLoot(random: () => number, lock?: ChestLock | null): Loot[] {
-  return chestOf(random, 1, lock ? CHEST_LOCKS[lock].gold : [20, 40]);
+  return [...chestOf(random, 1, lock ? CHEST_LOCKS[lock].gold : [20, 40]), ...magicFind(lock ? 'lockedChest' : 'chest', random)];
 }
 
 /** What is in the chest that a map led to. */
 export function treasureLoot(kind: TreasureMap, random: () => number): Loot[] {
-  return chestOf(random, TREASURES[kind].piles, TREASURES[kind].gold);
+  return [...chestOf(random, TREASURES[kind].piles, TREASURES[kind].gold), ...magicFind(kind, random)];
 }
 
 function chestOf(random: () => number, piles: number, [few, many]: readonly [number, number]): Loot[] {

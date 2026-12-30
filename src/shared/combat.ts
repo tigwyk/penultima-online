@@ -2,6 +2,7 @@ import { pieceOf } from './armour.ts';
 import { kindOf, type ItemKind } from './items.ts';
 import { propertiesOf, type Material } from './materials.ts';
 import { MOVES, MOVE_SKILL, effectOf, type Move } from './moves.ts';
+import { added, type Properties } from './properties.ts';
 import { MAX_SKILL, SKILLS, type Sheet, type Skill, type Task } from './skills.ts';
 
 export interface Weapon {
@@ -72,26 +73,27 @@ export const SHIELDS: Partial<Record<ItemKind, { least: number; most: number }>>
 export const EXCEPTIONAL = { damage: 0.15, protection: 0.1 };
 
 /** Only exceptional things name their maker. */
-export type Made = { kind: ItemKind; maker?: string | null; material?: Material };
+export type Made = { kind: ItemKind; maker?: string | null; material?: Material; properties?: Properties };
 
-/** What a weapon adds to its damage by being well made and of a good material, and by another skill that helps with it. */
-export function damageBonus({ kind, maker, material }: Made, undead: boolean, skills?: Sheet['skills']): number {
+/** What a weapon adds to its damage by being well made, of a good material or magic, and by another skill that helps with it. */
+export function damageBonus({ kind, maker, material, properties }: Made, undead: boolean, skills?: Sheet['skills']): number {
   const better = propertiesOf(material);
   const helped = WEAPONS[kind]?.helped;
   return (maker ? EXCEPTIONAL.damage : 0) + (better.damage ?? 0) + (undead ? better.undead ?? 0 : 0)
+    + added('damage', properties) + added(undead ? 'undead' : 'animals', properties)
     + (helped && skills ? helped.most * skills[helped.by] / MAX_SKILL : 0);
 }
 
 /** The share of the damage that a worn thing keeps off. They add up. */
-export function protectionOf({ kind, maker, material }: Made): number {
+export function protectionOf({ kind, maker, material, properties }: Made): number {
   const piece = pieceOf(kind);
-  return piece ? piece.protection * piece.share * (1 + (maker ? EXCEPTIONAL.protection : 0) + (propertiesOf(material).protection ?? 0)) : 0;
+  return piece ? piece.protection * piece.share * (1 + (maker ? EXCEPTIONAL.protection : 0) + (propertiesOf(material).protection ?? 0) + added('protection', properties)) : 0;
 }
 
 /** The chance that a shield stops a blow that would hit, with Parrying in tenths of a point. An exceptional one only lasts longer. */
-export function blockChance({ kind, material }: Made, parrying: number): number {
+export function blockChance({ kind, material, properties }: Made, parrying: number): number {
   const shield = SHIELDS[kind];
-  return shield ? (shield.least + (shield.most - shield.least) * parrying / MAX_SKILL) * (1 + (propertiesOf(material).protection ?? 0)) : 0;
+  return shield ? (shield.least + (shield.most - shield.least) * parrying / MAX_SKILL) * (1 + (propertiesOf(material).protection ?? 0) + added('protection', properties)) : 0;
 }
 
 /** A share as players read it, to a tenth of a percent. */
@@ -121,14 +123,14 @@ const MOST_ADDED = 0.5;
 /** Something this much weaker, in tenths of a point, teaches nothing. */
 const TOO_WEAK = 300;
 
-/** From one swing or shot to the next. A good material can make a weapon faster. */
-export function swingMs({ seconds }: Pick<Weapon, 'seconds'>, dexterity: number, material?: Material): number {
-  return seconds * (1 - (propertiesOf(material).speed ?? 0)) * 1_000 * (1 - Math.min(1, dexterity / 100) / 2);
+/** From one swing or shot to the next. A good material or magic can make a weapon faster. */
+export function swingMs({ seconds }: Pick<Weapon, 'seconds'>, dexterity: number, material?: Material, properties?: Properties): number {
+  return seconds * (1 - (propertiesOf(material).speed ?? 0)) * (1 - added('speed', properties)) * 1_000 * (1 - Math.min(1, dexterity / 100) / 2);
 }
 
-/** The chance to hit, from the weapon skills of both sides in tenths of a point. */
-export function hitChance(own: number, other: number): number {
-  const chance = (own / 10 + 50) / (2 * (other / 10 + 50));
+/** The chance to hit, from the weapon skills of both sides in tenths of a point, and the weapon's own properties. */
+export function hitChance(own: number, other: number, properties?: Properties): number {
+  const chance = (own / 10 + 50) / (2 * (other / 10 + 50)) * (1 + added('accuracy', properties));
   return Math.min(1 - LEAST_HIT_CHANCE, Math.max(LEAST_HIT_CHANCE, chance));
 }
 

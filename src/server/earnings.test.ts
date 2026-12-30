@@ -79,6 +79,7 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
   const start = w.count('gold');
   const own = new Set(w.known.keys());
   let loot = 0;
+  let finds = 0;
   let drankAt = -Infinity;
   let prey = 0;
   let search: Point = { x: 145, y: 128 };
@@ -130,13 +131,14 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
     // What else was looted is worth what the shopkeeper pays, and is put down before it gets too heavy.
     for (const one of store) {
       if (one.owner !== ANN || one.slot || own.has(one.id) || ['gold', 'bandage', 'arrow', ...HERBS, potion].includes(one.kind)) continue;
-      loot += one.amount * (offerFor({ kind: one.kind, durability: one.durability ?? undefined, material: one.material ?? undefined }) ?? 0);
+      loot += one.amount * (offerFor({ kind: one.kind, durability: one.durability ?? undefined, material: one.material ?? undefined, properties: one.properties ?? undefined }) ?? 0);
+      if (one.properties) finds++;
       w.sim.move(ANN, one.id, one.amount, { in: 'ground', x: me.x, y: me.y });
     }
     listen(w.run(200));
   }
   return {
-    gold: w.count('gold', ANN) - start + loot, kills, deaths,
+    gold: w.count('gold', ANN) - start + loot, kills, deaths, finds,
     bandages: SUPPLIES - w.count('bandage', ANN), arrows: template === 'mage' ? 0 : SUPPLIES - w.count('arrow', ANN),
     potions: potion ? POTIONS_EACH - w.count(potion, ANN) : 0,
     herbs: template === 'mage' ? HERBS.reduce((sum, herb) => sum + PLANTS - w.count(herb, ANN), 0) : 0,

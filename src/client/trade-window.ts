@@ -124,6 +124,7 @@ export class TradeWindow {
       const text = document.createElement('div');
       const title = document.createElement('p');
       title.textContent = itemDetails(offer);
+      title.classList.toggle('magic', offer.properties !== undefined);
       text.append(title);
       if (offer.inside) {
         const inside = document.createElement('p');

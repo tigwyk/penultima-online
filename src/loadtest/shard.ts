@@ -91,9 +91,10 @@ if (items.length > 0) {
     // A set in every other lair, its pieces together, or hardly anybody would find a whole one.
     const armour: Partial<ItemRecord>[] = lair % 2 ? pieces.map((kind) => ({ kind, material })) : (['ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic'] as const).map((kind) => ({ kind }));
     for (let i = 0; i < 20; i++) {
-      for (const kind of ARMS) put({ kind }, pick(tiles));
+      // Every other one is magic, because few are found while a test lasts.
+      for (const kind of ARMS) put({ kind, properties: i % 2 ? { damage: 3 } : null }, pick(tiles));
       const tile = pick(tiles);
-      for (const piece of armour) put(piece, tile);
+      for (const piece of armour) put({ ...piece, properties: i % 2 && !piece.material ? { health: 3 } : null }, tile);
     }
   }
 }

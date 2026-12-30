@@ -17,11 +17,12 @@ export class ShopRow {
   private lot = 1;
   private gold = Infinity;
 
-  constructor(thing: Pick<ItemView, 'kind' | 'material'>, verb: 'Buy' | 'Sell', ground: { setTyping(typing: boolean): void; worn(): Worn }, onDeal: (amount: number) => void, stacks = kindOf(thing).stacks === true) {
+  constructor(thing: Pick<ItemView, 'kind' | 'material' | 'properties'>, verb: 'Buy' | 'Sell', ground: { setTyping(typing: boolean): void; worn(): Worn }, onDeal: (amount: number) => void, stacks = kindOf(thing).stacks === true) {
     this.verb = verb;
     this.stacks = stacks;
     const { amount, button } = this;
     const text = document.createElement('div');
+    this.title.classList.toggle('magic', thing.properties !== undefined);
     text.append(this.title, this.cost);
     explain(this.element, () => [gearDetails(thing), setDetails(thing, ground.worn())]);
     button.type = 'button';

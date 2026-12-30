@@ -139,8 +139,9 @@ test('the lich is back after half an hour, and leaves gold, steelstone, a potion
   w.run(2_000);
   expect([...monsters.present.values()].map(({ kind }) => kind)).toEqual(['lich']);
   for (const roll of [0, 0.5, 0.999]) {
-    const [gold, ingots, potion, ...rest] = lootOf('lich', () => roll);
-    expect(rest).toEqual([{ kind: 'ancientmap', amount: 1 }]);
+    const [gold, ingots, potion, map, ...rest] = lootOf('lich', () => roll);
+    expect(map).toEqual({ kind: 'ancientmap', amount: 1 });
+    expect(rest.map(({ properties }) => properties !== undefined)).toEqual([true]);
     expect([gold!.kind, ingots!.kind, ingots!.material, potion!.amount]).toEqual(['gold', 'ingot', 'steelstone', 1]);
     expect(potion!.kind).toMatch(/potion$/);
     expect(gold!.amount).toBeGreaterThanOrEqual(100); expect(gold!.amount).toBeLessThanOrEqual(200);
@@ -155,7 +156,8 @@ test('the first to open a chest has all that is in it, and it fills again after 
   const w = chestRoom();
   open(w); open(w, BOB); // in the same moment
   const seen = w.run();
-  expect(told(seen, ANN, 'chest')).toEqual([{ type: 'chest', contents: [{ kind: 'ingot', material: 'silver', amount: 6 }, { kind: 'gold', amount: 20 }] }]);
+  expect(told(seen, ANN, 'chest')).toEqual([{ type: 'chest', contents: [{ kind: 'ingot', material: 'silver', amount: 6 }, { kind: 'gold', amount: 20 }, { kind: 'sword', amount: 1, properties: { damage: 4, accuracy: 4 } }] }]);
+  expect([...w.known.values()].find(({ kind }) => kind === 'sword')).toMatchObject({ owner: ANN, properties: { damage: 4, accuracy: 4 }, durability: 150, maximum: 150 });
   expect([w.count('ingot', ANN), w.count('gold', ANN), w.gold]).toEqual([6, 20, 20]);
   expect(refusals(seen, BOB)).toEqual(['empty']);
   expect(told(seen, BOB, 'breaks')).toEqual([{ type: 'breaks', ...CHEST, by: ANN }]);
@@ -189,7 +191,7 @@ test('what does not fit into the backpack lies at the feet of who opened the che
 
 test('chests hold one of three materials, and some gold', () => {
   const amounts: Record<string, number[]> = {};
-  for (let i = 0; i < 3_000; i++) for (const { kind, material, amount } of chestLoot(Math.random)) (amounts[`${material ?? ''} ${kind}`] ??= []).push(amount);
+  for (let i = 0; i < 3_000; i++) for (const { kind, material, properties, amount } of chestLoot(Math.random)) if (!properties) (amounts[`${material ?? ''} ${kind}`] ??= []).push(amount);
   const ranges = Object.fromEntries(Object.entries(amounts).map(([what, all]) => [what, [Math.min(...all), Math.max(...all)]]));
   expect(ranges).toEqual({ 'silver ingot': [6, 10], 'steelstone ingot': [4, 8], 'yew log': [6, 10], ' gold': [20, 40] });
 });

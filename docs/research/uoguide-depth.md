@@ -224,6 +224,8 @@ Before 2003 UO had [five or six](https://www.uoguide.com/Item_Properties), in fi
 | Any | Durability | +20% to +100% | up to 255 points |
 | Ring, cloak | Carrying | +10 to +50 stones | none |
 
+*Built* with smaller numbers and without what needs new places or a staff of its own, see [Magic Properties](https://github.com/tigwyk/penultima-online/issues/90): +5 points on six pieces of armour raised a fighter from 6% to 57% wins against two knights, and the best sword here beat the best that a smith can make.
+
 Limits that protect the crafters:
 
 - A smith with the best material (+15%) and an exceptional result (+15%) beats any ordinary find. Only a rare step 5 comes close.

@@ -379,6 +379,8 @@
         position: fixed; left: 0; top: 0; padding: 2px 8px; background: var(--well); border: 1px solid var(--rim); color: var(--cream);
         font: 14px/1.5 system-ui, sans-serif; white-space: pre; pointer-events: none;
       }
+      /* Only the name, where what it does stands in lines below. */
+      #tip.magic::first-line, p.magic { color: #8fc4ff; }
       dialog {
         box-sizing: border-box; max-width: min(440px, 96vw); padding: 16px; background: var(--stone); border: 4px double var(--gold); color: var(--cream); font: 16px/1.5 system-ui, sans-serif;
       }
@@ -513,6 +515,7 @@
         <dt>Drink a potion</dt><dd>Double-click it, also while you walk or fight. <kbd>G</kbd> drinks a potion of cure when you are poisoned, or else one of healing. You can drink one every 20 seconds</dd>
         <dt>Get rid of poison</dt><dd>It lasts 30 seconds, and halves what heals you. A potion or spell of cure ends it, and so does the healer in town. A bandage may, from someone with 60 Healing</dd>
         <dt>Use a special move</dt><dd>With 60 points in the skill of the weapon in your hand, <kbd>V</kbd> or the button at your health readies its move, and again takes it back. Your next hit is that move, and takes 10 mana; a miss costs nothing. Then wait 10 seconds for the next. The details of each weapon tell what its move does</dd>
+        <dt>Find magic items</dt><dd>Monsters and chests sometimes hold a weapon, shield or piece of armour with a blue name, which does something better than others. Point at it to read what. Nobody can make them, and the shopkeeper pays nothing more for them, but players may</dd>
         <dt>Poison a blade</dt><dd>Double-click a potion of poison, then a dagger or rapier. Its next 5 hits poison</dd>
       </dl>
       <h3>Magic</h3>

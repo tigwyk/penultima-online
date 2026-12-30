@@ -344,7 +344,7 @@ test('animals leave hides, wool or feathers and no gold, and only a bear thick h
 });
 
 test('loot is what was agreed', () => {
-  const sum = (kind: 'skeleton' | 'knight') => Array.from({ length: 3_000 }, () => lootOf(kind, Math.random)).flat();
+  const sum = (kind: 'skeleton' | 'knight') => Array.from({ length: 3_000 }, () => lootOf(kind, Math.random)).flat().filter(({ properties }) => !properties);
   for (const [kind, least, most] of [['skeleton', 5, 15], ['knight', 40, 80]] as const) {
     const gold = sum(kind).filter((loot) => loot.kind === 'gold').map(({ amount }) => amount);
     expect([Math.min(...gold), Math.max(...gold)]).toEqual([least, most]);

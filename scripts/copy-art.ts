@@ -1,16 +1,16 @@
 /**
  * Copies the purchased art that the game uses into public/placeholder, which Git ignores.
  *
- * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>" ["<folder of the animals pack>" ["<.unitypackage of the character creator>"]]]]
+ * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>" ["<folder of the animals pack>" ["<.unitypackage of the character creator>" ["<folder of the 2D Fantasy Dungeon pack>"]]]]]
  * Without the second, arrows and spells are drawn in code; without the third, the mouse has the browser's own pointers; without the fourth,
- * animals are plain shapes; without the fifth, so are people.
+ * animals are plain shapes; without the fifth, so are people; without the sixth, so is the crypt. "" stands for one that is left out.
  */
-import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { copyFigures } from './copy-figures.ts';
 import type { TiledTileset } from '../src/shared/world-map.ts';
 
-const [pack, projectiles, cursors, animals, creator] = process.argv.slice(2);
+const [pack, projectiles, cursors, animals, creator, dungeon] = process.argv.slice(2);
 if (!pack) throw new Error('Give the folder that contains "Environment" and "Characters"');
 const target = path.join(import.meta.dirname, '../public/placeholder');
 await mkdir(path.join(target, 'tiles'), { recursive: true });
@@ -18,7 +18,7 @@ await mkdir(path.join(target, 'tiles'), { recursive: true });
 const tileset: TiledTileset = JSON.parse(
   await readFile(path.join(import.meta.dirname, '../maps/tiles.tsj'), 'utf8'),
 );
-const tiles = tileset.tiles.map(({ image }) => image).filter((image) => image.includes('/placeholder/'));
+const tiles = tileset.tiles.map(({ image }) => image).filter((image) => image.includes('/placeholder/tiles/'));
 for (const image of tiles) {
   const name = path.basename(image);
   await copyFile(path.join(pack, 'Environment', name), path.join(target, 'tiles', name));
@@ -100,6 +100,15 @@ if (animals) {
       const file = sheet === 'Lying' ? ['Shadowless', folder!, 'Idle_Shadowless.png'] : ['With shadow', folder!, `${sheet}.png`];
       await copyFile(path.join(animals, 'Spritesheets', ...file), path.join(target, who, `${sheet}.png`));
     }
+  }
+}
+if (dungeon) {
+  await mkdir(path.join(target, 'dungeon'), { recursive: true });
+  const folder = path.join(dungeon, 'Environment');
+  const files = new Map((await readdir(folder, { recursive: true })).map((file) => [path.basename(file), file]));
+  for (const { image } of tileset.tiles.filter((tile) => tile.image.includes('/placeholder/dungeon/'))) {
+    const name = path.basename(image);
+    await copyFile(path.join(folder, files.get(name)!), path.join(target, 'dungeon', name));
   }
 }
 if (creator) await copyFigures(creator, path.join(target, 'player'));

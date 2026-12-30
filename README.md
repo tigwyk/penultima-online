@@ -46,6 +46,7 @@ The purchased art is not in Git; see `maps/README.md` for copying it in. Without
 - Restart check with 300 bots: `node src/loadtest/restart.ts`
 - Repeated forced kills while bots trade, hunt, fight and die: `node src/loadtest/kills.ts`
 - What hunters earn on the real map, and whether they survive hungry wolves: `node src/loadtest/hunters.ts`
+- How strong the lich is, and what groups earn in the crypt against a miner: `node src/loadtest/dungeon.ts`
 - Stop the database: `docker compose down`. Adding `-v` also **deletes the saved world**.
 
 ## Changing the database

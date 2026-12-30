@@ -14,6 +14,8 @@ export interface Terrain {
   isOpen(tile: Point): boolean;
   /** The edges of the tile that have a wall, as EDGE bits. */
   wallsAt(tile: Point): number;
+  /** Where whoever steps on this tile stands at once instead, beside the other end of the stairs, if there are any. */
+  stairsAt?(tile: Point): Point | null;
 }
 
 export function neighbour(tile: Point, direction: Direction): Point {
@@ -84,18 +86,32 @@ export function stepDuration(run: boolean): number {
   return run ? RUN_MS : WALK_MS;
 }
 
-/** The number of steps to `start` from every tile that can reach it, by `y * width + x`; -1 elsewhere. */
+/** The number of steps to `start` from every tile that can reach it, also by stairs, by `y * width + x`; -1 elsewhere. */
 export function distancesTo(terrain: Terrain, size: number, start: Point): Int32Array {
   const distances = new Int32Array(size * size).fill(-1);
   distances[start.y * size + start.x] = 0;
   const queue = [start];
+  // Being on stairs is the same as being at their other end already.
+  const stairs = new Map<number, Point[]>();
+  if (terrain.stairsAt) {
+    for (let i = 0; i < size * size; i++) {
+      const at = { x: i % size, y: Math.floor(i / size) };
+      const end = terrain.stairsAt(at);
+      if (end) stairs.set(end.y * size + end.x, [...stairs.get(end.y * size + end.x) ?? [], at]);
+    }
+  }
   for (let i = 0; i < queue.length; i++) {
     const tile = queue[i]!;
+    const here = tile.y * size + tile.x;
+    for (const at of stairs.get(here) ?? []) {
+      distances[at.y * size + at.x] = distances[here]!;
+      queue.push(at);
+    }
     for (let direction = 0; direction < 8; direction++) {
       if (!canStep(terrain, tile, direction as Direction)) continue;
       const next = neighbour(tile, direction as Direction);
       const index = next.y * size + next.x;
-      if (distances[index] !== -1) continue;
+      if (distances[index] !== -1 || terrain.stairsAt?.(next)) continue;
       distances[index] = distances[tile.y * size + tile.x]! + 1;
       queue.push(next);
     }

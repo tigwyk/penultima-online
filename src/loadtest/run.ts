@@ -203,13 +203,13 @@ export function percentile(values: number[], share: number): number {
   return sorted[Math.max(0, Math.ceil(sorted.length * share) - 1)] ?? NaN;
 }
 
-/** Places on an even grid across the map, each moved to the nearest tile that `start` connects to. */
+/** Places on an even grid across the land, each moved to the nearest tile that `start` connects to without stairs. */
 export function spreadOut(map: WorldMap, start: Point, count: number, isFree: (tile: Point) => boolean = () => true): Point[] {
-  const distances = distancesTo(map, map.size, start);
+  const distances = distancesTo({ isOpen: (tile) => map.isOpen(tile), wallsAt: (tile) => map.wallsAt(tile) }, map.size, start);
   const reachable = Array.from(distances.keys()).filter((i) => distances[i]! >= 0)
     .map((i) => ({ x: i % map.size, y: Math.floor(i / map.size) })).filter(isFree);
   const columns = Math.ceil(Math.sqrt(count));
-  const spacing = map.size / columns;
+  const spacing = Math.max(...reachable.map(({ x, y }) => Math.max(x, y))) / columns;
   return Array.from({ length: count }, (_, i) => {
     const x = ((i % columns) + 0.5) * spacing;
     const y = (Math.floor(i / columns) + 0.5) * spacing;

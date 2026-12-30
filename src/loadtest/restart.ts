@@ -19,6 +19,7 @@ import { Players, botName, spreadOut } from './run.ts';
 
 const CROWD = 100;
 const PAIRS = 100;
+const PAIRS_BELOW = 10;
 const MAX_LOSS_MS = 60_000;
 /** Sightings are timed when they arrive, a little after the server's tick. */
 const JITTER_MS = 100;
@@ -51,8 +52,10 @@ function login(port: number, name: string): Promise<Welcome> {
 async function run(kind: 'normal' | 'kill'): Promise<boolean> {
   const map = await loadMap();
   const square = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
+  // Down the stairs, in the first room of the crypt, where no monster comes.
+  const below = map.stairsAt(map.areas.find((area) => area.kind === 'stairs')!)!;
   const homes = [
-    ...Array(CROWD).fill(square), ...spreadOut(map, square, PAIRS).flatMap((home) => [home, home]),
+    ...Array(CROWD).fill(square), ...[...spreadOut(map, square, PAIRS - PAIRS_BELOW), ...Array(PAIRS_BELOW).fill(below)].flatMap((home) => [home, home]),
   ];
   const witnessOf = (i: number) => (i < CROWD ? (i + 1) % CROWD : i ^ 1);
   const database = await createTestDatabase();

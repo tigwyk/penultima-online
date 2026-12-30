@@ -13,7 +13,7 @@ const GAP = 2;
 const STAND_IN_COLOURS: Record<string, string> = {
   water: '#265c7c', grass: '#4d6b35', dirt: '#6b4f2f', gravel: '#5c5a55', paving: '#7d7a72',
   floor: '#80603a', tree: '#2f4a22', rock: '#8d877c', wall: '#9b9182', prop: '#a0763f',
-  forge: '#a0763f', anvil: '#4e5058', workbench: '#7a4a26', loom: '#b98a52', alchemytable: '#6a4a9c', torch: '#d98a2b', campfire: '#d98a2b', jetty: '#80603a',
+  forge: '#a0763f', anvil: '#4e5058', workbench: '#7a4a26', loom: '#b98a52', alchemytable: '#6a4a9c', stairs: '#1c1814', parapet: '#9b9182', torch: '#d98a2b', campfire: '#d98a2b', jetty: '#80603a',
 };
 
 export function loadTiles(scene: Phaser.Scene, map: WorldMap): void {
@@ -112,7 +112,8 @@ function drawStandIn(context: CanvasRenderingContext2D, { kind, walls }: Tile): 
     for (const [px, py] of points) context.lineTo(px, py);
     context.fill();
   };
-  if (kind === 'wall') {
+  if (kind === 'wall' || kind === 'parapet') {
+    const height = kind === 'wall' ? 100 : 40;
     const north: [number, number] = [x, y - 32];
     const east: [number, number] = [x + 64, y];
     const south: [number, number] = [x, y + 32];
@@ -121,7 +122,7 @@ function drawStandIn(context: CanvasRenderingContext2D, { kind, walls }: Tile): 
       [EDGE.N, north, east], [EDGE.E, east, south], [EDGE.S, south, west], [EDGE.W, west, north],
     ] as const;
     for (const [edge, a, b] of sides) {
-      if (walls & edge) shape([[...a], [...b], [b[0], b[1] - 100], [a[0], a[1] - 100]]);
+      if (walls & edge) shape([[...a], [...b], [b[0], b[1] - height], [a[0], a[1] - height]]);
     }
   } else if (kind === 'tree' || kind === 'rock' || ['prop', 'forge', 'anvil', 'workbench', 'loom', 'alchemytable', 'torch', 'campfire'].includes(kind)) {
     const height = kind === 'tree' ? 170 : 50;

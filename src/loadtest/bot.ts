@@ -8,7 +8,7 @@ import { randomLooks } from '../shared/looks.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
-import type { WorldMap } from '../shared/world-map.ts';
+import { tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { distancesTo, canStep, neighbour } from '../shared/world.ts';
 
 const SPEECH_EVERY_MS = 10_000;
@@ -186,7 +186,7 @@ export class Bot {
           this.steps++;
           if (this.detour > 0) this.detour--;
           this.send({ type: 'step', ...step, epoch: this.epoch });
-        }, (tile, direction) => this.canStep(tile, direction));
+        }, (tile, direction) => this.canStep(tile, direction, true));
         break;
       case 'houses':
         for (const house of message.houses) this.land.put(house);
@@ -207,11 +207,20 @@ export class Bot {
         this.heard++;
         break;
       case 'correct':
-        this.corrections++;
+        if (!this.tookStairs(message)) this.corrections++;
         this.epoch = message.epoch;
         this.walker!.correct(message, message.direction);
         break;
     }
+  }
+
+  /** Whether it was put at the end of stairs that it stood on, or had already left again in its own view. */
+  private tookStairs(to: Point): boolean {
+    const { x, y } = this.walker!.tile;
+    return tilesIn({ x: x - 2, y: y - 2, width: 5, height: 5 }).some((tile) => {
+      const end = this.map.stairsAt(tile);
+      return end !== null && distance(end, to) === 0;
+    });
   }
 
   private see({ id, x, y, direction }: Sighting & { id: number }): void {
@@ -228,7 +237,7 @@ export class Bot {
         const { x, y } = neighbour(tile, direction);
         return goal.route[y * this.size + x]!;
       };
-      return { direction: this.openDirections(tile).sort((a, b) => left(a) - left(b))[0]!, run: true };
+      return { direction: this.openDirections(tile, true).sort((a, b) => left(a) - left(b))[0]!, run: true };
     }
     this.goal = null;
     this.isHome = true;
@@ -259,12 +268,13 @@ export class Bot {
   }
 
   /** Never empty: whoever walked in can walk out. */
-  private openDirections(tile: Point): Direction[] {
-    return ([0, 1, 2, 3, 4, 5, 6, 7] as const).filter((d) => this.canStep(tile, d));
+  private openDirections(tile: Point, byStairs = false): Direction[] {
+    return ([0, 1, 2, 3, 4, 5, 6, 7] as const).filter((d) => this.canStep(tile, d, byStairs));
   }
 
-  private canStep(tile: Point, direction: Direction): boolean {
-    return canStep(landFor(this.land, (house) => isOpenTo(house), (at) => this.life?.isFurnished(at) ?? false), tile, direction);
+  /** Without a goal it stays off stairs, or it would roam far from its home. */
+  private canStep(tile: Point, direction: Direction, byStairs = false): boolean {
+    return (byStairs || !this.map.stairsAt(neighbour(tile, direction))) && canStep(landFor(this.land, (house) => isOpenTo(house), (at) => this.life?.isFurnished(at) ?? false), tile, direction);
   }
 
   private send(message: ClientMessage): void {

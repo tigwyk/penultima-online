@@ -66,7 +66,7 @@ export interface Ground extends HouseGround, VendorGround {
   workplaceUnder(kind: Workplace, screen: Point): Point | null;
   /** The nearest one the character can work at. */
   workplaceAtHand(kind: Workplace): Point | null;
-  /** What can be smashed at a point, if the character can reach it. */
+  /** What can be smashed, or opened if it is a chest, at a point, if the character can reach it. */
   breakableUnder(screen: Point): (Point & { kind: Breakable }) | null;
   /** The nearest one. */
   breakableAtHand(): Point | null;
@@ -106,7 +106,7 @@ export interface Ground extends HouseGround, VendorGround {
 }
 
 /** What the pointer shows on something that a tool in use, or a bandage, is good for. */
-const BREAKABLE_NAMES: Record<Breakable, string> = { barrel: 'Barrels', crate: 'Crates', pot: 'Pots', hay: 'Hay' };
+const BREAKABLE_NAMES: Record<Breakable, string> = { barrel: 'Barrels', crate: 'Crates', pot: 'Pots', hay: 'Hay', chest: 'A chest' };
 const USES: Record<Workplace | 'person', Cursor> = { rock: 'mine', tree: 'chop', forge: 'smelt', anvil: 'smith', workbench: 'smith', loom: 'smith', alchemytable: 'smith', person: 'heal' };
 
 /** Where things are made. */
@@ -573,7 +573,7 @@ export class Inventory {
         : this.ground.isGhost() ? this.wayCursor(pointer.at) // nothing else answers the dead
         : monster ? cursor(!this.shootingRange ? 'attack' : monster.away > this.shootingRange ? 'aim' : 'shoot')
         : item && this.ground.canReach(item) ? cursor(stays(item) ? 'look' : 'grab')
-        : breakable ? cursor('attack') : station ? cursor(USES[station]) : resident || vendor ? cursor('shop') : person ? cursor('trade')
+        : breakable ? cursor(breakable.kind === 'chest' ? 'grab' : 'attack') : station ? cursor(USES[station]) : resident || vendor ? cursor('shop') : person ? cursor('trade')
         : sign && this.ground.houseAtHand(sign.id) ? cursor('look')
         : this.wayCursor(pointer.at));
     }
@@ -582,7 +582,7 @@ export class Inventory {
     }
     else if (item) this.showTip(item, pointer!.at);
     else if (seen) this.showText(`${seen.ghost ? 'The ghost of ' : ''}${nameWithTitle(seen)}${seen.poisoned ? ', poisoned' : ''}${person && !person.ghost ? '. Right-click to trade.' : ''}`, pointer!.at);
-    else if (breakable && !this.ground.isGhost()) this.showText(`${BREAKABLE_NAMES[breakable.kind]}. Double-click to smash.`, pointer!.at);
+    else if (breakable && !this.ground.isGhost()) this.showText(`${BREAKABLE_NAMES[breakable.kind]}. Double-click to ${breakable.kind === 'chest' ? 'open' : 'smash'}.`, pointer!.at);
     else if (resident === 'healer') this.showText(this.ground.isGhost() ? 'The healer. Click to be brought back to life.' : 'The healer. Click to be cured of poison.', pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);

@@ -24,6 +24,10 @@ interface KindOfMonster {
   poisons?: number;
   /** Poison does nothing to it. */
   immune?: boolean;
+  /** How many tiles away it strikes, with fire. Without it, only from the next one. */
+  range?: number;
+  /** From its death until another takes its place, when that is longer than for the others. */
+  refillMs?: number;
   /** For one step while it hunts or flees. */
   strideMs: number;
 }
@@ -43,6 +47,10 @@ export const MONSTERS = {
   knight: {
     name: 'a skeleton knight', health: 120, skill: 750, tactics: 600, strength: 80, dexterity: 40, least: 6, most: 13, armour: 0.25, undead: true,
     nature: 'hunts', strideMs: WALK_MS,
+  },
+  lich: {
+    name: 'the lich', health: 300, skill: 1_000, tactics: 0, strength: 0, dexterity: 0, least: 34, most: 42, armour: 0.25, undead: true,
+    nature: 'hunts', immune: true, range: 8, refillMs: 30 * 60_000, strideMs: WALK_MS,
   },
   chicken: { name: 'a chicken', health: 5, skill: 0, dexterity: 30, strideMs: 300, ...HARMLESS },
   sheep: { name: 'a sheep', health: 20, skill: 0, dexterity: 20, strideMs: 300, ...HARMLESS },

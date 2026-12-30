@@ -10,7 +10,7 @@ import { HERBS } from '../src/shared/spells.ts';
 import type { Point } from '../src/shared/tiles.ts';
 import { EDGE, VIEW_RANGE, canReach, distancesTo, type Terrain } from '../src/shared/world.ts';
 import { Land, whyNotBuild, type HouseSize } from '../src/shared/houses.ts';
-import { SEED, generate, makeTileset } from './generate.ts';
+import { DEEP, SIZE, SEED, generate, makeTileset } from './generate.ts';
 
 test('a seed always gives the same map, and another seed a different one', () => {
   expect(generate(7)).toEqual(generate(7));
@@ -109,14 +109,15 @@ test('buildings are closed apart from their door', async () => {
 });
 
 test('mistakes made in the editor are explained', () => {
+  const made = generate(1);
   const load = (change: (map: TiledMap) => void) => {
-    const map = structuredClone(generate(1)) as TiledMap;
+    const map = structuredClone(made) as TiledMap;
     change(map);
     return () => new WorldMap(map, makeTileset());
   };
   const tiles = (map: TiledMap) => (map.layers[0] as { data: number[] }).data;
   expect(load(() => {})).not.toThrow();
-  expect(load((map) => { tiles(map)[257] = 0x80000001; })).toThrow('flipped tile at (1, 1)');
+  expect(load((map) => { tiles(map)[map.width + 1] = 0x80000001; })).toThrow('flipped tile at (1, 1)');
   expect(load((map) => { map.layers[0]!.name = 'grund'; })).toThrow('Unknown layer "grund"');
   expect(load((map) => { map.layers.pop(); })).toThrow('no area of class "spawn"');
   expect(load((map) => { tiles(map).fill(1); })).toThrow('Nobody can stand');
@@ -126,6 +127,11 @@ test('mistakes made in the editor are explained', () => {
   });
   expect(point('deer', 999)).toThrow('The hunting ground at (161, 40) needs a property "deer" that names an area of "deer"');
   expect(point('wolf', 1)).toThrow('"wolf" that names an area of "wolf"');
+  const stairs = (change: (all: { name: string; x: number; y: number }[]) => void) => load((map) => {
+    change((map.layers.at(-1) as Extract<TiledMap['layers'][number], { type: 'objectgroup' }>).objects.filter(({ type }) => type === 'stairs'));
+  });
+  expect(stairs(([one]) => { one!.name = 'cellar'; })).toThrow('need exactly one other end');
+  expect(stairs(([, other]) => { other!.x = other!.y = 0; })).toThrow('Nobody can step off the stairs at (0, 0)');
 });
 
 test('what attacks lives far from the town, wolves and bears out of sight of a newcomer, and everywhere they live can be reached', async () => {
@@ -171,7 +177,7 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
     nearest[area.monster] = Math.min(nearest[area.monster] ?? Infinity, fromSquare);
     count[area.monster] = (count[area.monster] ?? 0) + area.limit;
   }
-  expect(count).toEqual({ skeleton: 80, knight: 15, alchemist: 12, chicken: 12, sheep: 16, dog: 2, cow: 5, boar: 10, deer: 16, wolf: 20, bear: 12 });
+  expect(count).toEqual({ skeleton: 88, knight: 23, alchemist: 16, lich: 1, chicken: 12, sheep: 16, dog: 2, cow: 5, boar: 10, deer: 16, wolf: 20, bear: 12 });
   for (const strong of [nearest.knight, nearest.alchemist]) expect(strong).toBeGreaterThan(nearest.skeleton! + 20);
   for (const near of [nearest.chicken, nearest.sheep]) expect(near).toBeLessThan(20);
   // Each flock has a dog, but not always.
@@ -195,15 +201,15 @@ test('every region can be walked to and is told apart, and the bridge is the onl
   };
   const south = ['Hollow Mere', 'Old Varrow', 'The Withered Wood'];
   const reached = reachedFrom(map);
-  expect(Object.keys(reached).sort()).toEqual(['Emberwood', 'Fallowmead', 'Greymantle Crags', 'Kingsrest', ...south, 'The Hushwood'].sort());
+  expect(Object.keys(reached).sort()).toEqual(['Emberwood', 'Fallowmead', 'Greymantle Crags', 'Kingsrest', 'Kingsrest Crypt', ...south, 'The Hushwood'].sort());
   for (const [region, tiles] of Object.entries(reached)) expect(tiles, region).toBeGreaterThan(1_000);
   const ground = map.layers.find(({ name }) => name === 'ground')!.tiles;
   const isPlank = ({ x, y }: Point) => map.tiles.get(ground[y * map.size + x]!)?.kind === 'floor' && !map.buildingAt({ x, y });
   const without = reachedFrom({ isOpen: (tile) => map.isOpen(tile) && !isPlank(tile), wallsAt: (tile) => map.wallsAt(tile) });
   for (const region of south) expect(without[region], region).toBeUndefined();
   expect(without.Fallowmead).toBeGreaterThan(1_000);
-  // The sea is all around, so nobody sees where the world ends.
-  expect(all.filter(({ x, y }) => (x === 0 || y === 0 || x === map.size - 1 || y === map.size - 1) && map.isOpen({ x, y }))).toEqual([]);
+  // The sea is all around, so nobody sees where the land ends.
+  expect(tilesIn({ x: 0, y: 0, width: SIZE, height: SIZE }).filter(({ x, y }) => (x === 0 || y === 0 || x === SIZE - 1 || y === SIZE - 1) && map.isOpen({ x, y }))).toEqual([]);
 });
 
 test('nobody is attacked while stepping off the bridge into the south', async () => {
@@ -257,7 +263,7 @@ test('the forester stands outdoors at the square, where everyone can walk up to 
 test('barrels, crates, pots and hay can be reached and smashed outside the town, and nothing in it', async () => {
   const map = await loadMap();
   const found = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.breakableAt(tile));
-  expect(new Set(found.map((tile) => map.breakableAt(tile)))).toEqual(new Set(['barrel', 'crate', 'pot', 'hay']));
+  expect(new Set(found.map((tile) => map.breakableAt(tile)))).toEqual(new Set(['barrel', 'crate', 'pot', 'hay', 'chest']));
   const { x, y } = map.spawn;
   for (const tile of found) {
     expect(Math.max(Math.abs(tile.x - x), Math.abs(tile.y - y))).toBeGreaterThan(18);
@@ -304,4 +310,57 @@ test('an area of herbs needs a known name and a limit', () => {
   };
   expect(change('name', 'parsley')).toThrow('Unknown herb "parsley"');
   expect(change('properties', [])).toThrow('needs a property "limit"');
+});
+
+test('the crypt is closed all around, out of sight of the land, and its rooms are joined in more ways than one', async () => {
+  const map = await loadMap();
+  const crypt = tilesIn({ x: SIZE, y: 0, width: map.size - SIZE, height: map.size }).concat(tilesIn({ x: 0, y: SIZE, width: SIZE, height: map.size - SIZE })).filter((tile) => map.isOpen(tile));
+  expect(crypt.length).toBeGreaterThan(1_000);
+  for (const { x, y } of crypt) expect(Math.min(x, y)).toBeGreaterThanOrEqual(DEEP);
+  expect(DEEP - SIZE).toBeGreaterThan(VIEW_RANGE);
+  for (const tile of crypt) {
+    expect(map.regionAt(tile)).toBe('Kingsrest Crypt');
+    expect(map.isGrass(tile)).toBe(false);
+    for (const [dx, dy, out, back] of [[0, -1, EDGE.N, EDGE.S], [1, 0, EDGE.E, EDGE.W], [0, 1, EDGE.S, EDGE.N], [-1, 0, EDGE.W, EDGE.E]] as const) {
+      const next = { x: tile.x + dx, y: tile.y + dy };
+      const isInside = map.layers[0]!.tiles[next.y * map.size + next.x] !== 0;
+      if (!isInside) expect(map.wallsAt(tile) & out || map.wallsAt(next) & back, `(${tile.x}, ${tile.y})`).not.toBe(0);
+    }
+  }
+  // Whichever passage a fight closes, the lich can still be reached, except at its own door.
+  const ends = map.areas.filter(({ kind }) => kind === 'stairs');
+  const below = ends.find(({ x }) => x > SIZE)!;
+  const lich = map.spawnAreas.find(({ monster }) => monster === 'lich')!;
+  const middle = { x: lich.x + 5, y: lich.y + 6 };
+  const passages = [{ x: 293, y: 320 }, { x: 302, y: 329 }, { x: 293, y: 302 }, { x: 311, y: 320 }, { x: 303, y: 311 }, { x: 303, y: 293 }, { x: 321, y: 311 }, { x: 311, y: 302 }];
+  for (const { x, y } of passages) {
+    const shut = { x: x - 2, y: y - 2, width: 5, height: 5 };
+    expect(tilesIn(shut).some((tile) => map.isOpen(tile)), `(${x}, ${y})`).toBe(true);
+    const way = distancesTo({ isOpen: (tile) => map.isOpen(tile) && !contains(shut, tile), wallsAt: (tile) => map.wallsAt(tile) }, map.size, map.stairsAt(ends.find((end) => end !== below)!)!);
+    expect(way[middle.y * map.size + middle.x], `(${x}, ${y})`).toBeGreaterThan(30);
+  }
+});
+
+test('stairs lead from the graveyard into the crypt and back, away from all that attacks below', async () => {
+  const map = await loadMap();
+  const [above, below] = map.areas.filter(({ kind }) => kind === 'stairs').sort((a, b) => a.x - b.x).map((area): Rect => area) as [Rect, Rect];
+  for (const [from, to] of [[above, below], [below, above]] as const) {
+    const end = map.stairsAt(from)!;
+    expect(Math.max(Math.abs(end.x - to.x), Math.abs(end.y - to.y))).toBe(1);
+    expect(map.isOpen(end)).toBe(true);
+  }
+  expect(map.regionAt(map.stairsAt(below)!)).toBe('Kingsrest');
+  const landing = map.stairsAt(above)!;
+  const around: Rect = { x: landing.x - NOTICE_RANGE, y: landing.y - NOTICE_RANGE, width: 2 * NOTICE_RANGE + 1, height: 2 * NOTICE_RANGE + 1 };
+  for (const area of map.spawnAreas) expect(tilesIn(area).some((tile) => contains(around, tile)), `${area.monster} at ${area.x}, ${area.y}`).toBe(false);
+});
+
+test('three chests stand in the crypt, in the rooms of alchemists, knights and the lich, with room beside them', async () => {
+  const map = await loadMap();
+  const chests = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.breakableAt(tile) === 'chest');
+  const rooms = chests.map((chest) => map.spawnAreas.filter((area) => contains(area, chest)).map(({ monster }) => monster).sort());
+  expect(rooms.sort()).toEqual([['alchemist', 'knight'], ['knight'], ['knight', 'lich']]);
+  for (const { x, y } of chests) {
+    expect(tilesIn({ x: x - 1, y: y - 1, width: 3, height: 3 }).filter((from) => map.isOpen(from) && canWorkOn(map, from, { x, y })).length).toBeGreaterThanOrEqual(3);
+  }
 });

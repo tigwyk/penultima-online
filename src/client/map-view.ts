@@ -22,6 +22,7 @@ const FADE_MS = 150;
 const SHADOW_ALPHA = 0.22;
 /** What is left of a tree. */
 const STUMP = 'Tree A4_S';
+const OPEN_CHEST = 'Object A92_E';
 /** What is broken, when there is no picture of its remains. */
 const BROKEN_ALPHA = 0.35;
 /** Not all of a house comes down in the same moment. */
@@ -53,7 +54,7 @@ export class MapView {
   private readonly broken = new Set<number>();
   private readonly scene: Phaser.Scene;
   private readonly land: Land<WorldMap>;
-  /** The numbers of the tiles by the names of their pictures. */
+  /** The numbers of the tiles by the names of their pictures. Of two with the same name, the first, which the houses use. */
   private readonly numbers: Map<string, number>;
   private readonly flat: Phaser.GameObjects.Layer;
   /** Shadows of trees, which fall on the ground of the tiles around them. */
@@ -65,7 +66,7 @@ export class MapView {
   constructor(scene: Phaser.Scene, land: Land<WorldMap>) {
     this.scene = scene;
     this.land = land;
-    this.numbers = new Map([...land.map.tiles].map(([id, { image }]) => [image.slice(image.lastIndexOf('/') + 1, -'.png'.length), id]));
+    this.numbers = new Map([...land.map.tiles].map(([id, { image }]) => [image.slice(image.lastIndexOf('/') + 1, -'.png'.length), id] as const).reverse());
     this.across = Math.ceil(land.map.size / CHUNK);
     this.flat = scene.add.layer().setDepth(-4);
     this.shade = scene.add.layer().setDepth(-3.5);
@@ -125,7 +126,7 @@ export class MapView {
     if (!chunk) return;
     this.erase(index, chunk); // to be drawn again with the next update
     const thing = tiles.get(layers.find(({ name }) => name === 'things')!.tiles[place]!);
-    if (!now || !thing) return;
+    if (!now || !thing || thing.breaks === 'chest') return;
     const at = tileToScreen(tile);
     playWreck(this.scene, effectOf(thing), at, ART_SCALE, at.y + 0.1);
   }
@@ -219,7 +220,7 @@ export class MapView {
           const broken = name === 'things' && this.isBroken({ x, y });
           if (broken) {
             const thing = this.land.map.tiles.get(id)!;
-            const remains = thing.kind === 'tree' ? hasWrecks(this.scene) && this.addPicture(STUMP, at) : addRemains(this.scene, effectOf(thing), at, ART_SCALE);
+            const remains = thing.breaks === 'chest' ? this.addPicture(OPEN_CHEST, at) : thing.kind === 'tree' ? hasWrecks(this.scene) && this.addPicture(STUMP, at) : addRemains(this.scene, effectOf(thing), at, ART_SCALE);
             if (remains) {
               chunk.images.push(remains.setDepth(depthOf(name, at.y)));
               continue;

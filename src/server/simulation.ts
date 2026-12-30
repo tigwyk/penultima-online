@@ -31,7 +31,7 @@ import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, s
 import type { ChatLine } from './accounts.ts';
 import { Herbs } from './herbs.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
-import { Monsters, lootOf, refillOf, type Monster } from './monsters.ts';
+import { Monsters, chestLoot, lootOf, refillOf, type Monster } from './monsters.ts';
 import { Resources, stateOf, type ResourceRecord } from './resources.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 
@@ -66,6 +66,8 @@ export const CLAIM_MS = 120_000;
 const ANSWER_MS = 30_000;
 /** How long something that was smashed lies in pieces. */
 export const WRECK_MS = 10 * 60_000;
+/** How long a chest that was opened stays empty. shortcut: not saved, so a restart fills them all; save it if restarts become frequent. */
+export const CHEST_MS = 30 * 60_000;
 /** How long a character is not warned of hungry wolves again. */
 const WARNING_MS = 10 * 60_000;
 /** What the living hear when a ghost speaks. */
@@ -945,11 +947,17 @@ export class Simulation {
     this.rebuilt.add(house.id);
   }
 
-  /** Moves someone from inside a house to its doorstep. Everyone who sees it is shown the jump, not a walk through the wall. */
+  /** Moves someone from inside a house to its doorstep. */
   private putOut(character: Character, doorstep: Point): void {
+    this.jump(character, doorstep);
+    this.send(character, { type: 'putOut' });
+  }
+
+  /** Moves someone at once. Everyone who sees it is shown the jump, not a walk through what is between. */
+  private jump(character: Character, to: Point): void {
     const before = new Set(this.itemsInView(character.tile));
     this.grid.remove(character);
-    character.tile = { ...doorstep, z: character.tile.z };
+    character.tile = { ...to, z: character.tile.z };
     this.grid.add(character);
     this.changed.add(character);
     for (const other of this.updateKnown(character)) {
@@ -963,7 +971,6 @@ export class Simulation {
     this.closeLost(character);
     this.endFarTrade(character);
     this.correct(character);
-    this.send(character, { type: 'putOut' });
   }
 
   /** The land on which this character walks. */
@@ -1434,16 +1441,36 @@ export class Simulation {
     for (const character of this.present.values()) this.send(character, { type: 'breaks', x, y, ...(by && { by }) });
   }
 
-  /** One blow is enough. It gives nothing, and what is left still blocks the way. */
+  /** One blow is enough, and what is left still blocks the way. */
   private smash(character: Character, target: Point): Refusal | null {
-    if (!this.map.breakableAt(target) || this.broken.has(placeOf(target))) return 'gone';
+    const kind = this.map.breakableAt(target);
+    if (!kind) return 'gone';
+    if (kind === 'chest') return this.openChest(character, target);
+    if (this.broken.has(placeOf(target))) return 'gone';
     if (!canWorkOn(this.map, character.tile, target)) return 'far';
+    this.handle(character, target, WRECK_MS);
+    return null;
+  }
+
+  /** Gives what is in it to whoever stands beside it and is not hunted. */
+  private openChest(character: Character, target: Point): Refusal | null {
+    if (this.broken.has(placeOf(target))) return 'empty';
+    if (!canWorkOn(this.map, character.tile, target) || distance(character.tile, target) > 1) return 'far';
+    if ([...this.monsters.present.values()].some((monster) => monster.target === character)) return 'hunted';
+    this.handle(character, target, CHEST_MS);
+    const contents = chestLoot(this.random);
+    for (const { kind, amount, material } of contents) this.give(character, kind, amount, { material }, { who: character.id, reason: 'loot' });
+    this.send(character, { type: 'chest', contents });
+    return null;
+  }
+
+  /** Turns to something and leaves it broken or empty for a while. */
+  private handle(character: Character, target: Point, ms: number): void {
     this.rest(character);
     const { x, y } = character.tile;
     character.direction = directionToward(tileToScreen({ x: target.x - x, y: target.y - y })) ?? character.direction;
     this.changed.add(character);
-    this.break(target, this.time + WRECK_MS, character.id);
-    return null;
+    this.break(target, this.time + ms, character.id);
   }
 
   /** Sends hungry wolves to their hunting ground and calm ones back, and tells the characters whom it concerns. */
@@ -1531,6 +1558,16 @@ export class Simulation {
       }
       this.rest(character);
       character.busyUntil = Math.max(character.busyUntil, now - LATENESS_MS) + stepDuration(run);
+      const end = this.map.stairsAt(neighbour(character.tile, direction));
+      if (end) {
+        character.direction = direction;
+        // Only the steps after it are planned for the wrong place.
+        const meant = character.queue.filter(({ type }) => type !== 'step');
+        character.queue = [];
+        this.jump(character, end);
+        character.queue = meant;
+        return;
+      }
       this.grid.remove(character);
       const from = character.tile;
       character.tile = { ...neighbour(from, direction), z: from.z };
@@ -1669,8 +1706,8 @@ export class Simulation {
   /** How well it fights, against a certain target where the blow is what matters. */
   private stanceOf(fighter: Fighter, target?: Fighter): Stance {
     if (isMonster(fighter)) {
-      const kind = MONSTERS[fighter.kind];
-      return { ...kind, weapon: { ...FISTS, least: kind.least, most: kind.most }, item: null };
+      const kind = kindOfMonster(fighter.kind);
+      return { ...kind, weapon: { ...FISTS, least: kind.least, most: kind.most, range: kind.range ?? 1 }, item: null };
     }
     const worn = this.wornBy(fighter);
     const item = worn.find(({ kind }) => WEAPONS[kind]) ?? null;
@@ -1742,7 +1779,7 @@ export class Simulation {
       const { area } = monster.place;
       this.resources.cull(area, this.time);
       this.monsters.remove(monster, refillOf(this.resources.herd(area, this.time)));
-    } else this.monsters.remove(monster);
+    } else this.monsters.remove(monster, kindOfMonster(monster.kind).refillMs);
     const { hunting } = monster.place.area;
     if (hunting && this.resources.isHungry(hunting.deer, this.time)) this.resources.spare(hunting.deer, this.time);
     const corpse = this.items.createCorpse({

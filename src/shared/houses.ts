@@ -317,6 +317,10 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
     return this.map.breakableAt(tile);
   }
 
+  stairsAt(tile: Point) {
+    return this.map.stairsAt(tile);
+  }
+
   buildingAt(tile: Point): { name: string } | null {
     return this.plots.get(keyOf(tile))?.home ?? this.map.buildingAt(tile);
   }

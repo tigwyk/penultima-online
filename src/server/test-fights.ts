@@ -1,7 +1,7 @@
 import type { ItemKind } from '../shared/items.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
-import { maxHealth } from '../shared/skills.ts';
+import { maxHealth, maxMana } from '../shared/skills.ts';
 import { TEMPLATES, gearOf, type Template } from '../shared/templates.ts';
 import { testMap } from '../shared/test-map.ts';
 import type { Ground } from '../shared/world-map.ts';
@@ -60,7 +60,7 @@ export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random
   const count = (kind: ItemKind, owner?: number) => [...known.values()]
     .filter((record) => record.kind === kind && (owner === undefined || record.owner === owner))
     .reduce((sum, { amount }) => sum + amount, 0);
-  type Order = ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' };
+  type Order = ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'answer' | 'healer' | 'forester' };
   return {
     sim, run, known, saved, count, first,
     do: (id: number, command: Order) => sim.command(id, command),
@@ -80,7 +80,7 @@ export function dressed(template: Template, id = ANN): { record: Partial<Charact
   const slots: Partial<Record<ItemKind, ItemRecord['slot']>> = { sword: 'right', shield: 'left', bow: 'right' };
   return {
     record: {
-      template, attributes: { ...attributes }, health: maxHealth(attributes),
+      template, attributes: { ...attributes }, health: maxHealth(attributes), mana: maxMana(attributes),
       skills: { ...none, ...Object.fromEntries(Object.entries(skills).map(([skill, points]) => [skill, points * 10])) },
     },
     items: gearOf(skills).map(([kind, amount], i) => item(id * 100 + i, kind, { amount, owner: id, x: i * 32, slot: slots[kind] ?? null })),

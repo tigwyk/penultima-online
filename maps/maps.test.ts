@@ -6,6 +6,7 @@ import { WorldMap, contains, tilesIn, type Rect, type SpawnArea, type TiledMap }
 import { canWorkOn } from '../src/shared/gathering.ts';
 import { MONSTERS, type MonsterKind } from '../src/shared/monsters.ts';
 import { SHOP_REACH } from '../src/shared/shop.ts';
+import { HERBS } from '../src/shared/spells.ts';
 import type { Point } from '../src/shared/tiles.ts';
 import { EDGE, VIEW_RANGE, canReach, distancesTo, type Terrain } from '../src/shared/world.ts';
 import { Land, whyNotBuild, type HouseSize } from '../src/shared/houses.ts';
@@ -255,4 +256,40 @@ test('barrels, crates, pots and hay can be reached and smashed outside the town,
     expect(Math.max(Math.abs(tile.x - x), Math.abs(tile.y - y))).toBeGreaterThan(18);
     expect(tilesIn({ x: tile.x - 2, y: tile.y - 2, width: 5, height: 5 }).some((from) => map.isOpen(from) && canWorkOn(map, from, tile)), `(${tile.x}, ${tile.y})`).toBe(true);
   }
+});
+
+test('two places for each herb can be walked to, away from all that attacks, and the healing ones are close to the town', async () => {
+  const map = await loadMap();
+  const start = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
+  const distances = distancesTo(map, map.size, start);
+  const steps: Record<string, number[]> = {};
+  const town = map.areas.find(({ kind }) => kind === 'town')!;
+  for (const { herb, limit, ...area } of map.herbAreas) {
+    expect(limit).toBe(8);
+    const reached = tilesIn(area).filter((tile) => map.isOpen(tile) && distances[tile.y * map.size + tile.x]! >= 0);
+    expect(reached.length, herb).toBeGreaterThan(100);
+    expect(tilesIn(area).some((tile) => map.buildingAt(tile) || contains(town, tile)), `${herb} at ${area.x}, ${area.y}`).toBe(false);
+    (steps[herb] ??= []).push(Math.min(...reached.map(({ x, y }) => distances[y * map.size + x]!)));
+    for (const { monster, hunting, ...home } of map.spawnAreas) {
+      if (MONSTERS[monster].nature !== 'hunts') continue;
+      for (const danger of [home, ...(hunting ? [hunting.ground] : [])]) {
+        const around: Rect = { x: danger.x - NOTICE_RANGE, y: danger.y - NOTICE_RANGE, width: danger.width + 2 * NOTICE_RANGE, height: danger.height + 2 * NOTICE_RANGE };
+        expect(tilesIn(area).some((tile) => contains(around, tile)), `${herb} at ${area.x}, ${area.y} and ${monster}`).toBe(false);
+      }
+    }
+  }
+  for (const herb of HERBS) expect(steps[herb], herb).toHaveLength(2);
+  for (const near of [...steps.garlic!, ...steps.ginseng!]) expect(near).toBeLessThan(40);
+  for (const far of [...steps.nightshade!, ...steps.mandrake!]) expect(far).toBeGreaterThan(50);
+});
+
+test('an area of herbs needs a known name and a limit', () => {
+  const change = (key: 'name' | 'properties', to: unknown) => {
+    const map: TiledMap = JSON.parse(JSON.stringify(generate(SEED)));
+    const areas = map.layers.flatMap((layer) => (layer.type === 'objectgroup' ? layer.objects : []));
+    Object.assign(areas.find(({ type }) => type === 'herbs')!, { [key]: to });
+    return () => new WorldMap(map, makeTileset());
+  };
+  expect(change('name', 'parsley')).toThrow('Unknown herb "parsley"');
+  expect(change('properties', [])).toThrow('needs a property "limit"');
 });

@@ -117,6 +117,7 @@ test('each rule for the place has its own reason', () => {
   const map = testMap({
     size: 200, sources: [[100, 60, 'tree']], walls: [[110, 60, 1]], inn: { x: 60, y: 30, width: 6, height: 6 }, forester: { x: 90, y: 100 }, spawn: { x: 128, y: 128 },
     spawnAreas: [lair(60, 100, 'skeleton'), pasture, wolves],
+    herbAreas: [{ herb: 'garlic', limit: 1, x: 20, y: 80, width: 12, height: 12 }],
   });
   const grass = { ...map, isGrass: ({ x, y }: Point) => !(x === 80 && y === 60) };
   const why = (x: number, y: number, { builder = { x: x + 3, y: y + 9 }, people = [], things = [], houses = [] }: { builder?: Point; people?: Point[]; things?: Point[]; houses?: [number, number][] } = {}) => {
@@ -134,6 +135,7 @@ test('each rule for the place has its own reason', () => {
     [why(60, 60, { houses: [[66, 60]] }), 'narrow'], [why(60, 60, { houses: [[67, 60]] }), null], [why(60, 60, { houses: [[65, 60]] }), 'grass'],
     [why(60, 43), 'town'], [why(60, 44), null], [why(77, 100), 'town'], [why(76, 100), null], [why(128, 115), 'town'], [why(128, 114), null],
     [why(60, 90), 'danger'], [why(60, 89), null], [why(140, 30), 'danger'], [why(139, 30), null], // the second only by the hunting ground
+    [why(20, 80), null], [why(26, 80, { houses: [[19, 80]] }), 'herbs'],
     [why(20, 60), null], [why(26, 60, { houses: [[19, 60]] }), 'pasture'], [why(26, 60, { houses: [[13, 60]] }), null], [why(32, 60, { houses: [[25, 60]] }), null],
     [why(60, 60, { people: [{ x: 58, y: 60 }] }), 'people'], [why(60, 60, { people: [{ x: 57, y: 60 }] }), null],
     [why(60, 60, { things: [{ x: 65, y: 65 }] }), 'things'], [why(60, 60, { things: [{ x: 66, y: 65 }] }), null],

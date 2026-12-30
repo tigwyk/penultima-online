@@ -49,8 +49,8 @@ export const BUILD_REACH = 12;
 /** How many tiles stay free between a house and the town, and between a house and where something attacks. */
 const FROM_TOWN = 8;
 const FROM_DANGER = 5;
-/** How much of where harmless animals live may be covered by houses, or building would end the hunt. */
-const MOST_OF_PASTURE = 1 / 4;
+/** How much of where harmless animals live or herbs grow may be covered by houses, or building would end the hunt and the harvest. */
+const MOST_BUILT_OVER = 1 / 4;
 /** Nobody may be this close to where a house goes up, or walls would appear in front of a player whose page does not know them yet. */
 export const BUILDING_ROOM = 2;
 /** How far from its doorstep a house can be managed. */
@@ -230,7 +230,7 @@ function shared(a: Rect, b: Rect): number {
 }
 
 /** Why a house cannot stand somewhere. */
-export type Obstacle = 'distant' | 'grass' | 'narrow' | 'town' | 'danger' | 'pasture' | 'people' | 'things';
+export type Obstacle = 'distant' | 'grass' | 'narrow' | 'town' | 'danger' | 'pasture' | 'herbs' | 'people' | 'things';
 
 /**
  * The rules for where a house may stand, null when it may. The page asks to colour the outline, and the server decides. The free ring
@@ -244,13 +244,14 @@ export function whyNotBuild(land: Land, site: Site, builder: Point, people: Iter
   if (!land.isClear(ringOf(site))) return 'narrow';
   const spots = [map.shopkeeper, map.healer, map.banker, map.forester].flatMap((at) => (at ? [{ ...at, width: 1, height: 1 }] : []));
   if ([...map.buildings, map.spawn, ...spots].some((other) => shared(grown(area, FROM_TOWN), other) > 0)) return 'town';
+  const isCrowded = (place: Rect) => shared(area, place) > 0
+    && [site, ...land.houses.values()].reduce((sum, house) => sum + shared(areaOf(house), place), 0) > place.width * place.height * MOST_BUILT_OVER;
   for (const { monster, hunting, ...home } of map.spawnAreas) {
     const attacks = MONSTERS[monster].nature === 'hunts';
     if ([...(attacks ? [home] : []), ...(hunting ? [hunting.ground] : [])].some((other) => shared(grown(area, FROM_DANGER), other) > 0)) return 'danger';
-    if (attacks || shared(area, home) === 0) continue;
-    const covered = [site, ...land.houses.values()].reduce((sum, house) => sum + shared(areaOf(house), home), 0);
-    if (covered > home.width * home.height * MOST_OF_PASTURE) return 'pasture';
+    if (!attacks && isCrowded(home)) return 'pasture';
   }
+  if (map.herbAreas.some(isCrowded)) return 'herbs';
   for (const tile of people) if (contains(yardOf(site), tile)) return 'people';
   return tilesIn(area).some(hasThings) ? 'things' : null;
 }
@@ -293,6 +294,7 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
   get banker() { return this.map.banker; }
   get forester() { return this.map.forester; }
   get spawnAreas() { return this.map.spawnAreas; }
+  get herbAreas() { return this.map.herbAreas; }
   get buildings() { return this.map.buildings; }
 
   isOpen(tile: Point): boolean {

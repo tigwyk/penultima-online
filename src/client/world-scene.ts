@@ -8,6 +8,7 @@ import { rankOf } from '../shared/materials.ts';
 import { strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
+import { SPELL_RANGE, SPELLS, kindOfSpell } from '../shared/spells.ts';
 import { ATTRIBUTES, LESSON_MOST, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
 import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
@@ -27,6 +28,7 @@ import { HealthBars } from './health.ts';
 import { Inventory, type Person, type Resident } from './inventory.ts';
 import { ART_SIZE, drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
+import { Magic, loadSpells } from './magic.ts';
 import { MapView } from './map-view.ts';
 import { createWrecks, loadWrecks } from './wrecks.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
@@ -152,7 +154,7 @@ const REFUSALS: Record<Refusal, string> = {
   dead: 'The dead cannot do that.',
   ghost: 'You are dead. A ghost can only walk. Find the healer.',
   bandage: 'You have no bandages in your backpack.',
-  healthy: 'A bandage is of no use there: nothing hurts.',
+  healthy: 'That is of no use there: nothing hurts.',
   healing: 'You are already applying a bandage.',
   tended: 'Someone else is already applying a bandage there.',
   unskilled: 'Only a healer with at least 80 Healing can help the dead.',
@@ -174,6 +176,14 @@ const REFUSALS: Record<Refusal, string> = {
   sold: 'That is no longer for sale. You bought nothing.',
   repriced: 'The price has just changed. You bought nothing. Look at the new price first.',
   idle: 'This vendor does not sell at the moment, because its fee is not paid.',
+  spellbook: 'You have no spellbook in your backpack.',
+  noHerbs: 'You do not have the herbs for that spell in your backpack.',
+  mana: 'You do not have enough mana. It returns with time.',
+  unlearned: 'You do not know enough Magery for that spell.',
+  casting: 'You are already casting a spell.',
+  unseen: `A spell cannot reach that from here. Come within ${SPELL_RANGE} steps, with nothing in between.`,
+  inhuman: 'That spell is only for people.',
+  lifeless: 'No spell brings back the dead. Find the healer.',
   novice: `Only someone with at least ${CONTRACT.from / 10} points in a craft can write contracts for it.`,
   cloth: 'You have no cloth in your backpack to write on.',
   standing: 'Someone stands there. Step aside first.',
@@ -194,6 +204,7 @@ const REFUSALS: Record<Refusal, string> = {
   narrow: 'Something is right next to it. A house needs one free tile all around.',
   town: 'That is too close to the town.',
   danger: 'Monsters or wild beasts live too close to it.',
+  herbs: 'Houses already cover as much as they may of the land where herbs grow here.',
   pasture: 'Houses already cover as much as they may of the land where these animals live.',
   people: 'Someone stands too close. Nobody, not even you, may be within two tiles of it.',
   things: 'Something lies on the ground there.',
@@ -309,6 +320,7 @@ export class WorldScene extends Phaser.Scene {
   /** Which way those who work are facing and what tool they use, by their id. */
   private readonly working = new Map<number, { direction: Direction; tool?: Worn[number]; hit?: boolean }>();
   private bursts!: Bursts;
+  private magic!: Magic;
   private mist!: Mist;
   /** What lies on the ground in view. */
   private readonly items = new Map<number, GroundItem>();
@@ -365,6 +377,7 @@ export class WorldScene extends Phaser.Scene {
         this.others.set(id, other);
         this.colour(id);
         if (message.working) this.working.set(id, message);
+        if (message.casting) this.magic.begin(id, message.casting);
         this.dress(id);
         this.inventory.showFigure(id);
         break;
@@ -439,6 +452,7 @@ export class WorldScene extends Phaser.Scene {
         this.working.delete(message.id);
         this.swings.delete(message.id);
         this.arrivals.delete(message.id);
+        this.magic.end(message.id);
         break;
       case 'work':
         this.working.set(message.id, message);
@@ -542,6 +556,24 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'healingEnded':
         this.chat.notice(HEALING_ENDS[message.reason]);
+        break;
+      case 'mana':
+        this.bars.showMana(message.mana, message.maximum);
+        this.inventory.showMana(message.mana);
+        break;
+      case 'casting': {
+        const { id, spell } = message;
+        const at = this.figure(id);
+        this.magic.begin(id, spell);
+        if (at) this.bars.float(SPELLS[spell].name, 'cast', { x: at.x, y: at.y - HEAD_HEIGHT }, 0);
+        break;
+      }
+      case 'castingEnded':
+        this.magic.end(message.id);
+        if (message.reason) this.chat.notice('You were hit and lost the spell.');
+        break;
+      case 'spell':
+        this.showSpell(message);
         break;
       case 'offerLife':
         this.showLifeOffer(message.name);
@@ -684,6 +716,7 @@ export class WorldScene extends Phaser.Scene {
     loadTiles(this, this.map.map);
     loadFlames(this);
     loadWrecks(this);
+    loadSpells(this);
     this.load.image('arrow-art', 'placeholder/arrow.png');
     this.load.image(PEOPLE, PIECES.picture);
     this.load.json(PEOPLE, PIECES.places);
@@ -703,6 +736,7 @@ export class WorldScene extends Phaser.Scene {
     createAtmosphere(this);
     createWrecks(this);
     this.mapView = new MapView(this, this.map);
+    this.magic = new Magic(this);
     this.mist = new Mist(this);
     this.bursts = new Bursts(this, this.map);
     this.createAnimations();
@@ -752,6 +786,8 @@ export class WorldScene extends Phaser.Scene {
       mover.update(delta);
       this.show(sprite, mover, id, look);
     }
+    this.magic.update(now, (id) => this.figure(id));
+    this.bars.setMage(this.inventory.isMage && !this.ghost);
     this.ghostPanel.update(this.walker.tile, this.map.healer);
     const region = this.map.map.regionAt(this.walker.tile);
     if (region && region !== this.region) this.chat.notice(`${this.region = region}.`);
@@ -854,9 +890,8 @@ export class WorldScene extends Phaser.Scene {
           .sort((a, b) => b[1].sprite.depth - a[1].sprite.depth);
         return found ? { id: found[0], name: capital(found[1].name), away: this.strikingDistance(found[1]) } : null;
       },
-      nearestMonster: () => {
-        return this.monsters().sort((a, b) => this.strikingDistance(a[1]) - this.strikingDistance(b[1]))[0]?.[0] ?? null;
-      },
+      nearestMonster: () => this.nearestMonster(),
+      monsterToCastAt: () => this.target ?? this.nearestMonster(),
       personUnder: (screen) => {
         const point = worldAt(screen);
         return this.peopleAtHand().sort((a, b) => b.sprite.depth - a.sprite.depth)
@@ -904,6 +939,10 @@ export class WorldScene extends Phaser.Scene {
 
   private monsters(): [number, Other][] {
     return [...this.others].filter(([, { monster }]) => monster);
+  }
+
+  private nearestMonster(): number | null {
+    return this.monsters().sort((a, b) => this.strikingDistance(a[1]) - this.strikingDistance(b[1]))[0]?.[0] ?? null;
   }
 
   /** In steps. Whoever is behind a rock, however close, comes after all that are in plain view. */
@@ -989,6 +1028,32 @@ export class WorldScene extends Phaser.Scene {
     }
     const kind = damage > 0 ? 'hurt' : blocked ? 'block' : 'miss';
     this.bars.float({ hurt: String(damage), block: 'blocked', miss: 'miss' }[kind], kind, { x: to.x, y: to.y - figureOf(this.others.get(target)?.look ?? 'player').up }, shot ? ARROW_MS : 150);
+  }
+
+  private showSpell({ id, spell, target, direction, result, amount }: Extract<ServerMessage, { type: 'spell' }>): void {
+    const { name } = SPELLS[spell];
+    const { heals } = kindOfSpell(spell);
+    this.magic.end(id);
+    this.swings.set(id, { action: 'strike', direction });
+    if (id === this.id) {
+      if (target === this.id) this.inventory.firstSteps.did('castHeal');
+      if (this.others.get(target)?.monster === 'skeleton') this.inventory.firstSteps.did('castAt');
+      if (result === 'fails') this.chat.notice(`Your ${name} fails.`);
+    }
+    if (heals && result === 'works' && [id, target].includes(this.id)) {
+      this.chat.notice(`${id === this.id ? `Your ${name}` : `The ${name} of ${this.nameOf(id) ?? 'someone'}`} gives back ${amount} health.`);
+    }
+    const [from, to] = [this.figure(id), this.figure(target)];
+    if (result === 'fails') {
+      if (from) this.bars.float('fails', 'miss', { x: from.x, y: from.y - HEAD_HEIGHT }, 0);
+      return;
+    }
+    if (!to) return;
+    const { up } = figureOf(this.others.get(target)?.look ?? 'player');
+    const wait = this.magic.show(spell, from, to, up);
+    this.arrivals.set(target, performance.now() + wait);
+    const [text, kind] = result === 'misses' ? ['miss', 'miss'] as const : heals ? [`+${amount}`, 'heal'] as const : [String(amount), 'hurt'] as const;
+    this.bars.float(text, kind, { x: to.x, y: to.y - up }, wait);
   }
 
   /** Shows a figure falling dead. The one it was goes on as a ghost, or is gone. */

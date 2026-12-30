@@ -1,5 +1,6 @@
 import { kindOf, type ItemKind } from './items.ts';
 import type { Looks } from './looks.ts';
+import { HERBS } from './spells.ts';
 import { ATTRIBUTES, LEAST_ATTRIBUTE, SKILLS, type Sheet, type Skill } from './skills.ts';
 
 /** What a new character is good at, in points. All other skills start at 0. */
@@ -19,6 +20,11 @@ export const TEMPLATES = {
     name: 'Archer',
     skills: { archery: 50, tactics: 40, healing: 30 },
     attributes: { strength: 30, dexterity: 40, intelligence: 10 },
+  },
+  mage: {
+    name: 'Mage',
+    skills: { magery: 50, meditation: 40, healing: 30 },
+    attributes: { strength: 25, dexterity: 10, intelligence: 45 },
   },
   smith: {
     name: 'Smith',
@@ -41,7 +47,10 @@ export const FIRST_STEPS = {
   holdBow: { what: 'Hold your bow', how: 'Double-click it in your backpack. It needs both hands.' },
   fight: { what: 'Fight a skeleton', how: 'They are 50 steps down and left of the square. Double-click one. Leave the knights alone for now.' },
   shoot: { what: 'Shoot a skeleton', how: 'They are 50 steps down and left of the square. Double-click one, then stand still. Leave the knights alone for now.' },
+  castHeal: { what: 'Heal yourself with a spell', how: 'When you are hurt, press 1. Or double-click your spellbook, choose Heal and click yourself.' },
+  castAt: { what: 'Cast a spell at a skeleton', how: 'They are 50 steps down and left of the square. Press 4 for a Fireball at the nearest, then stand still until it flies. Leave the knights alone for now.' },
   loot: { what: 'Loot its corpse', how: 'Double-click the corpse.' },
+  herb: { what: 'Pick a herb', how: 'Garlic grows 30 steps up from the square, just outside the town. Double-click a plant when you stand next to it.' },
   mine: { what: 'Mine some ore', how: 'The rocks are straight up from the square. Double-click your pickaxe, then a rock.' },
   chop: { what: 'Chop some wood', how: 'Double-click your axe, then a tree.' },
   smelt: { what: 'Smelt the ore', how: 'The smithy is up and left of the square. Double-click the ore, then the forge.' },
@@ -77,6 +86,11 @@ const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; 
   parrying: { gear: [['shield', 1]], steps: [] },
   tactics: { gear: [], steps: [] },
   healing: { gear: [['bandage', 50]], steps: [] },
+  magery: {
+    gear: [['spellbook', 1], ...HERBS.map((herb) => [herb, 20] as const)],
+    steps: ['castHeal', 'castAt', 'loot', 'herb'],
+  },
+  meditation: { gear: [], steps: [] },
   mining: { gear: [['pickaxe', 1]], steps: ['mine'] },
   lumberjacking: { gear: [['axe', 1]], steps: ['chop'] },
   blacksmithing: {

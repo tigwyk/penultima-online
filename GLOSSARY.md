@@ -202,9 +202,25 @@ _Avoid_: Rare, epic, masterwork
 The skill of casting spells from a spellbook.
 _Avoid_: Wizardry, mage class
 
-**Reagent**:
-A gathered or bought ingredient consumed by casting a spell.
-_Avoid_: Component, material (which crafting uses)
+**Spell**:
+Something a character casts from a spellbook at itself or at someone in sight. It takes a moment to cast, and uses up mana and herbs when it is done.
+_Avoid_: Ability, skill, power
+
+**Spellbook**:
+The item that lets whoever carries it cast spells. Every spellbook holds all spells.
+_Avoid_: Grimoire, spell list
+
+**Mana**:
+What casting spells uses up. A character has at most as much as its intelligence, and it returns by itself.
+_Avoid_: Magic points, energy
+
+**Meditation**:
+The skill that makes mana return faster. It does not work in armour of metal.
+_Avoid_: Focus, trance
+
+**Herb**:
+A plant that casting a spell uses up. It grows wild, and the shopkeeper sells it too.
+_Avoid_: Reagent, component, material (which crafting uses)
 
 ## Crime
 

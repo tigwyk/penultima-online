@@ -8,13 +8,14 @@ import {
   type Access, type Corpse, type Slot, type Worn,
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
+import { SPELLS, herbsOf, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
 import type { Breakable } from '../shared/world-map.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
 import { DEEDS, type HouseView, type Vendor } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { LOTS, SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import {
-  ATTRIBUTES, ATTRIBUTE_CAP, LESSON_MOST, LOCKS, SKILLS, SKILL_CAP, maxHealth, maxStamina, noSkills, titleOf, total, type Attribute, type Lock, type Sheet, type Skill,
+  ATTRIBUTES, ATTRIBUTE_CAP, LESSON_MOST, LOCKS, SKILLS, SKILL_CAP, maxHealth, maxMana, maxStamina, noSkills, successChance, titleOf, total, type Attribute, type Lock, type Sheet, type Skill,
 } from '../shared/skills.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
@@ -93,6 +94,8 @@ export interface Ground extends HouseGround, VendorGround {
   /** The monster drawn at a point, and how many tiles away it is: far more where something is in the way. */
   monsterUnder(screen: Point): { id: number; name: string; away: number } | null;
   nearestMonster(): number | null;
+  /** What the character fights, or else the nearest one. */
+  monsterToCastAt(): number | null;
   /** The nearest one. */
   personAtHand(): Person | null;
   /** While something is dragged, the mouse must not walk the character. */
@@ -190,6 +193,10 @@ export class Inventory {
   /** What the box that asks whether to recycle is about. */
   private recycling: ItemView | null = null;
   private skillsNow = noSkills();
+  /** The spells, each with what it takes. */
+  private readonly book: ItemWindow;
+  private readonly spells = new Map<Spell, CraftRow>();
+  private mana = 0;
   /** Shown while the character is close to the shopkeeper. */
   private readonly shop: ItemWindow;
   private readonly gold = document.createElement('p');
@@ -230,8 +237,8 @@ export class Inventory {
   private gift: { item: number; amount: number; person: number } | null = null;
   /** What can be done with a person who was clicked with the right button. */
   private readonly menu = document.createElement('div');
-  /** A tool or bandage waiting for the player to click what to use it on. */
-  private aiming: { tool: ItemView; at: Workplace | 'person' } | null = null;
+  /** A tool, bandage or spell waiting for the player to click what to use it on. */
+  private aiming: { tool: ItemView; at: Workplace | 'person' } | { spell: Spell } | null = null;
   private pointer: { at: Point; target: EventTarget | null } | null = null;
 
   constructor(canvas: HTMLCanvasElement, ground: Ground, send: (message: ClientMessage) => void) {
@@ -265,6 +272,12 @@ export class Inventory {
     this.fillCraft();
     this.craft.element.hidden = true;
 
+    this.book = this.addWindow('Spellbook', () => this.toggle(this.book));
+    this.book.content.className = 'craft';
+    this.book.moveTo(12, 12);
+    this.fillBook();
+    this.book.element.hidden = true;
+
     this.shop = this.addWindow('Shopkeeper', () => this.closeShop());
     this.shop.content.className = 'craft shop';
     this.shop.moveTo(12, 12);
@@ -295,9 +308,14 @@ export class Inventory {
       this.hailing = null;
       if (this.aiming) {
         ground.setDragging(true); // this press must not walk
-        const { tool, at: kind } = this.aiming;
+        const { aiming } = this;
         this.aiming = null;
         if (event.button !== 0) return;
+        if ('spell' in aiming) {
+          this.cast(aiming.spell, this.castableUnder(aiming.spell, at(event)));
+          return;
+        }
+        const { tool, at: kind } = aiming;
         if (kind !== 'person') this.work(tool, ground.workplaceUnder(kind, at(event)) ?? ground.tileAt(at(event)));
         else this.bandage(ground.personUnder(at(event))?.id ?? (ground.isOwn(at(event)) ? ground.ownId() : null));
         return;
@@ -400,6 +418,7 @@ export class Inventory {
     if (this.described === item.id) this.tip.textContent = tipOf(item);
     this.showWorn();
     this.showCraft();
+    this.showBook();
     this.showShop();
     if (item.kind === 'ore' && place.in === 'pack') this.firstSteps.did('mine');
     if (item.kind === 'log' && place.in === 'pack') this.firstSteps.did('chop');
@@ -429,6 +448,7 @@ export class Inventory {
     this.tip.hidden = true;
     this.showWorn();
     this.showCraft();
+    this.showBook();
     this.showShop();
   }
 
@@ -499,6 +519,7 @@ export class Inventory {
       this.rows.get(attribute)!.show(String(attributes[attribute]), locks[attribute]);
     }
     this.rows.get('health')!.show(String(maxHealth(attributes)));
+    this.rows.get('mana')!.show(String(maxMana(attributes)));
     this.rows.get('stamina')!.show(String(maxStamina(attributes)));
     this.caps.textContent = `Your skills add up to ${(total(skills) / 10).toFixed(1)} of ${SKILL_CAP / 10}, your attributes to ${total(attributes)} of ${ATTRIBUTE_CAP}. `
       + `At the limit, one marked ${MARKS.rise} only rises when another marked ${MARKS.fall} falls. ${MARKS.stay} stays. Click a mark to change it.`;
@@ -507,6 +528,7 @@ export class Inventory {
     this.skillTitle.textContent = titleOf(skills) ? `Others see you as ${titleOf(skills)}.` : '';
     this.showWorn();
     this.showCraft();
+    this.showBook();
     if (arrived) this.firstSteps.choose(skills);
   }
 
@@ -534,7 +556,7 @@ export class Inventory {
     const breakable = free && !this.drag && !resident && !vendor && !station && !seen && this.ground.breakableUnder(pointer.at);
     const sign = free && !this.drag && !resident && !vendor && !seen && this.ground.signUnder(pointer.at);
     if (pointer?.target === this.canvas) {
-      this.setCursor(this.houses.planning ? cursor('aim') : this.aiming ? cursor(this.fits(this.aiming.at, pointer.at) ? USES[this.aiming.at] : 'aim')
+      this.setCursor(this.houses.planning ? cursor('aim') : this.aiming ? cursor(this.aimed(this.aiming, pointer.at))
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
         : resident === 'healer' ? cursor('heal')
         : resident === 'forester' ? cursor('look')
@@ -581,6 +603,76 @@ export class Inventory {
 
   private holds(kind: ItemKind): boolean {
     return [...this.items.values()].some(({ item }) => item.kind === kind && item.place.in === 'worn');
+  }
+
+  /** What the pointer looks like while the player chooses what to use something on. */
+  private aimed(aiming: NonNullable<typeof this.aiming>, screen: Point): Cursor {
+    if ('spell' in aiming) return this.castableUnder(aiming.spell, screen) === null ? 'aim' : 'cast';
+    return this.fits(aiming.at, screen) ? USES[aiming.at] : 'aim';
+  }
+
+  /** Whether the player has any use for mana. */
+  get isMage(): boolean {
+    return this.skillsNow.magery > 0 || this.hasSpellbook;
+  }
+
+  private get hasSpellbook(): boolean {
+    return this.held({ kind: 'spellbook' }) > 0;
+  }
+
+  showMana(mana: number): void {
+    this.mana = mana;
+    this.showBook();
+  }
+
+  private fillBook(): void {
+    const note = document.createElement('p');
+    const list = document.createElement('ul');
+    note.textContent = 'Stand still while you cast: a step or a wound ends the spell. The numbers are keys that cast without the mouse, healing yourself.';
+    note.style.marginBottom = '12px';
+    for (const [i, spell] of (Object.keys(SPELLS) as Spell[]).entries()) {
+      const { name, herbs } = SPELLS[spell];
+      const row = new CraftRow({ kind: herbs[0] }, `${i + 1}. ${name}`, 'Cast', () => this.aimSpell(spell));
+      this.spells.set(spell, row);
+      list.append(row.element);
+    }
+    this.book.content.append(note, list);
+  }
+
+  /** Compares every spell with the skill, the mana and the herbs directly in the backpack, as the server does. */
+  private showBook(): void {
+    if (this.book.element.hidden) return;
+    for (const [spell, row] of this.spells) {
+      const { mana, herbs, task } = kindOfSpell(spell);
+      const has = herbs.map((kind) => this.held({ kind }));
+      const skilled = this.skillsNow.magery >= task.from * 10;
+      row.show(
+        `${mana} mana, ${herbsOf(spell)} (you have ${has.join(', ')})`, this.mana >= mana && has.every((amount) => amount > 0),
+        `${spellDetails(spell)}. ${skilled ? `Success ${Math.round(successChance(this.skillsNow.magery, task) * 100)}%` : `Needs Magery ${task.from}`}`, skilled,
+      );
+    }
+  }
+
+  private openBook(): void {
+    this.book.element.hidden = false;
+    this.book.raise();
+    this.showBook();
+  }
+
+  private aimSpell(spell: Spell): void {
+    this.aiming = { spell };
+    this.ground.notice(`Click ${kindOfSpell(spell).heals ? 'whom to heal: yourself or someone in sight' : 'a monster in sight'}. Escape cancels.`);
+  }
+
+  /** Whoever a spell could be for, drawn at a point. */
+  private castableUnder(spell: Spell, screen: Point): number | null {
+    if (!kindOfSpell(spell).heals) return this.ground.monsterUnder(screen)?.id ?? null;
+    return this.ground.personInView(screen)?.id ?? (this.ground.isOwn(screen) ? this.ground.ownId() : null);
+  }
+
+  private cast(spell: Spell, id: number | null): void {
+    if (id === null) this.ground.notice(kindOfSpell(spell).heals ? 'There is nobody to heal there.' : 'There is nothing to cast that at.');
+    else this.send({ type: 'cast', spell, id });
   }
 
   /** Whether what is being used is good for something drawn at a point and within reach. */
@@ -677,7 +769,7 @@ export class Inventory {
     content.className = 'skills';
     for (const [key, name] of [
       ...Object.entries(SKILLS).map(([skill, { name }]) => [skill, name] as const), ...Object.entries(ATTRIBUTES),
-      ['health', 'Health'], ['stamina', 'Stamina'],
+      ['health', 'Health'], ['mana', 'Mana'], ['stamina', 'Stamina'],
     ] as const) {
       const row = new SheetRow(name, (lock) => this.send({ type: 'lock', what: key as Skill | Attribute, lock }));
       this.rows.set(key, row);
@@ -1169,6 +1261,7 @@ export class Inventory {
       return;
     }
     this.send({ type: 'move', id: item.id, amount, to });
+    if (isHerb(item.kind) && item.place.in === 'ground' && to.in !== 'ground') this.firstSteps.did('herb');
   }
 
   private offer(item: ItemView, amount: number, person?: Person): void {
@@ -1309,7 +1402,11 @@ export class Inventory {
     } else if (item.kind in DEEDS) {
       if (item.place.in === 'pack') this.houses.startPlanning(item);
       else this.ground.notice('Take it into your backpack first.');
-    } else if (item.kind === 'sewingkit') {
+    } else if (item.kind === 'spellbook') {
+      if (item.place.in !== 'pack') this.ground.notice('Take it into your backpack first.');
+      else this.openBook();
+    } else if (isHerb(item.kind) && item.place.in === 'ground') this.move(item, item.amount, { in: 'pack', at: null });
+    else if (item.kind === 'sewingkit') {
       if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
       else this.openCraft('anywhere');
     } else if (item.repairs) {
@@ -1355,7 +1452,14 @@ export class Inventory {
     if (!typing && this.houses.press(event.key)) event.preventDefault();
     if (typing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const key = event.key.toLowerCase();
-    if (!'ickefqtrhx?'.includes(key)) return;
+    const spell = Object.keys(SPELLS)[Number(key) - 1];
+    if (isSpell(spell)) {
+      event.preventDefault();
+      this.aiming = null;
+      this.cast(spell, kindOfSpell(spell).heals ? this.ground.ownId() : this.ground.monsterToCastAt());
+      return;
+    }
+    if (!'ickefqtrhxb?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -1367,6 +1471,11 @@ export class Inventory {
         break;
       case 'k':
         this.toggle(this.skills);
+        break;
+      case 'b':
+        if (!this.book.element.hidden) this.toggle(this.book);
+        else if (this.hasSpellbook) this.openBook();
+        else this.ground.notice('You have no spellbook in your backpack. The shopkeeper sells them.');
         break;
       case '?':
         this.toggle(this.help);

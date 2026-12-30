@@ -63,7 +63,7 @@ export class ShardDatabase {
   async load(): Promise<World> {
     const world = await this.client.query<{ time: number }>('SELECT time FROM world');
     const characters = await this.client.query<CharacterRecord>(
-      'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health FROM characters ORDER BY id',
+      'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana FROM characters ORDER BY id',
     );
     const items = await this.client.query<ItemRecord>(
       'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs FROM items',
@@ -112,13 +112,13 @@ export class ShardDatabase {
           OR EXISTS (SELECT 1 FROM jsonb_populate_recordset(NULL::characters, $2) r WHERE r.id = c.id AND r.name <> c.name)
         `, [removedCharacters, JSON.stringify(characters)]);
         await this.client.query(`
-          INSERT INTO characters (id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health)
-          SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health
+          INSERT INTO characters (id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana)
+          SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana
           FROM jsonb_populate_recordset(NULL::characters, $1)
           ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name, account = EXCLUDED.account, tint = EXCLUDED.tint, looks = EXCLUDED.looks, direction = EXCLUDED.direction,
             x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, template = EXCLUDED.template,
-            skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, locks = EXCLUDED.locks, health = EXCLUDED.health
+            skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, locks = EXCLUDED.locks, health = EXCLUDED.health, mana = EXCLUDED.mana
         `, [JSON.stringify(characters)]);
         await this.client.query(`
           INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs)

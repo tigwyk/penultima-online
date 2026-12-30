@@ -15,12 +15,11 @@ const looks = $('#looks');
 const abilities = $('#abilities');
 const next = $<HTMLButtonElement>('#next');
 
-/** Intelligence does nothing until there is magic, so nobody is asked to spend points on it. */
 const ATTRIBUTE_USES = {
   strength: 'More health, harder hits, heavier loads.',
   dexterity: 'Faster blows and shots.',
-} satisfies Partial<Record<Attribute, string>>;
-const UNUSED = { intelligence: START_ATTRIBUTES.least } as const;
+  intelligence: 'More mana, stronger spells.',
+} satisfies Record<Attribute, string>;
 
 const SKILL_USES: Record<Skill, string> = {
   swordsmanship: 'Hit more and be hit less with a sword, katana or war axe.',
@@ -30,6 +29,8 @@ const SKILL_USES: Record<Skill, string> = {
   parrying: 'A shield blocks more blows and arrows.',
   tactics: 'Every blow and shot does more damage.',
   healing: 'Bandages heal more and fail less.',
+  magery: 'Cast stronger spells and fail less.',
+  meditation: 'Mana returns faster, but not in metal armour.',
   mining: 'Dig ore from rocks and smelt it.',
   lumberjacking: 'Chop trees for logs.',
   blacksmithing: 'Make and repair weapons and armour.',
@@ -101,8 +102,7 @@ function slider(label: string, least: number, most: number, onInput: () => void)
 
 const ATTRIBUTE_NAMES = Object.keys(ATTRIBUTE_USES) as (keyof typeof ATTRIBUTE_USES)[];
 const attributes = ATTRIBUTE_NAMES.map((attribute, i) => {
-  const { least, most } = START_ATTRIBUTES;
-  const total = START_ATTRIBUTES.total - UNUSED.intelligence;
+  const { least, most, total } = START_ATTRIBUTES;
   const made = slider(ATTRIBUTES[attribute], least, most, () => {
     balance(attributes, i, { least, most, total, exact: true });
     markPreset();
@@ -152,8 +152,8 @@ function chosenSkills(): Start['skills'] {
 }
 
 function chosenStart(): Start {
-  const [strength, dexterity] = attributes.map(({ points }) => points) as [number, number];
-  return { skills: chosenSkills(), attributes: { strength, dexterity, ...UNUSED } };
+  const [strength, dexterity, intelligence] = attributes.map(({ points }) => points) as [number, number, number];
+  return { skills: chosenSkills(), attributes: { strength, dexterity, intelligence } };
 }
 
 /** Marks the ready-made start that the choices still match, if any. */

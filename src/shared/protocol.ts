@@ -7,6 +7,7 @@ import {
   ACCESS, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
 } from './items.ts';
 import { isWare, type Ware } from './shop.ts';
+import { isSpell, type Spell } from './spells.ts';
 import { ATTRIBUTES, LESSON_MOST, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
 import { TEMPLATES, isAllowedStart, type Choice, type StartChoice, type Template } from './templates.ts';
 import type { Direction, Point, Position } from './tiles.ts';
@@ -70,6 +71,8 @@ export type ClientMessage =
   | { type: 'takeAll'; id: number }
   /** Puts a bandage on a character, which may be the sender's own. */
   | { type: 'bandage'; id: number }
+  /** Casts a spell from the spellbook at a monster or on a character, which may be the sender's own. */
+  | { type: 'cast'; spell: Spell; id: number }
   /** Whether a ghost lets the one who asked bring it back. */
   | { type: 'answer'; yes: boolean }
   /** Asks the healer for life. */
@@ -115,7 +118,7 @@ export type ClientMessage =
   | { type: 'demolish' }
   /** Sets whether a skill or attribute may rise, gives way at the cap, or stays as it is. */
   | { type: 'lock'; what: Skill | Attribute; lock: Lock }
-  /** Ends work and a fight. */
+  /** Ends work, a spell and a fight. */
   | { type: 'stop' };
 
 /** Why something the player asked for did not happen. */
@@ -124,6 +127,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead'
   | 'vendorsFull' | 'occupied' | 'stocked' | 'vendors' | 'filled' | 'vendorFull' | 'sold' | 'repriced' | 'idle'
   | 'novice' | 'cloth'
+  | 'spellbook' | 'noHerbs' | 'mana' | 'unlearned' | 'casting' | 'unseen' | 'inhuman' | 'lifeless'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
   | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle;
 
@@ -165,6 +169,8 @@ export type ServerMessage =
     worn?: Worn;
     /** What it works with, if it does. */
     tool?: Worn[number];
+    /** What it is casting, if it is. */
+    casting?: Spell;
     monster?: MonsterKind; ghost?: boolean;
     /** What its highest skill makes it, if that is high enough. */
     title?: string;
@@ -213,6 +219,14 @@ export type ServerMessage =
   | { type: 'healed'; id: number; patient: number; amount: number }
   /** The receiver's bandage came to nothing. */
   | { type: 'healingEnded'; reason: HealingEnd }
+  /** The mana of the receiver. */
+  | { type: 'mana'; mana: number; maximum: number }
+  /** Someone in view, or the receiver, began to cast a spell. */
+  | { type: 'casting'; id: number; spell: Spell }
+  /** And stopped before it was done. Only the caster is told why, unless a refusal says so or it chose to. */
+  | { type: 'castingEnded'; id: number; reason?: 'hurt' }
+  /** The spell is done, facing this way. It gave back or took so much health, or failed, or missed. */
+  | { type: 'spell'; id: number; spell: Spell; target: number; direction: Direction; result: 'works' | 'fails' | 'misses'; amount: number }
   /** Someone wants to bring the receiver back to life, or null when that is over. */
   | { type: 'offerLife'; name: string | null }
   /** How the receiver's attempt to make this ended. A failure costs half the materials. */
@@ -416,6 +430,10 @@ export function parseClientMessage(text: string): ClientMessage | null {
   }
   if (message.type === 'cancel') return { type: 'cancel' };
   if (message.type === 'attack') return isWhole(message.id, -MAX_ID, MAX_ID) ? { type: 'attack', id: message.id } : null;
+  if (message.type === 'cast') {
+    const { spell, id } = message;
+    return isSpell(spell) && isWhole(id, -MAX_ID, MAX_ID) ? { type: 'cast', spell, id } : null;
+  }
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
   if (message.type === 'healer' || message.type === 'forester') return { type: message.type };
   if (message.type === 'lock') {

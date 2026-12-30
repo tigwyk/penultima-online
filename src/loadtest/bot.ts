@@ -277,7 +277,7 @@ export class Bot {
  * Warriors are good with their favourite weapon.
  */
 function choiceFor({ role, favourite }: Life, name: string): Choice {
-  if (role === 'archer') return { looks: randomLooks(), template: role };
+  if (role === 'archer' || role === 'mage') return { looks: randomLooks(), template: role };
   if (role === 'warrior') {
     const { skills: { swordsmanship, ...others }, attributes } = TEMPLATES.warrior;
     return { looks: randomLooks(), template: 'custom', skills: { [WEAPONS[favourite]!.skill!]: swordsmanship, ...others }, attributes };

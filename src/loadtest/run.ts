@@ -8,7 +8,7 @@ import { createSessions } from '../server/test-sessions.ts';
 import { TICK_MS } from '../server/simulation.ts';
 import { MONSTERS } from '../shared/monsters.ts';
 import type { Point } from '../shared/tiles.ts';
-import { tilesIn, type SpawnArea, type WorldMap } from '../shared/world-map.ts';
+import { tilesIn, type Rect, type SpawnArea, type WorldMap } from '../shared/world-map.ts';
 import { distancesTo } from '../shared/world.ts';
 import { Bot } from './bot.ts';
 import { MELEE, RANGED, findTown, newKept, newTally, type Work } from './life.ts';
@@ -60,7 +60,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     players = new Players();
     const town = findTown(map);
     const work = busy ? { town, tally: newTally() } : undefined;
-    const roles = homes.map((_, i) => (busy && i >= crowd && i % 3 === 0 ? (['warrior', 'archer'] as const)[i % 2]! : 'worker'));
+    const roles = homes.map((_, i) => (busy && i >= crowd && i % 3 === 0 ? (['warrior', 'archer'] as const)[i % 2]! : busy && i >= crowd && i % 12 === 1 ? 'mage' : 'worker'));
     const grounds = huntingGrounds(map, square, count);
     const pastures = huntingGrounds(map, square, count, ({ monster }) => !MONSTERS[monster].undead);
     // Some archers, and warriors with the dagger they begin with, live among the animals.
@@ -68,9 +68,15 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     // And some hunt the deer whose loss makes wolves hungry.
     const wood = huntingGrounds(map, square, count, (area) => map.spawnAreas.some(({ hunting }) => hunting?.deer === area));
     for (const [i, role] of roles.entries()) if (role === 'archer' && i % 24 === 9) homes[i] = wood[i]!;
+    // Half of the mages live where herbs grow, and only heal.
+    const herbs = placesIn(map, square, map.herbAreas);
+    for (const [i, role] of roles.entries()) if (role === 'mage' && i % 24 === 1) {
+      const tiles = herbs[Math.floor(i / 24) % herbs.length]!;
+      homes[i] = tiles[Math.floor(Math.random() * tiles.length)]!;
+    }
     if (village) for (const i of homes.keys()) homes[i] = homeIn(village, i, town.smithy.tile) ?? homes[i]!;
     const kept = newKept();
-    const arms = roles.map((role, i) => { const some = role === 'archer' ? RANGED : MELEE; return some[Math.floor(i / 6) % some.length]!; });
+    const arms = roles.map((role, i) => { if (role === 'mage') return 'dagger'; const some = role === 'archer' ? RANGED : MELEE; return some[Math.floor(i / 6) % some.length]!; });
     await players.join(port, homes, map, { work: work && ((i) => (looter && i < crowd ? { ...work, looter } : i >= village!.firstBot ? { ...work, ...workIn(village!, i, kept) } : { ...work, role: roles[i]!, favourite: arms[i]! })) });
     const { bots } = players;
 
@@ -84,7 +90,9 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     await sleep(seconds * 1000);
     const tally = work && structuredClone(work.tally);
     const botDelay = percentile(players.lateMs, 0.95);
-    const disconnected = bots.filter((bot) => bot.disconnected).length;
+    const lost = bots.filter((bot) => bot.disconnected);
+    for (const bot of lost) console.error(`A bot was disconnected: ${bot.state}`);
+    const disconnected = lost.length;
     const neighbours = bots.map((bot) => bot.neighbours.size);
     shard.send('report');
     const [report] = await once(shard, 'message') as [ShardReport];
@@ -210,11 +218,15 @@ export function spreadOut(map: WorldMap, start: Point, count: number, isFree: (t
   });
 }
 
+/** The tiles of each area that `start` connects to. */
+function placesIn(map: WorldMap, start: Point, areas: readonly Rect[]): Point[][] {
+  const distances = distancesTo(map, map.size, start);
+  return areas.map((area) => tilesIn(area).filter(({ x, y }) => distances[y * map.size + x]! >= 0));
+}
+
 /** Places spread over the areas where skeletons live, or others. */
 export function huntingGrounds(map: WorldMap, start: Point, count: number, wanted: (area: SpawnArea) => boolean = ({ monster }) => monster === 'skeleton'): Point[] {
-  const distances = distancesTo(map, map.size, start);
-  const areas = map.spawnAreas.filter(wanted)
-    .map((area) => tilesIn(area).filter(({ x, y }) => distances[y * map.size + x]! >= 0));
+  const areas = placesIn(map, start, map.spawnAreas.filter(wanted));
   return Array.from({ length: count }, (_, i) => {
     const tiles = areas[i % areas.length]!;
     return tiles[Math.floor(Math.random() * tiles.length)]!;

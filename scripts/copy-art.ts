@@ -2,7 +2,7 @@
  * Copies the purchased art that the game uses into public/placeholder, which Git ignores.
  *
  * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>" ["<folder of the animals pack>" ["<.unitypackage of the character creator>"]]]]
- * Without the second, arrows are drawn in code; without the third, the mouse has the browser's own pointers; without the fourth,
+ * Without the second, arrows and spells are drawn in code; without the third, the mouse has the browser's own pointers; without the fourth,
  * animals are plain shapes; without the fifth, so are people.
  */
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
@@ -57,13 +57,19 @@ for (const [who, [folder, ...sheets]] of Object.entries(SHEETS)) {
     await copyFile(path.join(pack, 'Characters', folder!, `${sheet}.png`), path.join(target, who, `${sheet}.png`));
   }
 }
-if (projectiles) await copyFile(path.join(projectiles, 'Arrows/Arrow/0021.png'), path.join(target, 'arrow.png'));
+/** The folder of what flies with each spell. */
+const SPELLS = { firedart: 'Arrows/FireArrow', chill: 'Spells/IceSpell', fireball: 'Spells/FireSpell' };
+if (projectiles) {
+  await copyFile(path.join(projectiles, 'Arrows/Arrow/0021.png'), path.join(target, 'arrow.png'));
+  await mkdir(path.join(target, 'spells'), { recursive: true });
+  for (const [spell, folder] of Object.entries(SPELLS)) await copyFile(path.join(projectiles, folder, '0021.png'), path.join(target, 'spells', `${spell}.png`));
+}
 /** What the game calls each pointer, and its picture. */
 const CURSORS = {
   arrow: 'cursor_7', point: 'pointer_armor_generic_1', bones: 'pointer_hand_monster_5',
   grab: 'body_gesture_threequarter_right_glove_1', hold: 'armor_gesture_3', look: 'tool_magnifier_1', heavy: 'ui_no',
   attack: 'weapon_sword_2', shoot: 'weapon_crossbow_1', aim: 'ui_reticle_red_simple_4',
-  mine: 'tool_pickaxe_1', chop: 'tool_axe_1', smelt: 'magic_flame_4', heal: 'body_gesture_open_palm_1',
+  mine: 'tool_pickaxe_1', chop: 'tool_axe_1', smelt: 'magic_flame_4', heal: 'body_gesture_open_palm_1', cast: 'magic_wand_1',
   smith: 'tool_hammer_2', shop: 'economy_coin_pouch_2', trade: 'economy_scales_1',
 };
 if (cursors) {

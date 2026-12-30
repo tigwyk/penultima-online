@@ -1,5 +1,5 @@
 import { ITEM_SIZE, type ItemKind } from '../shared/items.ts';
-import { maxHealth, noLocks, noSkills } from '../shared/skills.ts';
+import { maxHealth, maxMana, noLocks, noSkills } from '../shared/skills.ts';
 import type { CharacterRecord, World } from './simulation.ts';
 import { looksFrom } from '../shared/looks.ts';
 
@@ -12,7 +12,7 @@ export function character(id: number, name: string): CharacterRecord {
   const attributes = { strength: 50, dexterity: 10, intelligence: 10 };
   return {
     id, name, account: null, tint: 5, looks: looksFrom(5), x: 128, y: 128, z: 0, direction: 2, template: 'smith', skills: noSkills(),
-    attributes, locks: noLocks(), health: maxHealth(attributes),
+    attributes, locks: noLocks(), health: maxHealth(attributes), mana: maxMana(attributes),
   };
 }
 

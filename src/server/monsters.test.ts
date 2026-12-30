@@ -9,7 +9,7 @@ import { contains, tilesIn } from '../shared/world-map.ts';
 import { WALK_MS, canStep, distance, distancesTo, neighbour } from '../shared/world.ts';
 import type { ItemRecord } from './items.ts';
 import { loadMap } from './load-map.ts';
-import { FRIGHT_MS, LEASH, REFILL_MS, beyond, lootOf } from './monsters.ts';
+import { FRIGHT_MS, LEASH, REFILL_MS, STAY_MS, beyond, lootOf } from './monsters.ts';
 import { FIGHT_MS, LINGER_MS, Simulation, TICK_MS, type Outgoing } from './simulation.ts';
 import { character } from './test-people.ts';
 import { ANN, BOB, FOE, dressed, fightWorld, item, lair, told } from './test-fights.ts';
@@ -239,6 +239,35 @@ test('a wolf that hunts is joined by the others within 5 tiles, and by no others
   expect(told(boars.run(5_000), ANN, 'step').filter(({ id, run }) => id === -2 && run)).toEqual([]);
 });
 
+test('a dog is with some flocks and not with others, and comes and goes where nobody sees it', () => {
+  const flocks = Array.from({ length: 60 }, (_, i) => ({ ...lair(10 + (i % 20) * 4, 10 + Math.floor(i / 20) * 4, 'dog'), chance: 0.5 }));
+  const w = fightWorld({ people: ['Ann'], map: { spawnAreas: flocks } });
+  const dogs = () => new Set([...w.sim['monsters'].present.values()].map(({ place }) => place.area));
+  const had = new Map(flocks.map((flock) => [flock, 0]));
+  const TIMES = 20;
+  for (let i = 0; i < TIMES; i++) {
+    for (const flock of dogs()) had.set(flock as typeof flocks[number], had.get(flock as typeof flocks[number])! + 1);
+    w.run(STAY_MS + 2 * TICK_MS);
+  }
+  const share = [...had.values()].reduce((sum, times) => sum + times, 0) / flocks.length / TIMES;
+  expect(share).toBeGreaterThan(0.4);
+  expect(share).toBeLessThan(0.6);
+  for (const times of had.values()) expect(times > 0 && times < TIMES).toBe(true);
+});
+
+test('a dog stays while someone sees it, and strikes back without anyone\'s help', () => {
+  let roll = 0;
+  const w = fightWorld({ people: ['Ann'], items: [SWORD], random: () => roll, map: { spawnAreas: [{ ...lair(129, 128, 'dog'), chance: 0.5 }, lair(131, 128, 'sheep')] } });
+  roll = 0.9; // it would stay away now
+  expect(told(w.run(2 * STAY_MS), ANN, 'leave')).toEqual([]);
+  roll = 0.3;
+  expect(told(w.run(5_000), ANN, 'swing')).toEqual([]);
+  w.do(ANN, { type: 'attack', id: -2 }); // the sheep
+  expect(told(w.run(5_000), ANN, 'swing').filter(({ id }) => id === FOE)).toEqual([]);
+  w.do(ANN, { type: 'attack', id: FOE });
+  expect(told(w.run(5_000), ANN, 'swing').some(({ id, target }) => id === FOE && target === ANN)).toBe(true);
+});
+
 test('on the real map a struck animal gets away from someone who walks, and goes back to where it lives', async () => {
   const map = await loadMap();
   const TRIES = 25;
@@ -303,8 +332,8 @@ test('animals leave hides, wool or feathers and no gold, and only a bear thick h
     const amounts = loot.map(({ amount }) => amount);
     return [[...new Set(loot.map(({ kind: what, material }) => `${material ?? 'plain'} ${what}`))].join(), Math.min(...amounts), Math.max(...amounts)];
   };
-  expect((['chicken', 'sheep', 'cow', 'deer', 'boar', 'wolf', 'bear'] as const).map(left)).toEqual([
-    ['plain feather', 4, 8], ['plain wool', 3, 5], ['plain hide', 2, 3], ['plain hide', 3, 5], ['plain hide', 3, 5], ['plain hide', 2, 3], ['thick hide', 6, 8],
+  expect((['chicken', 'sheep', 'cow', 'deer', 'boar', 'dog', 'wolf', 'bear'] as const).map(left)).toEqual([
+    ['plain feather', 4, 8], ['plain wool', 3, 5], ['plain hide', 2, 3], ['plain hide', 3, 5], ['plain hide', 3, 5], ['plain hide', 1, 2], ['plain hide', 2, 3], ['thick hide', 6, 8],
   ]);
   expect((['feather', 'wool', 'hide'] as const).map((kind) => offerFor({ kind }))).toEqual([null, 1, 2]);
   // In a real corpse too.

@@ -52,6 +52,7 @@ const ANIMALS: Partial<Record<Look, Figure>> = {
   cow: { frame: 74, feet: { x: 37, y: 48 }, up: 24, side: 21 },
   deer: { frame: 96, feet: { x: 48, y: 60 }, up: 34, side: 20 },
   boar: { frame: 84, feet: { x: 42, y: 54 }, up: 20, side: 17 },
+  dog: { frame: 64, feet: { x: 32, y: 41 }, up: 16, side: 14 },
   wolf: { frame: 64, feet: { x: 32, y: 41 }, up: 20, side: 18 },
   bear: { frame: 96, feet: { x: 48, y: 65 }, up: 32, side: 26 },
 };
@@ -67,6 +68,7 @@ const SHEETS = {
   cow: { idle: 'Idle', walk: 'Walk', run: 'Run', die: 'Die' },
   deer: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   boar: { idle: 'Idle', walk: 'Run', strike: 'Attack1', die: 'Die' },
+  dog: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
   wolf: { idle: 'Idle', walk: 'Run', strike: 'Attack1', die: 'Die' },
   bear: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   shopkeeper: { idle: 'Idle' },

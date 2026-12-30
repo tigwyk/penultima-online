@@ -52,6 +52,10 @@ export const MONSTERS = {
     name: 'a boar', health: 40, skill: 300, tactics: 200, strength: 30, dexterity: 30, least: 2, most: 6, armour: 0, undead: false,
     nature: 'defends', strideMs: 300,
   },
+  dog: {
+    name: 'a shepherd dog', health: 35, skill: 300, tactics: 300, strength: 30, dexterity: 50, least: 2, most: 5, armour: 0, undead: false,
+    nature: 'defends', strideMs: 300,
+  },
   wolf: {
     name: 'a wolf', health: 35, skill: 400, tactics: 400, strength: 50, dexterity: 60, least: 2, most: 6, armour: 0, undead: false,
     nature: 'hunts', pack: true, strideMs: 300,

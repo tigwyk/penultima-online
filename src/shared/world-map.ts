@@ -61,12 +61,16 @@ export interface Area extends Rect {
   kind: string;
   /** How many live or grow there. Only for `monsters` and `herbs`, whose name is what does. */
   limit?: number;
+  /** Only for `monsters` that are not always there: how likely they are. */
+  chance?: number;
 }
 
 /** A spawn area: where monsters of one kind live, never more than its limit. */
 export interface SpawnArea extends Rect {
   monster: MonsterKind;
   limit: number;
+  /** How likely one is there, for those that come and go. Without it, they always are. */
+  chance?: number;
   /** For wolves that live off a herd: whose it is, and where they roam while it is small. */
   hunting?: { ground: Rect; deer: SpawnArea };
 }
@@ -198,11 +202,11 @@ export class WorldMap implements Ground {
       if (this[who] && !this.isOpen(this[who])) throw new Error(`Something stands where the ${who} is`);
     }
     const byId = new Map<unknown, SpawnArea>();
-    areas.forEach(({ name, kind, limit, x, y, width, height }, i) => {
+    areas.forEach(({ name, kind, limit, chance, x, y, width, height }, i) => {
       if (kind !== 'monsters') return;
       if (!isMonsterKind(name)) throw new Error(`Unknown monster "${name}"`);
       if (!limit) throw new Error(`The area of "${name}" at (${x}, ${y}) needs a property "limit" above 0`);
-      byId.set(objects[i]!.id, { monster: name, limit, x, y, width, height });
+      byId.set(objects[i]!.id, { monster: name, limit, ...(chance !== undefined && { chance }), x, y, width, height });
     });
     this.spawnAreas = [...byId.values()];
     this.herbAreas = areas.filter(({ kind }) => kind === 'herbs').map(({ name, limit, x, y, width, height }) => {
@@ -291,9 +295,9 @@ function readTile({ image, type = '', properties = [] }: TiledTileset['tiles'][n
 /** Isometric maps measure both axes of an area in tile heights. Areas snap to whole tiles. */
 function readArea(object: TiledObjectLayer['objects'][number]): Area {
   const tiles = (pixels: number) => Math.round(pixels / EDITOR_TILE_HEIGHT);
-  const limit = object.properties?.find(({ name }) => name === 'limit')?.value;
+  const [limit, chance] = ['limit', 'chance'].map((wanted) => object.properties?.find(({ name }) => name === wanted)?.value);
   const area = {
-    name: object.name, kind: object.type, ...(typeof limit === 'number' && { limit }),
+    name: object.name, kind: object.type, ...(typeof limit === 'number' && { limit }), ...(typeof chance === 'number' && { chance }),
     x: tiles(object.x), y: tiles(object.y), width: tiles(object.width), height: tiles(object.height),
   };
   if (area.width < 1 || area.height < 1) throw new Error(`Area "${area.name}" is too small`);

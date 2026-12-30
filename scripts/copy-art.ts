@@ -89,6 +89,7 @@ const ANIMALS = {
   cow: ['Cow', 'Idle', 'Walk', 'Run', 'Die'],
   deer: ['Stag', 'Idle', 'Walk', 'Run', 'Lying'],
   boar: ['Boar', 'Idle', 'Run', 'Attack1', 'Die'],
+  dog: ['Shepherd Dog', 'Idle', 'Walk', 'Run', 'Attack1', 'Die'],
   wolf: ['Grey Wolf', 'Idle', 'Run', 'Attack1', 'Die'],
   bear: ['Grizzly', 'Idle', 'Walk', 'Attack1', 'Die'],
 };

@@ -294,6 +294,9 @@ const LAIRS = ([
   ['bear', 4, 224, 66, 20, 20], ['bear', 4, 12, 212, 20, 20], ['bear', 4, 192, 230, 20, 18],
 ] as const).map(([name, limit, x, y, width, height]) => ({ name, limit, x, y, width, height }));
 
+/** Each flock of sheep has a shepherd dog, but not always. */
+const DOGS = LAIRS.filter(({ name }) => name === 'sheep').map((flock) => ({ ...flock, name: 'dog', limit: 1, chance: 0.5 }));
+
 /** Where herbs grow: what heals just outside the town, and the rest further out, but nowhere that something attacks. */
 const HERB_PLACES = ([
   ['garlic', 108, 90], ['garlic', 153, 132], ['ginseng', 76, 92], ['ginseng', 124, 153],
@@ -311,7 +314,7 @@ export function generate(seed: number) {
     ...Array.from({ length: ROOF_LAYERS }, (_, i) => `roof-${i + 1}`),
   ];
   const layers = new Map(names.map((name) => [name, new Array<number>(SIZE * SIZE).fill(0)]));
-  const areas: { name: string; type: string; x: number; y: number; width: number; height: number; limit?: number; hunts?: [wolf: number, deer: number] }[] = [];
+  const areas: { name: string; type: string; x: number; y: number; width: number; height: number; limit?: number; chance?: number; hunts?: [wolf: number, deer: number] }[] = [];
 
   const put = (layer: string, x: number, y: number, name: string | null) => {
     layers.get(layer)![y * SIZE + x] = name === null ? 0 : tile(name);
@@ -688,6 +691,7 @@ export function generate(seed: number) {
   areas.push({ name: 'town', type: 'town', x: SIZE / 2 - TOWN_RADIUS, y: SIZE / 2 - TOWN_RADIUS, width: 2 * TOWN_RADIUS + 1, height: 2 * TOWN_RADIUS + 1 });
 
   areas.push(...HERB_PLACES.map((place) => ({ type: 'herbs', ...place })));
+  areas.push(...DOGS.map((dog) => ({ type: 'monsters', ...dog })));
 
   const tileLayers = [...layers].map(([name, data], i) => ({
     type: 'tilelayer' as const,
@@ -726,7 +730,7 @@ export function generate(seed: number) {
       y: 0,
       opacity: 1,
       visible: true,
-      objects: areas.map(({ x, y, width, height, limit, hunts, ...area }, i) => ({
+      objects: areas.map(({ x, y, width, height, limit, chance, hunts, ...area }, i) => ({
         id: i + 1,
         ...area,
         rotation: 0,
@@ -735,7 +739,7 @@ export function generate(seed: number) {
         y: y * TILE.height,
         width: width * TILE.height,
         height: height * TILE.height,
-        ...(limit && { properties: [{ name: 'limit', type: 'int', value: limit }] }),
+        ...(limit && { properties: [{ name: 'limit', type: 'int', value: limit }, ...(chance ? [{ name: 'chance', type: 'float', value: chance }] : [])] }),
         ...(hunts && { properties: [{ name: 'wolf', type: 'object', value: hunts[0] }, { name: 'deer', type: 'object', value: hunts[1] }] }),
       })),
     }],

@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 58,
+ "nextobjectid": 60,
  "tilesets": [
   {
    "firstgid": 1,
@@ -3054,6 +3054,52 @@
        "name": "limit",
        "type": "int",
        "value": 8
+      }
+     ]
+    },
+    {
+     "id": 58,
+     "type": "monsters",
+     "name": "dog",
+     "rotation": 0,
+     "visible": true,
+     "x": 9344,
+     "y": 8320,
+     "width": 1280,
+     "height": 1024,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 1
+      },
+      {
+       "name": "chance",
+       "type": "float",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "id": 59,
+     "type": "monsters",
+     "name": "dog",
+     "rotation": 0,
+     "visible": true,
+     "x": 7168,
+     "y": 9024,
+     "width": 1280,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 1
+      },
+      {
+       "name": "chance",
+       "type": "float",
+       "value": 0.5
       }
      ]
     }

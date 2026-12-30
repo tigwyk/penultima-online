@@ -1,16 +1,23 @@
+import { MOVES, MOVE_MANA, effectOf, type Move } from '../shared/moves.ts';
 import type { Point } from '../shared/tiles.ts';
 import { ItemWindow } from './item-window.ts';
 
 /** Words that rise from a spot and fade: the damage of a blow, or health given back. */
-export type FloatKind = 'hurt' | 'miss' | 'block' | 'heal' | 'cast' | 'poison';
+export type FloatKind = 'hurt' | 'miss' | 'block' | 'heal' | 'cast' | 'poison' | 'move';
 /** As long as the animation in the page's styles. */
 const FLOAT_MS = 1_100;
 
-/** The player's own health, which always shows, its mana if it knows magic, the health of what it fights, and numbers over heads. */
+/** The player's own health, which always shows, its mana and special move if it has any use for them, the health of what it fights, and numbers over heads. */
 export class HealthBars {
   private readonly own = new Bar();
   private readonly mana = new Bar();
   private readonly foe = new Bar();
+  private readonly move = document.createElement('button');
+  private moveText = '';
+  private manaNow = 0;
+  private readied = false;
+  /** When the next move can be readied. */
+  private restsUntil = 0;
   private readonly sated = document.createElement('p');
   private thirst = 0;
   private readonly panel = document.createElement('section');
@@ -19,7 +26,7 @@ export class HealthBars {
   private readonly floats = new Map<HTMLElement, Point>();
   private readonly timers = new Set<number>();
 
-  constructor(root: HTMLElement, onStop: () => void, signal: AbortSignal) {
+  constructor(root: HTMLElement, onStop: () => void, onMove: () => void, signal: AbortSignal) {
     this.panel.className = 'health';
     this.panel.ariaLabel = 'Your health';
     this.own.element.classList.add('own');
@@ -27,7 +34,11 @@ export class HealthBars {
     this.mana.element.hidden = true;
     this.sated.className = 'sated';
     this.sated.hidden = true;
-    this.panel.append(this.own.element, this.mana.element, this.sated);
+    this.move.type = 'button';
+    this.move.className = 'special';
+    this.move.hidden = true;
+    this.move.addEventListener('click', onMove, { signal });
+    this.panel.append(this.own.element, this.mana.element, this.move, this.sated);
     this.window = new ItemWindow(root, 'Target', onStop, signal);
     this.window.element.classList.add('foe');
     this.window.close.ariaLabel = 'Stop fighting';
@@ -44,12 +55,36 @@ export class HealthBars {
   }
 
   showMana(mana: number, maximum: number): void {
+    this.manaNow = mana;
     this.mana.show('Your mana', mana, maximum, 'Mana: ');
   }
 
   /** Whether the player has any use for mana. */
   setMage(mage: boolean): void {
     this.mana.element.hidden = !mage;
+  }
+
+  /** `rest` is how many milliseconds must pass before the player can ready the next move. */
+  setReady(on: boolean, rest: number): void {
+    this.readied = on;
+    this.restsUntil = performance.now() + rest;
+  }
+
+  /** The move of the weapon in hand, or null without one that the player can use. Called every frame, because the pause counts down. */
+  showMove(move: Move | null): void {
+    this.move.hidden = move === null;
+    if (move === null) return;
+    const seconds = Math.ceil((this.restsUntil - performance.now()) / 1_000);
+    const state = this.readied ? 'ready' : seconds > 0 ? `in ${seconds} s` : this.manaNow < MOVE_MANA ? 'lacks mana' : '';
+    const text = `${MOVES[move].name}${state && `: ${state}`}`;
+    if (this.moveText === text) return;
+    this.moveText = text;
+    const waits = !this.readied && state !== '';
+    this.move.innerHTML = `<span></span>${waits ? '' : ' <kbd>V</kbd>'}`;
+    this.move.firstElementChild!.textContent = text;
+    this.move.ariaPressed = String(this.readied);
+    this.move.classList.toggle('waits', waits);
+    this.move.title = `Press V to let your next hit be a ${MOVES[move].name}: ${effectOf(move)}. It takes ${MOVE_MANA} mana.`;
   }
 
   /** `name` is what the player fights. */

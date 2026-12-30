@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import { MOVES, type Move } from '../shared/moves.ts';
 import { SPELLS, type Spell } from '../shared/spells.ts';
 import type { Point } from '../shared/tiles.ts';
 import { SPOT } from './atmosphere.ts';
@@ -8,6 +9,11 @@ const LIGHTS: Record<Spell, number> = {
   heal: 0x8fe07a, firedart: 0xffa040, chill: 0x7fd8ff, fireball: 0xff7a2c, greaterheal: 0xffe58a, lightning: 0xb9a3ff,
   cure: 0xffd75a, poison: 0x6fd040,
 };
+const MOVE_LIGHTS: Record<Move, number> = {
+  rend: 0xff5a4a, doublestrike: 0xfff0b0, crushingblow: 0xffa040, stunningblow: 0xffe25a, aimedshot: 0x9fe0ff,
+};
+/** The stars that circle over whoever is stunned. */
+const STARS = { count: 3, wide: 13, high: 4, turnMs: 900 };
 /** Pictures of what flies, pointing right: where its head is, as a share of the picture, and its size here. */
 const FLYING: Partial<Record<Spell, { head: number; scale: number }>> = {
   firedart: { head: 0.77, scale: 0.45 }, chill: { head: 0.8, scale: 0.55 }, fireball: { head: 0.82, scale: 0.65 },
@@ -19,9 +25,10 @@ const BOLT = { up: 190, bends: 7, sway: 13 };
 
 type Figure = Point & { depth: number };
 
-/** What spells look like. Without the purchased art, what flies is a plain ball of light. */
+/** What spells and special moves look like. Without the purchased art, what flies is a plain ball of light. */
 export class Magic {
   private readonly glows = new Map<number, Phaser.GameObjects.Image>();
+  private readonly stunned = new Map<number, { stars: Phaser.GameObjects.Star[]; until: number }>();
   private readonly still = matchMedia('(prefers-reduced-motion: reduce)');
   private readonly scene: Phaser.Scene;
 
@@ -40,8 +47,31 @@ export class Magic {
     this.glows.delete(id);
   }
 
-  /** Keeps each light at the feet of whoever casts. */
-  update(now: number, figureOf: (id: number) => Figure | undefined): void {
+  /** Shows a special move that worked. */
+  showMove(move: Move, id: number, { x, y, depth }: Figure, up: number, wait: number): void {
+    this.scene.time.delayedCall(wait, () => this.flash(MOVE_LIGHTS[move], 68, { x, y: y - up / 2 }, depth + 1));
+    if (move !== 'stunningblow') return;
+    this.wake(id);
+    const stars = Array.from({ length: STARS.count }, () => this.scene.add.star(0, 0, 5, 2, 4.5, MOVE_LIGHTS[move]).setVisible(false));
+    this.stunned.set(id, { stars, until: performance.now() + MOVES[move].stunMs });
+  }
+
+  /** Someone is no longer stunned, or gone. */
+  wake(id: number): void {
+    for (const star of this.stunned.get(id)?.stars ?? []) star.destroy();
+    this.stunned.delete(id);
+  }
+
+  /** Keeps each light at the feet of whoever casts, and the stars over whoever is stunned. `upOf` is how tall one is. */
+  update(now: number, figureOf: (id: number) => Figure | undefined, upOf: (id: number) => number): void {
+    for (const [id, { stars, until }] of this.stunned) {
+      const figure = figureOf(id);
+      if (!figure || now >= until) this.wake(id);
+      else for (const [i, star] of stars.entries()) {
+        const turn = 2 * Math.PI * (i / STARS.count + (this.still.matches ? 0.25 : now / STARS.turnMs));
+        star.setPosition(figure.x + STARS.wide * Math.cos(turn), figure.y - upOf(id) - 4 + STARS.high * Math.sin(turn)).setDepth(figure.depth + 1).setVisible(true);
+      }
+    }
     for (const [id, glow] of this.glows) {
       const figure = figureOf(id);
       if (!figure) continue;
@@ -57,7 +87,7 @@ export class Magic {
     const flying = FLYING[spell];
     if (!flying || !from) {
       if (spell === 'lightning') this.strike(to, depth);
-      this.flash(spell, at, depth);
+      this.flashOf(spell, at, depth);
       return 0;
     }
     const chest = { x: from.x, y: from.y - 24 };
@@ -73,16 +103,19 @@ export class Magic {
       targets: flier, ...at, duration: FLIGHT_MS,
       onComplete: () => {
         flier.destroy();
-        this.flash(spell, at, depth);
+        this.flashOf(spell, at, depth);
       },
     });
     return FLIGHT_MS;
   }
 
-  /** A light that spreads where a spell lands. */
-  private flash(spell: Spell, { x, y }: Point, depth: number): void {
-    const size = SPELLS[spell].mana > 8 ? 96 : 68;
-    const light = this.scene.add.image(x, y, SPOT).setDisplaySize(size, size).setTint(LIGHTS[spell]).setBlendMode('ADD').setDepth(depth);
+  private flashOf(spell: Spell, at: Point, depth: number): void {
+    this.flash(LIGHTS[spell], SPELLS[spell].mana > 8 ? 96 : 68, at, depth);
+  }
+
+  /** A light that spreads where something lands. */
+  private flash(colour: number, size: number, { x, y }: Point, depth: number): void {
+    const light = this.scene.add.image(x, y, SPOT).setDisplaySize(size, size).setTint(colour).setBlendMode('ADD').setDepth(depth);
     this.scene.tweens.add({ targets: light, alpha: 0, ...(!this.still.matches && { scale: light.scale * 1.5 }), duration: FLASH_MS, onComplete: () => light.destroy() });
   }
 

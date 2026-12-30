@@ -5,8 +5,10 @@ import { WEAPONS, blockChance, damageBonus, damageOf, hitChance, protectionOf, s
 import { kindOf, type ItemKind } from './items.ts';
 import type { Material } from './materials.ts';
 import { MONSTERS, type MonsterKind } from './monsters.ts';
+import { MOVE_MANA, MOVE_REST_MS, REND, damageOfMove, kindOfMove } from './moves.ts';
 import { kindOfSet, wornSet } from './sets.ts';
 import { maxHealth, noSkills } from './skills.ts';
+import { manaMs } from './spells.ts';
 import { WALK_MS } from './world.ts';
 
 /** Skills in points. `skill` is Parrying too, except for a new character. `armour` is what the suit alone keeps off; leather, which is to come, stands for light armour. */
@@ -104,6 +106,72 @@ test('no set is ahead of the best ordinary armour against both the undead and an
       if (name === 'Best ordinary') continue;
       const ahead = (undead: boolean) => Math.max(...own.map((one, i) => (one.undead === undead ? one.share - best[i]!.share : -1)));
       expect(Math.min(ahead(true), ahead(false)), name).toBeLessThan(0.03); // what chance alone can do
+    }
+  }
+  console.table(report);
+});
+
+/** The share of fights won like in `wins`, in plain gear, by someone who uses the move of the weapon whenever that is possible. Without `intelligence`, never. */
+function winsWithMoves(kind: ItemKind, monster: MonsterKind, count: number, stage: keyof typeof STAGES, intelligence = 0): number {
+  const { skill, tactics, strength, dexterity, armour } = STAGES[stage];
+  const weapon = WEAPONS[kind]!;
+  const foe = MONSTERS[monster];
+  const move = weapon.move!;
+  const { rends = 0, stunMs = 0, sure } = kindOfMove(move);
+  const own = { strength, tactics: tactics * 10 };
+  const blocks = kindOf({ kind }).bothHands ? 0 : blockChance({ kind: 'shield' }, skill * 10);
+  const pace = { own: swingMs(weapon, dexterity), foe: swingMs({ seconds: 3 }, foe.dexterity) };
+  const blow = () => damageOf(weapon, own, foe.armour, Math.random());
+  let won = 0;
+  for (let i = 0; i < DUELS; i++) {
+    let [health, left, next, ready, mana, since] = [maxHealth({ strength, dexterity, intelligence }), foe.health, 0, 0, intelligence, 0];
+    const strikes = Array<number>(count).fill(0);
+    let torn: { at: number; damage: number }[] = [];
+    const lose = (damage: number) => {
+      left -= damage;
+      if (left > 0) return;
+      strikes.shift();
+      [left, torn] = [foe.health, []];
+    };
+    while (health > 0 && strikes.length > 0) {
+      const struck = Math.min(...strikes);
+      if (torn[0] && torn[0].at <= Math.min(next, struck)) lose(torn.shift()!.damage);
+      else if (next <= struck) {
+        mana = Math.min(intelligence, mana + (next - since) / manaMs({ meditation: 0, intelligence }, true));
+        since = next;
+        const uses = intelligence > 0 && mana >= MOVE_MANA && next >= ready;
+        if ((uses && sure) || Math.random() < hitChance(skill * 10, foe.skill)) {
+          const damage = uses ? damageOfMove(move, blow(), blow()) : blow();
+          if (uses) {
+            [mana, ready] = [mana - MOVE_MANA, next + MOVE_REST_MS];
+            if (stunMs) strikes[0] = Math.max(strikes[0]!, next + stunMs);
+            if (rends) torn = Array.from({ length: REND.times }, (_, n) => ({ at: next + (n + 1) * REND.everyMs, damage: damage * rends / REND.times }));
+          }
+          lose(damage);
+        }
+        next += pace.own;
+      } else {
+        if (Math.random() < hitChance(foe.skill, skill * 10) && Math.random() >= blocks) health -= damageOf(foe, foe, armour, Math.random());
+        strikes[strikes.indexOf(struck)] = struck + pace.foe;
+      }
+    }
+    if (health > 0) won++;
+  }
+  return won / DUELS;
+}
+
+test('no special move is far better or worse than the others', () => {
+  const report: Record<string, Record<string, string>> = {};
+  for (const [stage, monster, count] of [['Middling', 'knight', 1], ['Middling', 'bear', 1], ['High', 'knight', 2], ['High', 'bear', 2]] as const) {
+    const gains = (Object.keys(WEAPONS) as ItemKind[]).map((kind) => {
+      const [without, some, more] = [0, 10, 25].map((intelligence) => winsWithMoves(kind, monster, count, stage, intelligence)) as [number, number, number];
+      (report[kindOf({ kind }).one] ??= {})[`${stage}, ${count} ${monster}`] = [without, some, more].map((share) => `${Math.round(share * 100)}%`).join(' > ');
+      return { kind, some: some - without, more: more - without };
+    });
+    for (const { kind, some, more } of gains) {
+      expect(some, `${kind}: ${stage}, ${count} ${monster}, Intelligence 10`).toBeLessThan(0.16);
+      expect(more, `${kind}: ${stage}, ${count} ${monster}, Intelligence 25`).toBeLessThan(0.36);
+      if (monster === 'bear') expect(more, `${kind}: ${stage}, ${count} ${monster}`).toBeGreaterThan(0.04);
     }
   }
   console.table(report);

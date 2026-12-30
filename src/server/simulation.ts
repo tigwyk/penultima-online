@@ -3,7 +3,7 @@ import { DIG_MS, DIG_REACH, DRAWN, DRAW_MS, NEAR_DIGGER, TREASURES, TREASURE_MS,
 import { dexterityCost, pieceOf, placeStruck } from '../shared/armour.ts';
 import {
   BANDAGE_MS, FISTS, CURE_TASK, HEAL_TASK, REGAIN_MS, RESURRECT_TASK, RETURN_HEALTH, STEADY_MS, WEAPONS,
-  SHIELDS, blockChance, damageBonus, damageOf, healed, hitChance, protectionOf, swingMs, teaches, type Weapon,
+  SHIELDS, blockChance, damageBonus, damageOf, healed, hitChance, knownMove, protectionOf, swingMs, teaches, type Weapon,
 } from '../shared/combat.ts';
 import {
   CONTRACT, CRAFT_MS, craftChances, isCraftable, lossOf, makesOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craft, type Craftable, type Need,
@@ -17,6 +17,7 @@ import { CHEST_LOCKS, CHEST_PICK_MS, PRACTICE, PRACTICE_BREAKS } from '../shared
 import { looksFrom, randomLooks, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, kindOfMonster, strideOf } from '../shared/monsters.ts';
+import { MOVE_MANA, MOVE_REST_MS, REND, damageOfMove, kindOfMove, type Move } from '../shared/moves.ts';
 import { DOSES, DRINK_MS, POISON, healthFor, isPotion, kindOfPotion, takesPoison } from '../shared/potions.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
 import { attempt, learn, lesson, maxHealth, maxMana, noLocks, noSkills, successChance, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
@@ -226,7 +227,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
+  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -257,6 +258,15 @@ interface Poisoning {
   due: number;
   /** For whom the harm counts. Null when a monster did it. */
   by: Character | null;
+}
+
+/** What a monster still loses to a Rend, for whom that counts, and how often and when next. */
+interface Tear {
+  monster: Monster;
+  by: Character;
+  damage: number;
+  left: number;
+  due: number;
 }
 
 /** A backpack, bank box or bag, as the first part of a place inside it. */
@@ -305,6 +315,10 @@ export interface Character extends Sheet {
   swingAt: number;
   /** When it last swung or shot, from which a slower weapon taken up since counts its own time. */
   swungAt: number;
+  /** The weapon in hand whose special move its next hit is to be. */
+  readied: number | null;
+  /** When it can ready the next move. */
+  moveAt: number;
   /** When it last struck or was struck. */
   foughtAt: number;
   /** Whether its player knows that there are no arrows. */
@@ -363,6 +377,8 @@ export class Simulation {
   private readonly roster = new Map<string, Character>();
   /** Who is poisoned. Never saved. */
   private readonly poisoned = new Map<Fighter, Poisoning>();
+  /** Never saved either. */
+  private tears: Tear[] = [];
   /** Those who differ from what `takeChanges` last returned. */
   private readonly changed = new Set<Character>();
   /** The ids of those who put something on or lost it since the last tick. */
@@ -1194,6 +1210,7 @@ export class Simulation {
     character.queue = [];
     this.rest(character);
     this.setTarget(character, null);
+    this.unready(character);
     this.endHealing(character, healing);
     this.endTrade(character, trade);
     this.closeAll(character);
@@ -1204,6 +1221,7 @@ export class Simulation {
     if (character.healer) this.endHealing(character.healer, 'left');
     this.poisoned.delete(character);
     for (const [who, { by }] of this.poisoned) if (by === character) this.cure(who);
+    this.tears = this.tears.filter(({ by }) => by !== character);
     this.present.delete(id);
     this.grid.remove(character);
     for (const other of character.known) {
@@ -1281,7 +1299,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1459,9 +1477,11 @@ export class Simulation {
     this.monsters.tick();
     for (const monster of this.monsters.present.values()) this.fight(monster);
     this.sicken();
+    this.tear();
     for (const id of this.redressed) {
       const character = this.present.get(id);
       if (!character) continue;
+      if (character.readied && !this.wornBy(character).some((item) => item.id === character.readied)) this.unready(character);
       const message: ServerMessage = { type: 'worn', id, worn: this.wornOn(character) };
       for (const other of [character, ...character.known]) this.send(other, message);
     }
@@ -1647,6 +1667,7 @@ export class Simulation {
           const asked = trade && !trade.open && trade.sides[1].character === character;
           this.endTrade(character, asked ? 'declined' : 'cancelled');
         } else if (command.type === 'attack') this.attack(character, command.id);
+        else if (command.type === 'ready') this.makeReady(character, command.on);
         else if (command.type === 'takeAll') this.takeAll(character, command.id);
         else if (command.type === 'bandage') this.bandage(character, command.id);
         else if (command.type === 'cast') this.cast(character, command);
@@ -1736,6 +1757,67 @@ export class Simulation {
     this.send(character, { type: 'target', id: target?.id ?? null });
   }
 
+  /** Lets the next hit be the special move of the weapon in hand, or takes that back. */
+  private makeReady(character: Character, on: boolean): void {
+    const weapon = this.wornBy(character).find(({ kind }) => WEAPONS[kind]);
+    if (!on) this.unready(character);
+    else if (!weapon) this.refuse(character, 'moveless');
+    else if (!knownMove(weapon.kind, character.skills)) this.refuse(character, 'untrained');
+    else if (!this.isDue(character.moveAt)) this.refuse(character, 'resting', Math.ceil((character.moveAt - this.now) / 1_000));
+    else if (character.mana < MOVE_MANA) this.refuse(character, 'mana');
+    else {
+      character.readied = weapon.id;
+      this.tellReady(character);
+    }
+  }
+
+  private unready(character: Character): void {
+    if (character.readied === null) return;
+    character.readied = null;
+    this.tellReady(character);
+  }
+
+  private tellReady(character: Character): void {
+    this.send(character, { type: 'ready', on: character.readied !== null, rest: Math.max(0, character.moveAt - this.now) });
+  }
+
+  /** Why the move that someone readied cannot be done to this one after all. */
+  private whyNoMove(character: Character, move: Move, target: Monster): Refusal | null {
+    if (character.mana < MOVE_MANA) return 'mana';
+    return kindOfMove(move).stunMs && kindOfMonster(target.kind).steadfast ? 'steadfast' : null;
+  }
+
+  /** Takes what a move costs, and does to a monster what goes on after its blow. */
+  private finishMove(character: Character, move: Move, monster: Monster, damage: number): void {
+    character.readied = null;
+    character.moveAt = this.now + MOVE_REST_MS;
+    this.setMana(character, character.mana - MOVE_MANA);
+    this.tellReady(character);
+    const { rends, stunMs } = kindOfMove(move);
+    if (monster.health <= 0) return;
+    if (rends) this.tears.push({ monster, by: character, damage: Math.round(damage * rends), left: REND.times, due: this.now + REND.everyMs });
+    if (!stunMs) return;
+    monster.stunnedUntil = this.now + stunMs;
+    monster.busyUntil = Math.max(monster.busyUntil, monster.stunnedUntil);
+    monster.swingAt = Math.max(monster.swingAt, monster.stunnedUntil);
+  }
+
+  /** Takes from monsters what they lose to a Rend, which is no blow, like poison. */
+  private tear(): void {
+    // One that went home is as if nothing had happened to it.
+    this.tears = this.tears.filter(({ monster, left }) => left > 0 && monster.health > 0 && !monster.goingHome && monster.damage.size > 0);
+    for (const tear of this.tears) {
+      if (tear.monster.health <= 0 || !this.isDue(tear.due)) continue; // another may just have killed it
+      const damage = Math.min(tear.monster.health, Math.ceil(tear.damage / tear.left));
+      tear.damage -= damage;
+      tear.left--;
+      tear.due += REND.everyMs;
+      if (damage === 0) continue;
+      this.tellWitnesses([tear.monster], { type: 'torn', id: tear.monster.id, damage });
+      this.wound(tear.monster, tear.by, damage, false);
+    }
+  }
+
   /** Strikes or shoots at the target as soon as that is possible. The same rules hold for monsters. */
   private fight(fighter: Fighter): void {
     const { target } = fighter;
@@ -1766,12 +1848,16 @@ export class Simulation {
     fighter.direction = directionToward(tileToScreen({ x: target.tile.x - x, y: target.tile.y - y })) ?? fighter.direction;
     for (const one of [fighter, target]) if (!isMonster(one)) one.foughtAt = this.now;
 
-    const hit = this.random() < hitChance(stance.skill, other.skill);
+    const asked = !isMonster(fighter) && stance.item && fighter.readied === stance.item.id ? weapon.move : undefined;
+    const hindrance = asked ? this.whyNoMove(fighter as Character, asked, target as Monster) : null;
+    const move = hindrance ? undefined : asked;
+    const hit = Boolean(move && kindOfMove(move).sure) || this.random() < hitChance(stance.skill, other.skill);
     const shield = isMonster(target) ? undefined : this.wornBy(target).find(({ kind }) => SHIELDS[kind]);
     const blocked = hit && shield !== undefined && this.random() < blockChance(shield, (target as Character).skills.parrying);
-    const damage = hit && !blocked ? Math.min(target.health, damageOf(weapon, stance, other.armour, this.random())) : 0;
+    const blow = () => damageOf(weapon, stance, other.armour, this.random());
+    const damage = hit && !blocked ? Math.min(target.health, move ? damageOfMove(move, blow(), blow()) : blow()) : 0;
     const message: ServerMessage = {
-      type: 'swing', id: fighter.id, direction: fighter.direction, target: target.id, damage, shot, blocked,
+      type: 'swing', id: fighter.id, direction: fighter.direction, target: target.id, damage, shot, blocked, ...(hit && move && { move }),
     };
     this.tellWitnesses([fighter, target], message);
 
@@ -1789,6 +1875,11 @@ export class Simulation {
       if (hit) {
         this.wound(target, fighter as Character, damage);
         this.useDose(fighter as Character, target, stance.item);
+        if (move) this.finishMove(fighter as Character, move, target, damage);
+        if (hindrance) {
+          this.unready(fighter as Character);
+          this.refuse(fighter as Character, hindrance);
+        }
       }
       return;
     }
@@ -3223,6 +3314,7 @@ export class Simulation {
     this.tellHealth(character);
     this.send(character, { type: 'mana', mana: character.mana, maximum: maxMana(attributes) });
     if (this.poisoned.has(character)) this.send(character, { type: 'poisoned', id: character.id, poisoned: true });
+    if (character.moveAt > this.now) this.tellReady(character);
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
     if (items.length > 0) this.send(character, { type: 'items', items: items.map(viewItem) });
     this.tellDeparted(character);
@@ -3409,7 +3501,7 @@ function atRest() {
   return {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
     open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
-    monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
+    monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, readied: null, moveAt: 0, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
     healing: null, healer: null, casting: null, manaAt: 0, title: null, muted: new Set<number>(),
   };
 }

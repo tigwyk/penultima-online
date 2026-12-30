@@ -1,5 +1,5 @@
 /**
- * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only]
+ * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only]
  * How grown characters fare in the crypt on the real map: how often one, two or three of them beat the lich, and
  * what a group of three brings home in an hour, or until all of them die, beside what a miner does.
  * Also what hunting treasure yields to those who have enough maps, and how many maps a hunter of knights finds. Played by simple bots without a network, so hours take seconds.
@@ -11,6 +11,7 @@ import { WEAPONS } from '../shared/combat.ts';
 import { canWorkOn } from '../shared/gathering.ts';
 import { kindOf, type ItemKind, type Slot } from '../shared/items.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
+import { MOVE_MANA } from '../shared/moves.ts';
 import { kindOfSet } from '../shared/sets.ts';
 import { offerFor } from '../shared/shop.ts';
 import { maxHealth, maxMana, successChance } from '../shared/skills.ts';
@@ -92,12 +93,14 @@ function gear(style: Style, owner: number): ItemRecord[] {
 }
 
 /** Plays until the time is over, or until `done` says so. */
-function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite = false, locksmith = false, treasure, done = () => false }: {
+function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite = false, moves = false, locksmith = false, treasure, done = () => false }: {
   start: Point[]; areas?: readonly SpawnArea[]; ms: number;
   /** Where to look for more, one after the other. Without it they only fight what they see. */
   route?: Point[];
   /** Whether those who shoot keep out of the reach of what they shoot at. */
   kite?: boolean;
+  /** Whether those with weapons use special moves. */
+  moves?: boolean;
   /** Whether the first of them has 80 Lockpicking and all the lockpicks it needs. */
   locksmith?: boolean;
   /** What maps the first of them has, as many as it can use, each read already. */
@@ -119,7 +122,7 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
   });
   const own = new Set(w.known.keys());
   const foes = new Map<number, { kind: MonsterKind; x: number; y: number }>();
-  const me = styles.map(() => ({ epoch: 0, busy: false, casting: false, mana: 100, leg: 0 }));
+  const me = styles.map(() => ({ epoch: 0, busy: false, casting: false, mana: 100, rested: 0, leg: 0 }));
   const killed: Partial<Record<MonsterKind, number>> = {};
   const loot: Record<string, number> = {};
   let deaths = 0;
@@ -144,6 +147,7 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
       if (message.type === 'healing') hero.busy = true;
       if (message.type === 'healed' || message.type === 'healingEnded') hero.busy = false;
       if (message.type === 'mana') hero.mana = message.mana;
+      if (message.type === 'ready') hero.rested = w.now + message.rest;
       if (message.type === 'casting' && message.id === to) hero.casting = true;
       if ((message.type === 'spell' || message.type === 'castingEnded') && message.id === to) hero.casting = false;
       if (message.type === 'correct') hero.epoch = message.epoch;
@@ -206,7 +210,11 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
         else if (style === 'mage') {
           const spell = hero.mana >= SPELLS.lightning.mana ? 'lightning' : hero.mana >= SPELLS.firedart.mana ? 'firedart' : null;
           if (spell) w.do(id, { type: 'cast', spell, id: foe });
-        } else w.do(id, { type: 'attack', id: foe });
+        } else {
+          w.do(id, { type: 'attack', id: foe });
+          const { readied, mana } = w.sim['present'].get(id)!;
+          if (moves && mana >= MOVE_MANA && w.now >= hero.rested && readied === null) w.do(id, { type: 'ready', on: true });
+        }
       } else if (corpse) {
         if (distance(one, corpse) > 1) walk(corpse);
         else {
@@ -315,17 +323,19 @@ function mine(seeks: boolean) {
 }
 
 /** Fights in the last room only, from its door. */
-const fights: Record<string, { styles: Style[]; kite?: boolean }> = {
+const fights: Record<string, { styles: Style[]; kite?: boolean; moves?: boolean }> = {
   'One warrior': { styles: ['warrior'] },
   'One with a silver sword': { styles: ['slayer'] },
   'One with a silver sword and the best plate': { styles: ['champion'] },
   'One with a silver sword and Gravewatch': { styles: ['warden'] },
+  'One with a silver sword and Gravewatch, special moves': { styles: ['warden'], moves: true },
   'Two warriors': { styles: ['warrior', 'warrior'] },
   'Two with silver swords': { styles: ['slayer', 'slayer'] },
   'Three warriors': { styles: ['warrior', 'warrior', 'warrior'] },
   'Warrior, archer and mage': { styles: ['warrior', 'archer', 'mage'] },
   'One archer who stands': { styles: ['archer'] },
   'One archer who keeps away': { styles: ['archer'], kite: true },
+  'One archer who keeps away, special moves': { styles: ['archer'], kite: true, moves: true },
   'One mage who stands': { styles: ['mage'] },
   'One mage who keeps away': { styles: ['mage'], kite: true },
 };
@@ -352,13 +362,14 @@ if (isMainThread) {
   const mined: Record<string, object> = {};
   const hunted: Record<string, object> = {};
   const onlyHunts = process.argv[2] === 'treasure';
+  const onlyLich = process.argv[2] === 'lich';
   // One hour each, and not all at once, or the computer could do nothing else.
-  const waiting = Object.entries(hunts).flatMap(([name, { treasure }]) => Array.from({ length: treasure ? HOURS : 2 * HOURS }, () => name));
+  const waiting = onlyLich ? [] : Object.entries(hunts).flatMap(([name, { treasure }]) => Array.from({ length: treasure ? HOURS : 2 * HOURS }, () => name));
   const done: Record<string, ReturnType<typeof play>[]> = {};
   await Promise.all(Array.from({ length: Math.ceil(availableParallelism() / 2) }, async () => {
     for (let name = waiting.shift(); name; name = waiting.shift()) (done[name] ??= []).push(...await run(name));
   }));
-  for (const name of Object.keys(hunts)) {
+  for (const name of onlyLich ? [] : Object.keys(hunts)) {
     const all = done[name]!;
     const hours = all.reduce((sum, { ms }) => sum + ms / HOUR, 0);
     const total = (what: string) => all.reduce((sum, { loot }) => sum + (loot[what] ?? 0), 0);
@@ -370,8 +381,10 @@ if (isMainThread) {
       'faded maps': each('fadedmap'), 'ancient maps': each('ancientmap'), deaths: Number((all.reduce((sum, { deaths }) => sum + deaths, 0) / hours).toFixed(1)),
     };
   }
-  console.log('In an hour, for all of them together:');
-  console.table(Object.fromEntries(Object.keys(hunts).map((name) => [name, hunted[name]])));
+  if (!onlyLich) {
+    console.log('In an hour, for all of them together:');
+    console.table(Object.fromEntries(Object.keys(hunts).map((name) => [name, hunted[name]])));
+  }
   if (onlyHunts) process.exit();
   await Promise.all([
     ...Object.keys(fights).map(async (name) => {
@@ -379,7 +392,7 @@ if (isMainThread) {
       const won = all.filter(({ killed }) => killed.lich);
       report[name] = { fights: all.length, 'lich killed': won.length, 'killed without a death': won.filter(({ deaths }) => !deaths).length, 'minutes to win': Number(mean(won.map(({ ms }) => ms / 60_000)).toFixed(1)), 'nobody won': all.filter(({ killed, alive }) => !killed.lich && alive > 0).length };
     }),
-    ...['Three warriors for an hour', 'Three warriors, one a locksmith, for an hour', 'Warrior, archer and mage for an hour'].map(async (name) => {
+    ...(onlyLich ? [] : ['Three warriors for an hour', 'Three warriors, one a locksmith, for an hour', 'Warrior, archer and mage for an hour']).map(async (name) => {
       const all = await run(name);
       const each = (what: string) => Math.round(mean(all.map(({ loot }) => loot[what] ?? 0)));
       income[name] = {
@@ -387,12 +400,13 @@ if (isMainThread) {
         deaths: mean(all.map(({ deaths }) => deaths)), liches: mean(all.map(({ killed }) => killed.lich ?? 0)), knights: mean(all.map(({ killed }) => killed.knight ?? 0)),
       };
     }),
-    ...Object.keys(miners).map(async (name) => {
+    ...(onlyLich ? [] : Object.keys(miners)).map(async (name) => {
       const all = (await Promise.all(Array.from({ length: SHIFTS }, () => run<ReturnType<typeof mine>>(name)))).flat();
       mined[name] = Object.fromEntries((['ore', 'steelstone', 'silver', 'areas', 'minutes'] as const).map((what) => [what, Number(mean(all.map((one) => one[what])).toFixed(1))]));
     }),
   ]);
   console.table(Object.fromEntries(Object.keys(fights).map((name) => [name, report[name]])));
+  if (onlyLich) process.exit();
   console.table(income);
   console.table(mined); // steelstone and silver as ingots
 } else {
@@ -404,7 +418,7 @@ if (isMainThread) {
   const square = tilesIn(map.spawn).filter((tile) => map.isOpen(tile));
   parentPort!.postMessage(search ? [play(search.styles, { start: square, ms: HOUR, locksmith: true, treasure: search.treasure, route: knights.map(center) })] : workerData in miners ? [mine(miners[workerData]!)] : fight
     ? Array.from({ length: FIGHTS }, () => play(fight.styles, {
-      start: fight.styles.map((_, i) => ({ x: door.x - i, y: door.y + i % 2 })), areas: last, ms: HOUR / 6, kite: fight.kite,
+      start: fight.styles.map((_, i) => ({ x: door.x - i, y: door.y + i % 2 })), areas: last, ms: HOUR / 6, kite: fight.kite, moves: fight.moves,
       done: ({ killed, alive }) => Boolean(killed.lich) || alive === 0, route: [center(lichRoom)],
     }))
     : Array.from({ length: HOURS }, () => play(workerData.startsWith('Three') ? ['warrior', 'warrior', 'warrior'] : ['warrior', 'archer', 'mage'], {

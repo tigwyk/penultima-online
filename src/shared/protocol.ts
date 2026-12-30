@@ -4,6 +4,7 @@ import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MAX_PRICE, MAX_RENT, MOST_WEEKS, NEGLECT
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
+import type { Move } from './moves.ts';
 import {
   ACCESS, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
 } from './items.ts';
@@ -67,6 +68,8 @@ export type ClientMessage =
   | { type: 'cancel' }
   /** Fights a monster until it is dead or out of sight, or something else begins. */
   | { type: 'attack'; id: number }
+  /** Lets the next blow or shot that hits be the special move of the weapon in hand, or takes that back. */
+  | { type: 'ready'; on: boolean }
   /** Breaks a barrel or the like that stands there. */
   | ({ type: 'smash' } & Point)
   /** Takes whatever fits out of a corpse. */
@@ -142,6 +145,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'empty' | 'hunted' | 'padlocked'
   | 'spellbook' | 'noHerbs' | 'mana' | 'unlearned' | 'casting' | 'unseen' | 'inhuman' | 'lifeless'
   | 'unpoisoned' | 'immune' | 'useless' | 'sated' | 'blunt' | 'coated'
+  | 'moveless' | 'untrained' | 'resting' | 'steadfast'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
   | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle;
 
@@ -217,8 +221,12 @@ export type ServerMessage =
   | { type: 'health'; id: number; health: number; maximum: number }
   /** What the receiver fights now, if anything. */
   | { type: 'target'; id: number | null }
-  /** Someone struck or shot at someone, facing this way. Without damage, it missed or a shield `blocked` it. */
-  | { type: 'swing'; id: number; direction: Direction; target: number; damage: number; shot: boolean; blocked: boolean }
+  /** Someone struck or shot at someone, facing this way. Without damage, it missed or a shield `blocked` it. With a `move`, that worked. */
+  | { type: 'swing'; id: number; direction: Direction; target: number; damage: number; shot: boolean; blocked: boolean; move?: Move }
+  /** A monster in view lost so much to an earlier Rend. */
+  | { type: 'torn'; id: number; damage: number }
+  /** Whether the receiver's next hit is a special move, and how many milliseconds must still pass before it can ready another. */
+  | { type: 'ready'; on: boolean; rest: number }
   /** The receiver holds a bow but has no arrows in its backpack. */
   | { type: 'noArrows' }
   /** Someone in view, or the receiver, died here or returned to life. */
@@ -463,6 +471,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
   }
   if (message.type === 'cancel') return { type: 'cancel' };
   if (message.type === 'attack') return isWhole(message.id, -MAX_ID, MAX_ID) ? { type: 'attack', id: message.id } : null;
+  if (message.type === 'ready') return typeof message.on === 'boolean' ? { type: 'ready', on: message.on } : null;
   if (message.type === 'cast') {
     const { spell, id } = message;
     return isSpell(spell) && isWhole(id, -MAX_ID, MAX_ID) ? { type: 'cast', spell, id } : null;

@@ -47,6 +47,8 @@ export interface Monster {
   tile: Position;
   direction: Direction;
   busyUntil: number;
+  /** Until then it neither strikes nor moves, by `busyUntil` and `swingAt`. */
+  stunnedUntil: number;
   health: number;
   swingAt: number;
   swungAt: number;
@@ -249,7 +251,7 @@ export class Monsters {
     const { random } = this.world;
     const monster: Monster = {
       id: -++this.lastId, kind: place.area.monster, place, range: place.range, home, tile: { ...home, z: 0 },
-      direction: Math.floor(random() * 8) as Direction, busyUntil: 0, swingAt: 0, swungAt: -Infinity, health: 0, known: new Set(),
+      direction: Math.floor(random() * 8) as Direction, busyUntil: 0, stunnedUntil: 0, swingAt: 0, swungAt: -Infinity, health: 0, known: new Set(),
       target: null, fears: null, damage: new Map(), goingHome: false, since: 0, lookAt: 0, wanderAt: 0, trail: [],
       staysUntil: this.world.now + STAY_MS,
     };
@@ -385,6 +387,7 @@ export class Monsters {
 
   private goHome(monster: Monster): void {
     if (monster.range === monster.place.hunting) monster.home = this.nearestTile(monster); // its home may be far across the ground
+    if (monster.stunnedUntil > this.world.now) monster.busyUntil = monster.stunnedUntil = this.world.now;
     monster.target = null;
     monster.goingHome = true;
     monster.since = this.world.now;

@@ -246,6 +246,14 @@ _Avoid_: Elixir, flask, consumable
 What takes a little health again and again for half a minute, halves all healing and keeps health from returning by itself. A cure ends it, and so does death.
 _Avoid_: Damage over time, debuff, toxin
 
+**Special Move**:
+What a weapon can do besides its ordinary blow or shot, one for each kind: Rend, Double Strike, Crushing Blow, Stunning Blow or Aimed Shot. A player with 60 points in the weapon's skill readies it, and the next hit is that move and takes mana.
+_Avoid_: Ability, combo, skill
+
+**Stunned**:
+What a monster is for three seconds after a Stunning Blow: it neither strikes nor moves. Nothing stuns the lich.
+_Avoid_: Paralysed, frozen
+
 **Dose**:
 The poison on a blade for one hit. A potion of poison gives a dagger or rapier five.
 _Avoid_: Charge, stack

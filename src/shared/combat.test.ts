@@ -82,8 +82,8 @@ test('shields block by the chances in the spec, evenly more with Parrying, and s
 });
 
 test('sword and bow are as they always were; maces get through armour, and a war axe gains from Lumberjacking', () => {
-  expect(WEAPONS.sword).toEqual({ skill: 'swordsmanship', least: 5, most: 12, range: 1, seconds: 3 });
-  expect(WEAPONS.bow).toEqual({ skill: 'archery', least: 5, most: 10, range: 10, seconds: 3 });
+  expect(WEAPONS.sword).toMatchObject({ skill: 'swordsmanship', least: 5, most: 12, range: 1, seconds: 3 });
+  expect(WEAPONS.bow).toMatchObject({ skill: 'archery', least: 5, most: 10, range: 10, seconds: 3 });
   expect([0, 100].map((dexterity) => swingMs(WEAPONS.dagger!, dexterity))).toEqual([2_000, 1_000]);
   expect(swingMs(FISTS, 0)).toBe(3_000);
   const nobody = { strength: 0, tactics: 0 };
@@ -94,7 +94,7 @@ test('sword and bow are as they always were; maces get through armour, and a war
   expect(damageBonus({ kind: 'waraxe' }, false, skills)).toBeCloseTo(0.1);
   expect(damageBonus({ kind: 'waraxe', maker: 'Ann', material: 'steelstone' }, false, { ...skills, lumberjacking: 1_000 })).toBeCloseTo(0.45); // added up
   expect(damageBonus({ kind: 'sword' }, false, skills)).toBe(0);
-  expect(weaponDetails('dagger')).toBe('Fencing, 4 to 7 damage\nA blow every 2 seconds, or half that at 100 Dexterity');
+  expect(weaponDetails('dagger')).toBe('Fencing, 4 to 7 damage\nA blow every 2 seconds, or half that at 100 Dexterity\nDouble Strike, from 60 Fencing: a second blow follows at once, for 75% of its damage');
   expect(weaponDetails('waraxe')).toContain('Needs both hands\nUp to 20% more damage from Lumberjacking');
   expect(weaponDetails('mace')).toContain('Ignores 50% of armour');
   expect([weaponDetails('bow'), weaponDetails('crossbow')]).toEqual([expect.stringContaining('up to 10 tiles'), expect.stringContaining('up to 8 tiles')]);

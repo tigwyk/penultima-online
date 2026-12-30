@@ -9,6 +9,7 @@ import { DRINK_MS } from '../shared/potions.ts';
 import { strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
+import { MOVES, MOVE_MANA, MOVE_SKILL } from '../shared/moves.ts';
 import { SPELL_RANGE, SPELLS, kindOfSpell } from '../shared/spells.ts';
 import { ATTRIBUTES, LESSON_MOST, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
 import { bonusOf, kindOfSet, wornSet } from '../shared/sets.ts';
@@ -209,6 +210,10 @@ const REFUSALS: Record<Refusal, string> = {
   sated: 'You cannot drink again so soon.',
   blunt: 'Poison only goes on a dagger or rapier.',
   coated: 'There is as much poison on it as it can hold.',
+  moveless: 'Take a weapon in hand first. Each has a special move.',
+  untrained: `The special move of your weapon takes ${MOVE_SKILL / 10} points in its skill. Its details name both.`,
+  resting: 'You need a moment before the next special move.',
+  steadfast: 'Nothing stuns that one. You struck an ordinary blow, and it cost no mana.',
   standing: 'Someone stands there. Step aside first.',
   furnished: 'Furniture or a vendor stands there already.',
   blocking: 'That would block the door or cut off a part of the house.',
@@ -503,6 +508,7 @@ export class WorldScene extends Phaser.Scene {
         this.swings.delete(message.id);
         this.arrivals.delete(message.id);
         this.magic.end(message.id);
+        this.magic.wake(message.id);
         break;
       case 'work':
         this.working.set(message.id, message);
@@ -561,6 +567,15 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'swing':
         this.showSwing(message);
+        break;
+      case 'torn': {
+        const at = this.figure(message.id);
+        if (at) this.bars.float(String(message.damage), 'hurt', { x: at.x, y: at.y - figureOf(this.others.get(message.id)?.look ?? 'player').up }, 0);
+        break;
+      }
+      case 'ready':
+        this.inventory.readied = message.on;
+        this.bars.setReady(message.on, message.rest);
         break;
       case 'better':
         this.chat.notice(`There is ${message.material} among this. With ${rankOf(message.material)} ${SKILLS[message.skill].name} you could get it out.`);
@@ -731,6 +746,7 @@ export class WorldScene extends Phaser.Scene {
         this.chat.notice(TRADE_ENDS[message.reason]);
         break;
       case 'step':
+        this.magic.wake(message.id); // it went home before that was over
         this.others.get(message.id)?.mover.follow({ x: message.x, y: message.y }, message);
         break;
       case 'say': {
@@ -767,8 +783,10 @@ export class WorldScene extends Phaser.Scene {
         const way = value < { ...skills, ...attributes }[what] ? 'falls' : 'rises';
         if (what in SKILLS) {
           const skill = what as keyof typeof SKILLS;
+          const isNew = skills[skill] < MOVE_SKILL && value >= MOVE_SKILL && Object.values(WEAPONS).some((weapon) => weapon.skill === skill);
           skills[skill] = value;
           this.chat.notice(`Your ${SKILLS[skill].name} ${way} to ${(value / 10).toFixed(1)}.`);
+          if (isNew) this.chat.notice(`You can now use the special moves of weapons of ${SKILLS[skill].name}. Press V or the button at your health, and your next hit is one. It takes ${MOVE_MANA} mana.`);
         } else {
           attributes[what as Attribute] = value;
           this.chat.notice(`Your ${ATTRIBUTES[what as Attribute]} ${way} to ${value}.`);
@@ -789,7 +807,7 @@ export class WorldScene extends Phaser.Scene {
         this.maybeHeavy = false;
         this.inventory.forgetGift();
         this.chat.notice(REFUSALS[message.reason]
-          + (message.seconds ? ` ${message.reason === 'sated' ? 'Wait' : 'It opens to everyone in'} ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
+          + (message.seconds ? ` ${['sated', 'resting'].includes(message.reason) ? 'Wait' : 'It opens to everyone in'} ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
         break;
       case 'putOut':
         this.chat.notice('You were put out of the house. You stand before its door.');
@@ -850,7 +868,7 @@ export class WorldScene extends Phaser.Scene {
     this.lastFrameAt = performance.now();
     this.inventory = this.addInventory();
     const windows = document.querySelector<HTMLElement>('#windows')!;
-    this.bars = new HealthBars(windows, () => this.connection.send({ type: 'stop' }), this.closing.signal);
+    this.bars = new HealthBars(windows, () => this.connection.send({ type: 'stop' }), () => this.inventory.toggleMove(), this.closing.signal);
     this.ghostPanel = new GhostPanel(windows, this.map.map);
     this.colour(this.id);
     this.events.once(Phaser.Scenes.Events.DESTROY, () => {
@@ -884,7 +902,8 @@ export class WorldScene extends Phaser.Scene {
       mover.update(delta);
       this.show(sprite, mover, id, look);
     }
-    this.magic.update(now, (id) => this.figure(id));
+    this.magic.update(now, (id) => this.figure(id), (id) => figureOf(this.others.get(id)?.look ?? 'player').up);
+    this.bars.showMove(this.ghost ? null : this.inventory.special);
     this.bars.setMage(this.inventory.isMage && !this.ghost);
     this.ghostPanel.update(this.walker.tile, this.map.healer);
     const region = this.map.map.regionAt(this.walker.tile);
@@ -1126,7 +1145,7 @@ export class WorldScene extends Phaser.Scene {
     this.colour(this.id);
   }
 
-  private showSwing({ id, direction, target, damage, shot, blocked }: Extract<ServerMessage, { type: 'swing' }>): void {
+  private showSwing({ id, direction, target, damage, shot, blocked, move }: Extract<ServerMessage, { type: 'swing' }>): void {
     const now = performance.now();
     this.swings.set(id, { action: shot && (this.others.get(id)?.look ?? 'player') === 'player' ? 'shoot' : 'strike', direction });
     if (target === this.id && damage > 0) {
@@ -1151,6 +1170,9 @@ export class WorldScene extends Phaser.Scene {
     }
     const kind = damage > 0 ? 'hurt' : blocked ? 'block' : 'miss';
     this.bars.float({ hurt: String(damage), block: 'blocked', miss: 'miss' }[kind], kind, { x: to.x, y: to.y - up }, wait);
+    if (!move) return;
+    this.magic.showMove(move, target, to, up, wait);
+    this.bars.float(MOVES[move].name, 'move', { x: to.x, y: to.y - up - 14 }, wait);
   }
 
   private showSpell({ id, spell, target, direction, result, amount }: Extract<ServerMessage, { type: 'spell' }>): void {

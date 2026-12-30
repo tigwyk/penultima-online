@@ -69,7 +69,12 @@ export class ItemWindow {
   }
 
   raise(): void {
-    const others = [...document.querySelectorAll<HTMLElement>('.window')].filter((other) => other !== this.element);
-    this.element.style.zIndex = String(1 + Math.max(0, ...others.map(({ style }) => Number(style.zIndex))));
+    raise(this.element);
   }
+}
+
+/** Puts it over all others. */
+export function raise(element: HTMLElement): void {
+  const others = [...document.querySelectorAll<HTMLElement>('.window, .radar')].filter((other) => other !== element);
+  element.style.zIndex = String(1 + Math.max(0, ...others.map(({ style }) => Number(style.zIndex))));
 }

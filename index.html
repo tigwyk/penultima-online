@@ -227,6 +227,12 @@
         body:has(.sated:not([hidden])) #bar { bottom: 82px; }
         body:has(.mana:not([hidden])):has(.sated:not([hidden])) #bar { bottom: 108px; }
       }
+      /* The buttons in two rows, or they would cover the chat. */
+      @media (min-width: 601px) and (max-width: 1200px) {
+        #bar { max-width: calc(100vw - 456px); }
+        #panels { flex-wrap: wrap; justify-content: flex-end; }
+        .ghost { left: 12px; right: auto; bottom: 160px; }
+      }
       .ghost p, .life p { margin: 0; }
       .foe { width: 200px; }
       .foe h2::first-letter { text-transform: uppercase; }
@@ -300,6 +306,23 @@
       .chart { width: min(400px, calc(100vw - 46px)); }
       .chart canvas { display: block; width: 100%; border: 1px solid var(--rim); }
       .chart p { margin: 8px 0; }
+      /* A ring of old bronze around dark blue, with the buttons set into it. */
+      .radar {
+        position: absolute; padding: 5px; border-radius: 50%; border: 2px solid #1d1208; box-shadow: 0 4px 14px #0009;
+        background: conic-gradient(from 20deg, #6f4a1f, #e0b566, #7d5424, #4a2f12, #b98a44, #6f4a1f, #e8c47c, #5b3a17, #a97a3a, #6f4a1f);
+      }
+      .radar canvas {
+        display: block; width: 172px; height: 172px; border-radius: 50%; border: 4px solid #22304a; outline: 1px solid #0b0d12;
+        background: #0b0d12; cursor: var(--grab, move); touch-action: none;
+      }
+      .radar button {
+        position: absolute; bottom: 2px; width: 32px; height: 32px; padding: 0; border: 2px solid #c79a50; border-radius: 50%;
+        color: #cfe0ff; background: radial-gradient(circle at 35% 30%, #3e64c4, #14224f); font: 700 20px/1 system-ui, sans-serif;
+      }
+      .radar .closer { left: 8px; }
+      .radar .wider { right: 8px; }
+      .radar button:hover { filter: brightness(1.3); }
+      .radar button[aria-disabled="true"] { color: #8d97ad; background: #20242e; border-color: #6b5a3c; }
       .drawing label { display: grid; gap: 4px; margin-bottom: 10px; }
       .drawing select { padding: 6px; font: inherit; }
       .drawing > p { margin-top: 10px; }
@@ -363,6 +386,8 @@
       @media (max-width: 600px) {
         #bar { gap: 8px; }
         #bar kbd { display: none; }
+        #panels { gap: 5px; }
+        #panels button { padding: 6px 8px; font-size: 15px; }
         #chat { bottom: 150px; }
         body:has(.mana:not([hidden])) #chat { bottom: 176px; }
         #log { max-height: 6em; }
@@ -445,6 +470,7 @@
       </dl>
       <h3>People</h3>
       <dl>
+        <dt>See the land around you</dt><dd>The radar: <kbd>M</kbd> hides or shows it, <kbd>+</kbd> and <kbd>−</kbd> on it change how far it reaches. Drag it where you like. It shows no people and no monsters</dd>
         <dt>Talk</dt><dd><kbd>Enter</kbd>, or tap the log on a phone; /help lists commands</dd>
         <dt>Look at, trade, write, mute, report</dt><dd>Right-click the player</dd>
         <dt>Trade with the nearest</dt><dd><kbd>T</kbd></dd>
@@ -512,6 +538,7 @@
         <button id="show-pack" type="button">Backpack <kbd>I</kbd></button>
         <button id="show-worn" type="button">Worn <kbd>C</kbd></button>
         <button id="show-skills" type="button">Skills <kbd>K</kbd></button>
+        <button id="show-radar" type="button">Radar <kbd>M</kbd></button>
         <button id="show-help" type="button">Help <kbd>?</kbd></button>
       </div>
       <div id="session">

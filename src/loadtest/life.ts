@@ -20,6 +20,8 @@ const TOWN_EVERY_MS = 180_000;
 const DIG_MS = 5_500;
 const BANK_ERRANDS = 8;
 const TRADE_MS = 8_000;
+/** With less time left after a notice, a renter stays to the end and pays its rent, which the test with kills must see. */
+const MOVES_OUT_MS = 3_600_000;
 /** Longest wait for an answer that should come after one attempt. */
 const WORK_MS = 3_000;
 const TOOLS = ['pickaxe', 'axe', 'hammer', 'tinkertools', 'saw', 'sewingkit'] as const satisfies Ware[];
@@ -193,6 +195,8 @@ export class Life {
   private offered = false;
   private partnerId = 0;
   private dig: { place: Place; target: Point; tool: ItemKind } | null = null;
+  /** Rocks and trees that have nothing left, by `y * size + x`. */
+  private readonly empty = new Set<number>();
   private readonly map: WorldMap;
   private readonly town: Town;
   private readonly home: Place;
@@ -315,6 +319,7 @@ export class Life {
         this.id = message.id;
         this.items.clear();
         this.house = null;
+        this.empty.clear();
         this.watched.clear();
         this.collecting = false;
         this.trade = this.asked = null;
@@ -453,6 +458,15 @@ export class Life {
         this.asked = null;
         this.collecting = false;
         break;
+      case 'broken':
+        for (const tile of message.tiles) this.empty.add(this.keyOf(tile));
+        break;
+      case 'breaks':
+        this.empty.add(this.keyOf(message));
+        break;
+      case 'mends':
+        this.empty.delete(this.keyOf(message));
+        break;
       case 'rest':
         if (message.id !== this.id) break;
         this.digging = false;
@@ -576,7 +590,11 @@ export class Life {
     const till = there.find(({ kind }) => kind === 'gold');
     const own = pick([...this.pack.filter(({ kind }) => kind !== 'gold'), ...(ware ? [ware] : [])]);
     const chance = Math.random();
-    if (chance < 0.55 && own) this.send({ type: 'stock', id, item: own.id, amount: own.amount, price: 1 + Math.floor(Math.random() * 20), each: Math.random() < 0.5 });
+    if (rental && rental.ends !== null && rental.ends > MOVES_OUT_MS) { // so that the spot is let again
+      if (ware) this.send({ type: 'unstock', item: ware.id, amount: ware.amount });
+      else if (till) this.send({ type: 'collectGold', id, amount: till.amount });
+      else this.send({ type: 'dismiss', id });
+    } else if (chance < 0.55 && own) this.send({ type: 'stock', id, item: own.id, amount: own.amount, price: 1 + Math.floor(Math.random() * 20), each: Math.random() < 0.5 });
     else if (chance < 0.7 && ware) this.send({ type: 'unstock', item: ware.id, amount: ware.amount });
     else if (chance < 0.8) this.send({ type: 'leaveGold', id, amount: 1 + Math.floor(Math.random() * 30) });
     else if (chance < 0.95 && till) {
@@ -760,6 +778,7 @@ export class Life {
 
   private gather(tile: Point): void {
     if (!this.dig) return;
+    if (this.empty.has(this.keyOf(this.dig.target))) this.dig = this.findDig('', this.dig.target) ?? this.dig;
     const { place, target, tool } = this.dig;
     const item = this.pack.find(({ kind }) => kind === tool);
     if (!item) return;
@@ -883,14 +902,23 @@ export class Life {
     }
   }
 
-  /** A rock or tree close to home, always the same for the same name, and a tile from which to work on it. */
-  private findDig(name: string): Life['dig'] {
+  private keyOf({ x, y }: Point): number {
+    return y * this.map.size + x;
+  }
+
+  /**
+   * A rock or tree close to home, always the same for the same name, and a tile from which to work on it.
+   * With one that is empty, the nearest of the same kind that is not, as a player would go on.
+   */
+  private findDig(name: string, emptied?: Point): Life['dig'] {
     const { home, map } = this;
     const near = (range: number, { x, y }: Point) => Array.from({ length: (2 * range + 1) ** 2 }, (_, i) => ({
       x: x - range + (i % (2 * range + 1)), y: y - range + Math.floor(i / (2 * range + 1)),
     })).filter((tile) => tile.x >= 0 && tile.y >= 0 && tile.x < map.size && tile.y < map.size);
-    const targets = near(DIG_RANGE, home.tile).filter((tile) => ['rock', 'tree'].includes(map.workplaceAt(tile) ?? ''));
-    const first = [...name].reduce((n, letter) => n * 31 + letter.charCodeAt(0), 7) % targets.length;
+    const kinds: (Workplace | null)[] = emptied ? [map.workplaceAt(emptied)] : ['rock', 'tree'];
+    const targets = near(DIG_RANGE, home.tile).filter((tile) => kinds.includes(map.workplaceAt(tile)) && !this.empty.has(this.keyOf(tile)));
+    if (emptied) targets.sort((a, b) => distance(a, emptied) - distance(b, emptied));
+    const first = emptied ? 0 : [...name].reduce((n, letter) => n * 31 + letter.charCodeAt(0), 7) % targets.length;
     for (const target of [...targets.slice(first), ...targets.slice(0, first)]) {
       const tile = near(1, target).find((side) => {
         const steps = home.route[side.y * map.size + side.x]!;

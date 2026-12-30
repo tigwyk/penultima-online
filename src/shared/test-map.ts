@@ -4,7 +4,7 @@ import type { Point } from './tiles.ts';
 import { contains, type Breakable, type Ground, type Rect, type SpawnArea } from './world-map.ts';
 
 /** An empty square map for tests, with obstacles where asked. Everyone starts around `spawn`. */
-export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], breakables = [], shopkeeper = null, healer = null, banker = null, forester = null, spawnAreas = [], herbAreas = [] }: {
+export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], breakables = [], shopkeeper = null, healer = null, banker = null, forester = null, spawnAreas = [], herbAreas = [], stairs = [] }: {
   size?: number;
   blocked?: [x: number, y: number][];
   walls?: [x: number, y: number, edges: number][];
@@ -18,6 +18,8 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
   herbAreas?: HerbArea[];
   /** These block their tiles. */
   sources?: [x: number, y: number, source: Workplace][];
+  /** From a tile to one beside the other end. */
+  stairs?: [from: Point, to: Point][];
   /** So do these. */
   breakables?: [x: number, y: number, kind: Breakable][];
 } = {}): Ground & { size: number } {
@@ -34,6 +36,7 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
     wallsAt: ({ x, y }) => edges.get(y * size + x) ?? 0,
     workplaceAt: ({ x, y }) => bySource.get(y * size + x) ?? null,
     breakableAt: (tile) => breakables.find(([x, y]) => x === tile.x && y === tile.y)?.[2] ?? null,
+    stairsAt: (tile) => stairs.find(([{ x, y }]) => x === tile.x && y === tile.y)?.[1] ?? null,
     buildingAt: (tile) => (inn && contains(inn, tile) ? { name: 'inn' } : null),
   };
 }

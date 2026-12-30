@@ -1,5 +1,6 @@
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
-import { distance } from '../shared/world.ts';
+import type { WorldMap } from '../shared/world-map.ts';
+import { distance, distancesTo } from '../shared/world.ts';
 
 /** On the screen, not on the map: the first direction is to the right. */
 const WAYS: Record<Direction, string> = {
@@ -13,8 +14,10 @@ export class GhostPanel {
   private readonly corpse = document.createElement('p');
   private remains: { at: Point; until: number } | null = null;
   private ghost = false;
+  private readonly guide: (from: Point, to: Point) => string;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, map: WorldMap) {
+    this.guide = guideOver(map);
     this.element.className = 'ghost';
     this.element.ariaLabel = 'What to do now';
     this.element.hidden = true;
@@ -38,10 +41,26 @@ export class GhostPanel {
     this.element.hidden = !ghost && left === 0;
     if (this.element.hidden) return;
     write(this.death, !ghost ? '' : 'You are dead. '
-      + (healer ? `The healer, ${way(from, healer)}, can bring you back: go inside and click them.` : ''));
+      + (healer ? `The healer, ${this.guide(from, healer)}, can bring you back: go inside and click them.` : ''));
     write(this.corpse, left === 0 ? (ghost ? 'Your belongings are gone.' : '')
-      : `Your belongings lie in your corpse, ${way(from, remains!.at)}, for ${clock(left)} more. Only you can open it.`);
+      : `Your belongings lie in your corpse, ${this.guide(from, remains!.at)}, for ${clock(left)} more. Only you can open it.`);
   }
+}
+
+/** Like `way`, but to the stairs if there is no getting to the place without them. */
+export function guideOver(map: WorldMap): (from: Point, to: Point) => string {
+  const onFoot = { isOpen: (tile: Point) => map.isOpen(tile), wallsAt: (tile: Point) => map.wallsAt(tile) };
+  const stairs = map.areas.filter(({ kind }) => kind === 'stairs');
+  // One search for each place, since this is asked every frame.
+  // shortcut: never forgotten, about half a megabyte for each death of a session; keep only the latest if that adds up.
+  const known = new Map<number, Int32Array>();
+  return (from, to) => {
+    const indexOf = ({ x, y }: Point) => y * map.size + x;
+    if (stairs.length > 0 && !known.has(indexOf(to))) known.set(indexOf(to), distancesTo(onFoot, map.size, to));
+    const steps = known.get(indexOf(to));
+    const door = steps && steps[indexOf(from)]! < 0 && stairs.find((at) => steps[indexOf(map.stairsAt(at)!)]! >= 0);
+    return door ? `beyond the stairs ${way(from, door)}` : way(from, to);
+  };
 }
 
 export function way(from: Point, to: Point): string {

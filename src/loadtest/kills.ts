@@ -248,10 +248,10 @@ try {
       });
       // Long enough, now and then, to get far on the way to the healer.
       await sleep((kill % 4 === 0 ? 14_000 : 2_000) + Math.random() * 2_000);
-      const lost = players.bots.filter((bot) => bot.disconnected).length;
+      const lost = players.bots.filter((bot) => bot.disconnected).map(({ state }) => state);
       const writing = await query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'");
       duringWrite += writing.length;
-      if (lost) problems.push(`Kill ${kill}: ${lost} bots had been disconnected before it`);
+      if (lost.length > 0) problems.push(`Kill ${kill}: bots had been disconnected before it: ${lost.join('; ')}`);
     } finally {
       child.kill('SIGKILL');
       await once(child, 'exit');

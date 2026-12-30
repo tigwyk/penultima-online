@@ -43,6 +43,9 @@ interface Figure {
   /** How far it reaches up from its feet, and to both sides. */
   up: number;
   side: number;
+  /** Instead of the size of its pictures. */
+  scale?: number;
+  tint?: number;
 }
 const PERSON: Figure = { frame: 128, feet: { x: 64, y: 83 }, up: 48, side: 14 };
 /** Small ones reach a little further than they look, so that they can be clicked. */
@@ -56,13 +59,16 @@ const ANIMALS: Partial<Record<Look, Figure>> = {
   wolf: { frame: 64, feet: { x: 32, y: 41 }, up: 20, side: 18 },
   bear: { frame: 96, feet: { x: 48, y: 65 }, up: 32, side: 26 },
 };
-const figureOf = (look: Look): Figure => ANIMALS[look] ?? PERSON;
+/** In the pictures of the skeleton alchemist. */
+const LICH: Figure = { ...PERSON, up: 64, side: 19, scale: 1.35, tint: 0x66ccff };
+const figureOf = (look: Look): Figure => ANIMALS[look] ?? (look === 'lich' ? LICH : PERSON);
 /** The files of each figure; for players, the sheets of every piece. What one lacks, it shows as walking or striking. One without a death tips over and stays lying. */
 const SHEETS = {
   player: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', shoot: 'Attack3', die: 'Die' },
   skeleton: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   alchemist: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   knight: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
+  lich: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   chicken: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   sheep: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   cow: { idle: 'Idle', walk: 'Walk', run: 'Run', die: 'Die' },
@@ -193,6 +199,8 @@ const REFUSALS: Record<Refusal, string> = {
   lifeless: 'No spell brings back the dead. Find the healer.',
   novice: `Only someone with at least ${CONTRACT.from / 10} points in a craft can write contracts for it.`,
   cloth: 'You have no cloth in your backpack to write on.',
+  empty: 'That chest is empty. It fills again with time.',
+  hunted: 'Something is after you. Shake it off or kill it before you open that.',
   unpoisoned: 'There is no poison to cure there.',
   immune: 'Poison does nothing to that.',
   useless: 'That would do nothing for you now, so you keep it.',
@@ -498,6 +506,9 @@ export class WorldScene extends Phaser.Scene {
         if (direction !== null) this.swings.set(message.by!, { action: 'strike', direction });
         break;
       }
+      case 'chest':
+        this.chat.notice(`In the chest: ${message.contents.map(itemLabel).join(' and ')}.`);
+        break;
       case 'mends':
         this.mapView.setBroken(message, false);
         break;
@@ -769,7 +780,7 @@ export class WorldScene extends Phaser.Scene {
     for (const [look, sheets] of Object.entries(SHEETS)) {
       if (look === 'player') continue;
       for (const [sheet, file] of Object.entries(sheets)) {
-        this.load.spritesheet(`${look}-${sheet}`, `placeholder/${look}/${file}.png`, {
+        this.load.spritesheet(`${look}-${sheet}`, `placeholder/${look === 'lich' ? 'alchemist' : look}/${file}.png`, {
           frameWidth: figureOf(look as Look).frame, frameHeight: figureOf(look as Look).frame,
         });
       }
@@ -799,7 +810,7 @@ export class WorldScene extends Phaser.Scene {
     this.inventory = this.addInventory();
     const windows = document.querySelector<HTMLElement>('#windows')!;
     this.bars = new HealthBars(windows, () => this.connection.send({ type: 'stop' }), this.closing.signal);
-    this.ghostPanel = new GhostPanel(windows);
+    this.ghostPanel = new GhostPanel(windows, this.map.map);
     this.colour(this.id);
     this.events.once(Phaser.Scenes.Events.DESTROY, () => {
       this.closing.abort();
@@ -901,7 +912,9 @@ export class WorldScene extends Phaser.Scene {
       },
       breakableUnder: (screen) => {
         const point = worldAt(screen);
-        const tile = this.breakablesAtHand().find((one) => isOnThing(point, one, BREAKABLE_SIZE));
+        // A chest also when it cannot be opened, so that the player is told why.
+        const tile = this.placesAtHand((one) => this.map.breakableAt(one) === 'chest' || (this.map.breakableAt(one) !== null && !this.mapView.isBroken(one)))
+          .find((one) => isOnThing(point, one, BREAKABLE_SIZE));
         return tile ? { ...tile, kind: this.map.breakableAt(tile)! } : null;
       },
       breakableAtHand: () => this.nearest(this.breakablesAtHand()),
@@ -1038,7 +1051,7 @@ export class WorldScene extends Phaser.Scene {
   private colour(id: number): void {
     const other = this.others.get(id);
     const ghost = other?.ghost ?? this.ghost;
-    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : this.poisoned.has(id) ? POISON_TINT : ghost ? 0xffffff : this.plainColour(other ? other.looks : this.looks))
+    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : this.poisoned.has(id) ? POISON_TINT : ghost ? 0xffffff : figureOf(other?.look ?? 'player').tint ?? this.plainColour(other ? other.looks : this.looks))
       .setAlpha(ghost ? GHOST_ALPHA : 1);
   }
 
@@ -1077,15 +1090,21 @@ export class WorldScene extends Phaser.Scene {
     }
     const [from, to] = [this.figure(id), this.figure(target)];
     if (!to) return;
-    if (shot && from) {
+    const foe = this.others.get(id)?.monster;
+    const { up } = figureOf(this.others.get(target)?.look ?? 'player');
+    let wait = shot ? ARROW_MS : 150;
+    if (shot && from && foe) {
+      wait = this.magic.show('fireball', from, to, up);
+      this.arrivals.set(target, now + wait);
+    } else if (shot && from) {
       const chest = HEAD_HEIGHT / 2;
       const arrow = this.add.image(from.x, from.y - chest, this.textures.exists('arrow-art') ? 'arrow-art' : 'arrow', 'flight').setDepth(Math.max(from.depth, to.depth) + 1)
         .setRotation(Math.atan2(to.y - from.y, to.x - from.x));
-      this.tweens.add({ targets: arrow, x: to.x, y: to.y - figureOf(this.others.get(target)?.look ?? 'player').up / 2, duration: ARROW_MS, onComplete: () => arrow.destroy() });
+      this.tweens.add({ targets: arrow, x: to.x, y: to.y - up / 2, duration: ARROW_MS, onComplete: () => arrow.destroy() });
       this.arrivals.set(target, now + ARROW_MS);
     }
     const kind = damage > 0 ? 'hurt' : blocked ? 'block' : 'miss';
-    this.bars.float({ hurt: String(damage), block: 'blocked', miss: 'miss' }[kind], kind, { x: to.x, y: to.y - figureOf(this.others.get(target)?.look ?? 'player').up }, shot ? ARROW_MS : 150);
+    this.bars.float({ hurt: String(damage), block: 'blocked', miss: 'miss' }[kind], kind, { x: to.x, y: to.y - up }, wait);
   }
 
   private showSpell({ id, spell, target, direction, result, amount }: Extract<ServerMessage, { type: 'spell' }>): void {
@@ -1190,7 +1209,10 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private breakablesAtHand(): Point[] {
-    return this.placesAtHand((tile) => this.map.breakableAt(tile) !== null && !this.mapView.isBroken(tile));
+    return this.placesAtHand((tile) => {
+      const kind = this.map.breakableAt(tile);
+      return kind !== null && !this.mapView.isBroken(tile) && (kind !== 'chest' || distance(this.walker.tile, tile) === 1);
+    });
   }
 
   private placesAtHand(fits: (tile: Point) => boolean): Point[] {
@@ -1369,6 +1391,7 @@ export class WorldScene extends Phaser.Scene {
   private addFigure(look: Look, looks = looksFrom(0), worn: Worn = []): Phaser.GameObjects.Sprite {
     return this.drawn.has(look)
       ? (look === 'player' ? new PersonSprite(this, looks, worn) : this.add.sprite(0, 0, `${look}-idle`)).setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)
+        .setScale(figureOf(look).scale ?? 1).setTint(figureOf(look).tint ?? 0xffffff)
       : this.add.sprite(0, 0, 'stand-in').setOrigin(0.5, 1).setScale(figureOf(look).up / PERSON.up);
   }
 

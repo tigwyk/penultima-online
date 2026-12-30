@@ -276,7 +276,7 @@ export class Monsters {
   }
 
   private think(monster: Monster): void {
-    const { map, now } = this.world;
+    const { now } = this.world;
     if (monster.goingHome) {
       if (distance(monster.tile, monster.home) <= 1) {
         this.refresh(monster);
@@ -295,9 +295,14 @@ export class Monsters {
     if (!target) {
       if (monster.damage.size > 0 || !contains(monster.range.area, monster.tile)) this.goHome(monster);
       else this.wander(monster);
-    } else if (canReach(map, monster.tile, target.tile, 1)) monster.since = now;
+    } else if (this.reaches(monster, target)) monster.since = now;
     else if (now - monster.since > PATIENCE_MS || beyond(monster.range.area, monster.tile) >= monster.range.leash) this.goHome(monster);
     else this.walk(monster, target.tile);
+  }
+
+  private reaches({ kind, tile }: Monster, target: Character): boolean {
+    const { range } = kindOfMonster(kind);
+    return range ? distance(tile, target.tile) <= range && hasLine(this.sight, tile, target.tile) : canReach(this.world.map, tile, target.tile, 1);
   }
 
   /** Minds its own business unless it was struck. It keeps its wounds and can be struck again, or nobody could ever bring one down. */
@@ -394,7 +399,7 @@ export class Monsters {
 
   private canGo(monster: Monster, direction: Direction): boolean {
     const next = neighbour(monster.tile, direction);
-    return canStep(this.world.map, monster.tile, direction) && !this.world.map.buildingAt(next)
+    return canStep(this.world.map, monster.tile, direction) && !this.world.map.buildingAt(next) && !this.world.map.stairsAt(next)
       && !this.taken.has(keyOf(next)) && beyond(monster.range.area, next) <= monster.range.leash;
   }
 
@@ -453,15 +458,28 @@ export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
     if (random() < 0.15) loot.push({ kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 });
     return loot;
   }
+  if (kind === 'lich') {
+    return [
+      { kind: 'gold', amount: between(100, 200) }, { kind: 'ingot', amount: between(6, 10), material: 'steelstone' },
+      { kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 },
+    ];
+  }
   loot.push({ kind: 'gold', amount: between(40, 80) }, { kind: 'ingot', amount: between(3, 8) });
   if (random() < 0.25) loot.push({ kind: 'sword', amount: 1, left: between(30, 90) });
   if (random() < 0.25) loot.push({ kind: 'shield', amount: 1, left: between(30, 90) });
   return loot;
 }
 
+/** What is in a chest of a dungeon. */
+export function chestLoot(random: () => number): Loot[] {
+  const between = (least: number, most: number) => least + Math.floor(random() * (most - least + 1));
+  const [kind, material, least, most] = ([['ingot', 'silver', 6, 10], ['ingot', 'steelstone', 4, 8], ['log', 'yew', 6, 10]] as const)[between(0, 2)]!;
+  return [{ kind, material, amount: between(least, most) }, { kind: 'gold', amount: between(20, 40) }];
+}
+
 /** The open tiles of an area that belong together, without pockets that nothing could leave. */
 function largestPart(map: Ground, area: Rect): Point[] {
-  const left = new Map(tilesIn(area).filter((tile) => map.isOpen(tile) && !map.buildingAt(tile))
+  const left = new Map(tilesIn(area).filter((tile) => map.isOpen(tile) && !map.buildingAt(tile) && !map.stairsAt(tile))
     .map((tile) => [keyOf(tile), tile]));
   let largest: Point[] = [];
   for (const start of left.values()) {

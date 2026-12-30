@@ -132,6 +132,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead'
   | 'vendorsFull' | 'occupied' | 'stocked' | 'vendors' | 'filled' | 'vendorFull' | 'sold' | 'repriced' | 'idle'
   | 'novice' | 'cloth'
+  | 'empty' | 'hunted'
   | 'spellbook' | 'noHerbs' | 'mana' | 'unlearned' | 'casting' | 'unseen' | 'inhuman' | 'lifeless'
   | 'unpoisoned' | 'immune' | 'useless' | 'sated' | 'blunt' | 'coated'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
@@ -165,6 +166,8 @@ export type ServerMessage =
   /** Houses anywhere in the world: all of them on arrival, if there are any, and each that is put up or changed later. */
   | { type: 'houses'; houses: HouseView[] }
   | { type: 'houseGone'; id: number; collapsed?: true }
+  /** The receiver opened a chest, and has all this now or at its feet. */
+  | { type: 'chest'; contents: Pick<ItemView, 'kind' | 'amount' | 'material'>[] }
   /** The receiver was in a house where it may no longer be, and now stands before the door. */
   | { type: 'putOut' }
   /** Monsters have negative ids, so they never equal those of characters. */

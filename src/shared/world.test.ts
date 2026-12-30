@@ -58,3 +58,12 @@ test('distances go around walls and stop at closed rooms', () => {
   expect(distances[2 * 8 + 2]).toBe(-1);
   expect(distances[7 * 8 + 7]).toBe(8); // one more than the straight diagonal
 });
+
+test('distances lead over stairs, and never past them', () => {
+  const wall = Array.from({ length: 8 }, (_, y): [number, number, number] => [4, y, EDGE.W]);
+  const map = testMap({ size: 8, walls: wall, stairs: [[{ x: 2, y: 0 }, { x: 6, y: 7 }], [{ x: 7, y: 7 }, { x: 1, y: 0 }]] });
+  const distances = distancesTo(map, 8, { x: 0, y: 0 });
+  const at = (x: number, y: number) => distances[y * 8 + x];
+  expect([at(7, 7), at(6, 6), at(4, 7)]).toEqual([1, 2, 4]); // up the stairs at (7, 7) and one step west
+  expect(at(2, 0)).toBe(at(6, 7)); // whoever steps there is taken down
+});

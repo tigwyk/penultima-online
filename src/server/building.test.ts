@@ -168,7 +168,7 @@ test('on the real map, no tile is cut off by any number of houses, and every hou
   expect(land.houses.size).toBeGreaterThan(80);
   const inside = new Set([...land.houses.values()].flatMap((house) => tilesIn(areaOf(house))).map(({ x, y }) => y * map.size + x));
   // With every door closed, or a way through somebody's house would count.
-  const closed = { isOpen: (tile: Point) => land.isOpen(tile) && !inside.has(tile.y * map.size + tile.x), wallsAt: (tile: Point) => land.wallsAt(tile) };
+  const closed = { isOpen: (tile: Point) => land.isOpen(tile) && !inside.has(tile.y * map.size + tile.x), wallsAt: (tile: Point) => land.wallsAt(tile), stairsAt: (tile: Point) => land.stairsAt(tile) };
   const after = distancesTo(closed, map.size, start);
   expect([...before].filter((steps, i) => steps >= 0 && !inside.has(i) && after[i]! < 0)).toEqual([]);
   // Nobody can spend a house on a place without a way to it.

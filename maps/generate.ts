@@ -10,7 +10,9 @@ import { TOWN_STYLES, piecesOf, roofLift, type DoorSide } from '../src/shared/ho
 import { WorldMap, contains, tilesIn, type Breakable, type TiledMap, type TiledTileset } from '../src/shared/world-map.ts';
 import { distancesTo } from '../src/shared/world.ts';
 
-const SIZE = 256;
+/** Of the land. The map is larger: what is under the ground lies beyond it. */
+export const SIZE = 256;
+const MAP_SIZE = 340;
 const CENTRE = 128;
 export const SEED = 1997;
 /** Inside this distance from the centre there is no wild water, rock or forest. */
@@ -33,7 +35,8 @@ interface TileDefinition {
 
 const EDGES = ['N', 'E', 'S', 'W'] as const;
 const CORNERS = { N: 'NE', E: 'SE', S: 'SW', W: 'NW' } as const;
-const art = (name: string) => `../public/placeholder/tiles/${name}.png`;
+/** Pictures of the dungeon pack are in a folder of their own, because many are called the same as others. */
+const art = (name: string) => `../public/placeholder/${name.startsWith('dungeon/') ? name : `tiles/${name}`}.png`;
 
 /** All four rotations of a picture. */
 const turned = (name: string, rest: Omit<TileDefinition, 'image'>) =>
@@ -44,7 +47,7 @@ const wall = (name: string) =>
 /** What can be smashed outside the town. */
 const BREAKABLE: Record<string, Breakable> = {
   'Misc A8': 'barrel', 'Misc A9': 'barrel', 'Misc B1': 'crate', 'Misc B2': 'crate', 'Misc B3': 'crate', 'Misc A3': 'pot',
-  'Misc E1': 'hay', 'Misc E2': 'hay', 'Misc E3': 'hay', 'Misc E4': 'hay',
+  'Misc E1': 'hay', 'Misc E2': 'hay', 'Misc E3': 'hay', 'Misc E4': 'hay', 'Object A1': 'chest',
 };
 /** Props that characters can work at. */
 const STATIONS: Record<string, string> = { 'Misc C8': 'forge', 'Misc C2': 'anvil', 'Misc B28': 'workbench', 'Misc B60': 'loom' };
@@ -68,6 +71,11 @@ const FRINGES = {
   gravel: { half: ['Ground B2', 1], edge: ['Ground B3', 1] },
   earth: { half: ['Ground C2', 2], edge: ['Ground C1', 1] },
 } satisfies Record<string, Fringe>;
+
+/** For the backs of rooms: plain, cracked, mossy, and with places for the dead. */
+const CRYPT_WALLS = ['Wall B42', 'Wall B5', 'Wall B11', 'Wall B55', 'Wall B56'];
+/** The straight walls of the dungeon pack are named by other sides than those of the main pack. By the side they stand on. */
+const CRYPT_SIDES = { N: 'W', E: 'S', S: 'E', W: 'N' } as const;
 
 /** Add new tiles at the end: a tile's number is its place in this list. */
 const TILES: TileDefinition[] = [
@@ -135,6 +143,17 @@ const TILES: TileDefinition[] = [
   { image: art('Tree Shadow'), type: 'shadow' },
   ...['Misc B12_E', 'Misc B19_N'].map((name) => ({ image: art(name), type: 'prop', blocks: true })),
   { image: art('Misc B61_S'), type: 'alchemytable', blocks: true },
+  // The crypt
+  ...['Ground B1', 'Ground B11'].flatMap((name) => turned(`dungeon/${name}`, { type: 'paving' })),
+  ...(['N', 'W'] as const).flatMap((edge) => CRYPT_WALLS.map((name) => ({ image: art(`dungeon/${name}_${CRYPT_SIDES[edge]}`), type: 'wall', walls: edge }))),
+  { image: art('dungeon/Wall Corner B21_N'), type: 'wall', walls: 'NW' },
+  ...EDGES.map((edge) => ({ image: art(`dungeon/Wall B82_${CRYPT_SIDES[edge]}`), type: 'parapet', walls: edge })),
+  { image: art('dungeon/Object B35_E'), type: 'stairs', walls: 'NEW' },
+  { image: art('dungeon/Stairs B1_S'), type: 'stairs', walls: 'NSW' },
+  ...['Object A1_E', 'Object B5_E', 'Object B5_S', 'Object B6_E', 'Object A23_S', 'Object A23_E', 'Object B14_S', 'Object B3_S', 'Object B8_E', 'Object B1_S']
+    .map((name) => ({ image: art(`dungeon/${name}`), type: 'prop', blocks: true })),
+  // An open chest, which is never part of the map
+  { image: art('dungeon/Object A92_E'), type: 'prop', blocks: true },
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));
@@ -303,6 +322,34 @@ const HERB_PLACES = ([
   ['nightshade', 212, 148], ['nightshade', 132, 12], ['mandrake', 84, 60], ['mandrake', 164, 212],
 ] as const).map(([name, x, y]) => ({ name, limit: 8, x, y, width: 14, height: 14 }));
 
+type Room = [x: number, y: number, width: number, height: number];
+/** Where the crypt begins, in both directions: too far from the land to be seen or heard from there, on a large screen too. */
+export const DEEP = 288;
+/** The rooms of the crypt, each harder than the one before, with at least six tiles between them. All its places count from `DEEP`. */
+const ROOMS: Room[] = [[1, 37, 10, 10], [0, 18, 12, 11], [18, 36, 12, 12], [0, 0, 12, 12], [18, 18, 12, 12], [18, 1, 12, 10], [36, 18, 12, 12], [35, 0, 13, 13]];
+/** There are two ways round, so that a fight in one passage does not close the crypt. */
+const PASSAGES: Room[] = [[5, 29, 2, 8], [11, 41, 7, 2], [5, 12, 2, 6], [23, 30, 2, 6], [12, 23, 6, 2], [12, 5, 6, 2], [30, 23, 6, 2], [23, 11, 2, 7], [30, 5, 5, 2], [41, 13, 2, 5]];
+/** Who lives in which room, counted from 1. */
+const CRYPT_LAIRS = ([
+  ['skeleton', 4, 2], ['skeleton', 4, 3], ['alchemist', 2, 4], ['knight', 1, 4], ['alchemist', 2, 5], ['knight', 1, 5], ['knight', 2, 6], ['knight', 2, 7], ['knight', 2, 8], ['lich', 1, 8],
+] as const).map(([name, limit, room]) => {
+  const [x, y, width, height] = ROOMS[room - 1]!;
+  return { name, limit, x: DEEP + x, y: DEEP + y, width, height };
+});
+/** Its stairs, and those that lead to them from the graveyard. */
+const CRYPT_STAIRS = [{ x: 205, y: 19 }, { x: DEEP + 1, y: DEEP + 41 }];
+/** Low things, mostly, that hide nobody. */
+const CRYPT_PROPS: [x: number, y: number, name: string][] = [
+  [2, 37, 'Torch2'], [10, 38, 'Torch2'], [9, 45, 'dungeon/Object B14_S'], [3, 45, 'dungeon/Object B5_S'],
+  [1, 18, 'Torch2'], [10, 18, 'Torch2'], [1, 21, 'dungeon/Object B5_E'], [1, 23, 'dungeon/Object B5_E'], [1, 25, 'dungeon/Object B6_E'], [10, 27, 'dungeon/Object B3_S'], [9, 20, 'dungeon/Object A23_S'],
+  [19, 36, 'Torch2'], [28, 36, 'Torch2'], [21, 38, 'dungeon/Object B5_S'], [27, 39, 'dungeon/Object B5_S'], [27, 45, 'dungeon/Object B6_E'], [20, 46, 'dungeon/Object A23_E'], [24, 42, 'dungeon/Object B14_S'],
+  [0, 1, 'Torch2'], [10, 0, 'Torch2'], [2, 2, 'dungeon/Object A23_E'], [8, 2, 'dungeon/Object B5_S'], [2, 9, 'dungeon/Object B6_E'], [9, 9, 'dungeon/Object B14_S'],
+  [19, 18, 'Torch2'], [28, 18, 'Torch2'], [20, 20, 'dungeon/Object B1_S'], [27, 20, 'dungeon/Object B1_S'], [20, 27, 'dungeon/Object B1_S'], [27, 27, 'dungeon/Object B1_S'], [28, 28, 'dungeon/Object A1_E'],
+  [19, 1, 'Torch2'], [28, 1, 'Torch2'], [21, 3, 'dungeon/Object B5_S'], [26, 3, 'dungeon/Object B5_S'], [21, 8, 'dungeon/Object B5_S'], [26, 8, 'dungeon/Object B6_E'],
+  [37, 18, 'Torch2'], [46, 18, 'Torch2'], [46, 21, 'dungeon/Object A1_E'], [38, 21, 'dungeon/Object B5_E'], [38, 26, 'dungeon/Object B5_E'], [45, 27, 'dungeon/Object B3_S'],
+  [36, 0, 'Torch2'], [46, 0, 'Torch2'], [35, 11, 'Torch2'], [41, 1, 'dungeon/Object B8_E'], [46, 2, 'dungeon/Object A1_E'], [37, 3, 'dungeon/Object B5_S'], [44, 4, 'dungeon/Object B5_S'], [37, 9, 'dungeon/Object B1_S'], [45, 9, 'dungeon/Object B1_S'],
+];
+
 /** Where hungry wolves roam, down to where the deer are. Too thick a wood would keep them from it. */
 const HUNTING_GROUND = { x: 161, y: 40, width: 28, height: 55 };
 
@@ -313,11 +360,11 @@ export function generate(seed: number) {
     'ground', 'detail', 'walls-back', 'things', 'walls-front',
     ...Array.from({ length: ROOF_LAYERS }, (_, i) => `roof-${i + 1}`),
   ];
-  const layers = new Map(names.map((name) => [name, new Array<number>(SIZE * SIZE).fill(0)]));
   const areas: { name: string; type: string; x: number; y: number; width: number; height: number; limit?: number; chance?: number; hunts?: [wolf: number, deer: number] }[] = [];
+  const layers = new Map(names.map((name) => [name, new Array<number>(MAP_SIZE ** 2).fill(0)]));
 
   const put = (layer: string, x: number, y: number, name: string | null) => {
-    layers.get(layer)![y * SIZE + x] = name === null ? 0 : tile(name);
+    layers.get(layer)![y * MAP_SIZE + x] = name === null ? 0 : tile(name);
   };
   const turn = (salt: number, x: number, y: number) =>
     EDGES[Math.floor(chance(seed, salt, x, y) * 4)]!;
@@ -629,6 +676,28 @@ export function generate(seed: number) {
     [198, 28, 'Misc B22_S'], [200, 27, 'Misc B23_E'],
   );
 
+  // The crypt under it. Its front walls are low, and so are the others where a room or passage behind them would be hidden.
+  const inCrypt = (x: number, y: number) => [...ROOMS, ...PASSAGES].some(([left, top, width, height]) => contains({ x: DEEP + left, y: DEEP + top, width, height }, { x, y }));
+  fill(DEEP, DEEP, MAP_SIZE - 1, MAP_SIZE - 1, (x, y) => {
+    if (!inCrypt(x, y)) return;
+    put('ground', x, y, `dungeon/${chance(seed, 28, x, y) < 0.8 ? 'Ground B1' : 'Ground B11'}_${turn(8, x, y)}`);
+    const [north, east, south, west] = [!inCrypt(x, y - 1), !inCrypt(x + 1, y), !inCrypt(x, y + 1), !inCrypt(x - 1, y)];
+    const isLow = inCrypt(x - 1, y - 1) || inCrypt(x - 2, y - 2);
+    const back = chance(seed, 29, x, y) < 0.6 ? CRYPT_WALLS[0] : pick(30, x, y, CRYPT_WALLS);
+    if (north && west) put('walls-back', x, y, 'dungeon/Wall Corner B21_N');
+    else if (north || west) put('walls-back', x, y, `dungeon/${isLow ? 'Wall B82' : back}_${CRYPT_SIDES[north ? 'N' : 'W']}`);
+    if (east) put('walls-front', x, y, `dungeon/Wall B82_${CRYPT_SIDES.E}`);
+    else if (south) put('walls-front', x, y, `dungeon/Wall B82_${CRYPT_SIDES.S}`);
+    // There is no low corner, so one of its sides is the back of the tile below.
+    if (south && east) put('walls-back', x, y + 1, `dungeon/Wall B82_${CRYPT_SIDES.N}`);
+  });
+  for (const [x, y, name] of CRYPT_PROPS) put('things', DEEP + x, DEEP + y, name);
+  CRYPT_STAIRS.forEach(({ x, y }, i) => {
+    clear(x, y);
+    put('things', x, y, ['dungeon/Object B35_E', 'dungeon/Stairs B1_S'][i]!);
+    areas.push({ name: 'crypt', type: 'stairs', x, y, width: 1, height: 1 });
+  });
+
   // What is left of a temple of Old Varrow
   plot(134, 241, 146, 250);
   fill(135, 242, 145, 249, (x, y) => {
@@ -638,7 +707,7 @@ export function generate(seed: number) {
   place([140, 245, 'Misc C14_S'], [138, 244, 'Misc C7_S'], [138, 247, 'Misc C7_S'], [143, 246, 'Wall A8_E'], [142, 244, 'Misc A3_S'], [137, 246, 'Misc A3_S']);
 
   // A jetty on the great lake
-  const isWater = (x: number, y: number) => layers.get('ground')![y * SIZE + x] === tile('water');
+  const isWater = (x: number, y: number) => layers.get('ground')![y * MAP_SIZE + x] === tile('water');
   let shore = 198;
   while (!isWater(206, shore) || !isWater(207, shore)) shore++;
   fill(206, 196, 207, shore, dirt);
@@ -649,7 +718,7 @@ export function generate(seed: number) {
   );
 
   // Ragged edges where two materials meet
-  const at = (layer: string, x: number, y: number) => layers.get(layer)![y * SIZE + x]!;
+  const at = (layer: string, x: number, y: number) => layers.get(layer)![y * MAP_SIZE + x]!;
   const isOneOf = (...names: string[]) => {
     const numbers = new Set(names.flatMap((name) => (name === 'water' ? [tile(name)] : EDGES.map((edge) => tile(`${name}_${edge}`)))));
     return (layer: string, x: number, y: number) => numbers.has(at(layer, x, y));
@@ -683,11 +752,12 @@ export function generate(seed: number) {
   areas.push({ name: 'forester', type: 'forester', x: 134, y: 124, width: 1, height: 1 });
   areas.push({ name: 'arrivals', type: 'spawn', x: 125, y: 129, width: 7, height: 4 });
 
-  areas.push(...LAIRS.map((lair) => ({ type: 'monsters', ...lair })));
+  areas.push(...[...LAIRS, ...CRYPT_LAIRS].map((lair) => ({ type: 'monsters', ...lair })));
   const idOf = (monster: string) => areas.findIndex(({ name }) => name === monster) + 1;
   areas.push({ name: 'hungry wolves', type: 'hunting-ground', ...HUNTING_GROUND, hunts: [idOf('wolf'), idOf('deer')] });
 
   for (const region of REGIONS) areas.push({ type: 'region', ...region });
+  areas.push({ name: 'Kingsrest Crypt', type: 'region', x: DEEP - 4, y: DEEP - 4, width: MAP_SIZE - DEEP + 4, height: MAP_SIZE - DEEP + 4 });
   areas.push({ name: 'town', type: 'town', x: SIZE / 2 - TOWN_RADIUS, y: SIZE / 2 - TOWN_RADIUS, width: 2 * TOWN_RADIUS + 1, height: 2 * TOWN_RADIUS + 1 });
 
   areas.push(...HERB_PLACES.map((place) => ({ type: 'herbs', ...place })));
@@ -699,8 +769,8 @@ export function generate(seed: number) {
     name,
     x: 0,
     y: 0,
-    width: SIZE,
-    height: SIZE,
+    width: MAP_SIZE,
+    height: MAP_SIZE,
     opacity: 1,
     visible: true,
     ...(name.startsWith('roof-') && {
@@ -714,8 +784,8 @@ export function generate(seed: number) {
     orientation: 'isometric',
     renderorder: 'right-down',
     infinite: false,
-    width: SIZE,
-    height: SIZE,
+    width: MAP_SIZE,
+    height: MAP_SIZE,
     tilewidth: TILE.width,
     tileheight: TILE.height,
     nextlayerid: tileLayers.length + 2,
@@ -746,9 +816,9 @@ export function generate(seed: number) {
   };
   // Nobody can get into a clearing without a way in, so it grows over.
   const world = new WorldMap(map, makeTileset());
-  const steps = distancesTo(world, SIZE, { x: CENTRE, y: CENTRE + 2 });
+  const steps = distancesTo(world, MAP_SIZE, { x: CENTRE, y: CENTRE + 2 });
   for (const { x, y } of tilesIn({ x: 0, y: 0, width: SIZE, height: SIZE })) {
-    if (!world.isOpen({ x, y }) || steps[y * SIZE + x]! >= 0) continue;
+    if (!world.isOpen({ x, y }) || steps[y * MAP_SIZE + x]! >= 0) continue;
     const kinds = isLawn('ground', x, y) ? treesOf(regions[y * SIZE + x] ?? 'Fallowmead', x, y) : ['Stone A1', 'Stone A2', 'Stone A18'];
     put('things', x, y, `${pick(4, x, y, kinds)}_${turn(5, x, y)}`);
   }
@@ -762,7 +832,7 @@ function format(map: ReturnType<typeof generate>): string {
   );
   return `${text.replace(/"rows:([\d,]*)"/g, (_, data: string) => {
     const numbers = data.split(',');
-    const rows = Array.from({ length: SIZE }, (_, y) => numbers.slice(y * SIZE, (y + 1) * SIZE).join(','));
+    const rows = Array.from({ length: MAP_SIZE }, (_, y) => numbers.slice(y * MAP_SIZE, (y + 1) * MAP_SIZE).join(','));
     return `[${rows.join(',\n')}]`;
   })}\n`;
 }

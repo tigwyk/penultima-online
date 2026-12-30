@@ -2,7 +2,7 @@ import { WORKPLACES, type Workplace } from './gathering.ts';
 import { isMonsterKind, type MonsterKind } from './monsters.ts';
 import { isHerb, type HerbArea } from './spells.ts';
 import type { Point } from './tiles.ts';
-import { EDGE, type Terrain } from './world.ts';
+import { EDGE, canStep, neighbour, type Terrain } from './world.ts';
 
 /** The parts of Tiled's JSON formats that the game uses. */
 export interface TiledMap {
@@ -36,8 +36,8 @@ export interface TiledTileset {
   }[];
 }
 
-/** What a blow can break, by what it is. */
-export const BREAKABLES = ['barrel', 'crate', 'pot', 'hay'] as const;
+/** What a blow can break, by what it is, and the chests of a dungeon, which it opens. */
+export const BREAKABLES = ['barrel', 'crate', 'pot', 'hay', 'chest'] as const;
 export type Breakable = (typeof BREAKABLES)[number];
 
 export interface Tile {
@@ -57,7 +57,7 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region` or `town`, where nothing breaks. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region`, `stairs`, which lead to those of the same name, or `town`, where nothing breaks. */
   kind: string;
   /** How many live or grow there. Only for `monsters` and `herbs`, whose name is what does. */
   limit?: number;
@@ -94,6 +94,7 @@ export interface Ground extends Terrain {
   workplaceAt(tile: Point): Workplace | null;
   /** What a blow would break at a tile. */
   breakableAt(tile: Point): Breakable | null;
+  stairsAt(tile: Point): Point | null;
 }
 
 export interface Layer {
@@ -130,6 +131,7 @@ export class WorldMap implements Ground {
   private readonly grass: Uint8Array;
   private readonly workplaces = new Map<number, Workplace>();
   private readonly breakables = new Map<number, Breakable>();
+  private readonly stairs = new Map<number, Point>();
 
   /** Throws a readable error for mistakes that are easy to make in the editor. */
   constructor(map: TiledMap, tileset: TiledTileset) {
@@ -223,6 +225,16 @@ export class WorldMap implements Ground {
       }) as [SpawnArea, SpawnArea];
       wolves.hunting = { ground: { x, y, width, height }, deer };
     });
+    const stairs = areas.filter(({ kind }) => kind === 'stairs');
+    for (const one of stairs) {
+      const others = stairs.filter((other) => other !== one && other.name === one.name);
+      if (others.length !== 1) throw new Error(`The stairs "${one.name}" at (${one.x}, ${one.y}) need exactly one other end of the same name`);
+      const [end] = others as [Area];
+      const beside = ([0, 1, 2, 3, 4, 5, 6, 7] as const).filter((direction) => canStep(this, end, direction)).map((direction) => neighbour(end, direction))
+        .find(({ x, y }) => x === end.x || y === end.y);
+      if (!beside || !this.isOpen(end)) throw new Error(`Nobody can step off the stairs at (${end.x}, ${end.y})`);
+      this.stairs.set(one.y * this.size + one.x, beside);
+    }
   }
 
   isOpen({ x, y }: Point): boolean {
@@ -239,6 +251,10 @@ export class WorldMap implements Ground {
 
   breakableAt({ x, y }: Point): Breakable | null {
     return x >= 0 && x < this.size ? this.breakables.get(y * this.size + x) ?? null : null;
+  }
+
+  stairsAt({ x, y }: Point): Point | null {
+    return x >= 0 && x < this.size ? this.stairs.get(y * this.size + x) ?? null : null;
   }
 
   /** The region around a tile, or null close to its border, so that pacing along one does not change it all the time. */

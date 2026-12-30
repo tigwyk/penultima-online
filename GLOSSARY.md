@@ -60,6 +60,14 @@ _Avoid_: Durability (which items have), state, decay
 The destruction of a house whose upkeep went unpaid past its warning period, which frees the land.
 _Avoid_: Decay (which applies to corpses), eviction
 
+**Dungeon**:
+A region of rooms and passages under the ground where monsters live and nobody can build, reached only by stairs. The first is the Kingsrest Crypt.
+_Avoid_: Instance, raid, level
+
+**Stairs**:
+A tile that puts whoever steps on it beside the other end, living or ghost. Monsters do not take them.
+_Avoid_: Portal, teleporter, moongate
+
 ## Items and Trade
 
 **Block**:
@@ -261,6 +269,14 @@ _Avoid_: Mob, enemy, NPC
 **Animal**:
 A creature that is not a monster but is fought in the same way. Some run away, some only defend themselves, some hunt. It leaves hides, wool or feathers and no gold.
 _Avoid_: Critter, beast, wildlife
+
+**Lich**:
+The undead lord of a dungeon, who throws fire at whoever it sees. Too strong for one fighter alone, and gone for half an hour after its death.
+_Avoid_: Boss
+
+**Chest**:
+A box in a dungeon with precious materials and gold for whoever opens it, which nobody can do while hunted. Empty for everyone until it fills again. The chest that players build for their houses is furniture.
+_Avoid_: Loot box, treasure node
 
 **Spawn Area**:
 A region that keeps a limited population of particular monsters or animals, refilling after they are killed. Some, like shepherd dogs, are only there some of the time.

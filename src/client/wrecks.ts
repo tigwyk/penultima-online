@@ -36,9 +36,9 @@ export function createWrecks(scene: Phaser.Scene): void {
 /** False without the purchased art. */
 export const hasWrecks = (scene: Phaser.Scene) => scene.anims.exists('wreck-tree');
 
-/** How a tile that can break does so. */
+/** How a tile that can break does so. Chests never do. */
 export function effectOf({ kind, breaks, image }: Tile): Effect {
-  if (breaks) return breaks;
+  if (breaks && breaks !== 'chest') return breaks;
   if (kind === 'rock') return 'rock';
   return image.includes('Tree C') ? 'autumn' : image.includes('Tree E') ? 'crate' : 'tree'; // a bare one is only wood
 }

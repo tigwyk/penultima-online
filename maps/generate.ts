@@ -134,6 +134,7 @@ const TILES: TileDefinition[] = [
   { image: art('FirePlace'), type: 'campfire', blocks: true },
   { image: art('Tree Shadow'), type: 'shadow' },
   ...['Misc B12_E', 'Misc B19_N'].map((name) => ({ image: art(name), type: 'prop', blocks: true })),
+  { image: art('Misc B61_S'), type: 'alchemytable', blocks: true },
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));
@@ -276,13 +277,14 @@ const GROWTH: Record<Region, { from: number; cover?: string; ground?: string }> 
 /**
  * Skeletons live where a newcomer can find one away from the others, and none near the rock straight up from the square. The one
  * newcomers go to is the largest, and the one in Old Varrow keeps away from the bridge. Knights live in the far crags, the graveyard
- * and beyond the lake. Harmless animals live around the town, the cows along the road north. Wolves live in the thickest forest and bears at the edge of the world,
+ * and beyond the lake. Skeleton alchemists live next to the nightshade, further from the deer than a hunted one runs. Harmless animals live around the town, the cows along the road north. Wolves live in the thickest forest and bears at the edge of the world,
  * both out of sight of everything a newcomer is sent to.
  */
 const LAIRS = ([
   ['skeleton', 10, 78, 10, 26, 26], ['skeleton', 10, 20, 50, 26, 26], ['skeleton', 10, 130, 44, 26, 26], ['skeleton', 10, 188, 10, 26, 26],
   ['skeleton', 10, 186, 98, 26, 26], ['skeleton', 10, 110, 232, 40, 16], ['skeleton', 10, 112, 176, 32, 32], ['skeleton', 10, 46, 190, 26, 26],
   ['knight', 5, 18, 14, 20, 20], ['knight', 5, 220, 14, 20, 20], ['knight', 5, 222, 186, 20, 20],
+  ['alchemist', 6, 152, 6, 14, 14], ['alchemist', 6, 218, 122, 14, 14],
   ['chicken', 6, 146, 112, 14, 14], ['chicken', 6, 95, 126, 14, 14],
   ['sheep', 8, 146, 130, 20, 16], ['sheep', 8, 112, 141, 20, 14],
   ['cow', 5, 124, 95, 18, 12],
@@ -469,7 +471,7 @@ export function generate(seed: number) {
 
   building('workshop', 111, 122, 6, 4, { side: 'S', at: 113 }, 'C');
   fill(113, 126, 113, 126, dirt);
-  props.push([112, 122, 'Misc B28_S'], [114, 122, 'Misc B60_S'], [116, 122, 'Misc B2_S'], [111, 125, 'Misc A9_S']);
+  props.push([112, 122, 'Misc B28_S'], [114, 122, 'Misc B60_S'], [116, 122, 'Misc B61_S'], [116, 124, 'Misc B2_S'], [111, 125, 'Misc A9_S']);
 
   building('healer', 137, 119, 6, 4, { side: 'S', at: 139 }, 'D');
   fill(139, 123, 139, 126, dirt);

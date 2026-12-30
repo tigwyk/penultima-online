@@ -20,6 +20,10 @@ interface KindOfMonster {
   nature: 'hunts' | 'defends' | 'flees';
   /** Others of its kind close by join in when it goes after someone. */
   pack?: boolean;
+  /** The chance that a blow of it that hurts also poisons. */
+  poisons?: number;
+  /** Poison does nothing to it. */
+  immune?: boolean;
   /** For one step while it hunts or flees. */
   strideMs: number;
 }
@@ -31,6 +35,10 @@ export const MONSTERS = {
   skeleton: {
     name: 'a skeleton', health: 50, skill: 400, tactics: 200, strength: 30, dexterity: 30, least: 3, most: 8, armour: 0, undead: true,
     nature: 'hunts', strideMs: WALK_MS,
+  },
+  alchemist: {
+    name: 'a skeleton alchemist', health: 70, skill: 500, tactics: 300, strength: 35, dexterity: 30, least: 3, most: 8, armour: 0, undead: true,
+    nature: 'hunts', poisons: 0.3, immune: true, strideMs: WALK_MS,
   },
   knight: {
     name: 'a skeleton knight', health: 120, skill: 750, tactics: 600, strength: 80, dexterity: 40, least: 6, most: 13, armour: 0.25, undead: true,

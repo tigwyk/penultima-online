@@ -6,6 +6,7 @@ import { SPOT } from './atmosphere.ts';
 /** The light of each spell around whoever casts it, and where it lands. */
 const LIGHTS: Record<Spell, number> = {
   heal: 0x8fe07a, firedart: 0xffa040, chill: 0x7fd8ff, fireball: 0xff7a2c, greaterheal: 0xffe58a, lightning: 0xb9a3ff,
+  cure: 0xffd75a, poison: 0x6fd040,
 };
 /** Pictures of what flies, pointing right: where its head is, as a share of the picture, and its size here. */
 const FLYING: Partial<Record<Spell, { head: number; scale: number }>> = {

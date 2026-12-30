@@ -22,6 +22,7 @@ const SMITHING = { skill: 'blacksmithing', station: 'anvil', tool: 'hammer' } as
 const TINKERING = { skill: 'tinkering', station: 'workbench', tool: 'tinkertools' } as const;
 const CARPENTRY = { skill: 'carpentry', station: 'workbench', tool: 'saw' } as const;
 const SEWING = { skill: 'tailoring', station: null, tool: 'sewingkit' } as const;
+const ALCHEMY = { skill: 'alchemy', station: 'alchemytable', tool: 'mortar', plain: true } as const;
 
 /** What can be made, group by group, the easiest first in each. */
 export const RECIPES = {
@@ -51,6 +52,7 @@ export const RECIPES = {
   platetunic: { ...SMITHING, materials: { ingot: 25 }, task: { from: 75, sure: 100 } },
   tinkertools: { ...TINKERING, materials: { ingot: 2 }, task: { from: 0, sure: 50 } },
   sewingkit: { ...TINKERING, materials: { ingot: 2 }, task: { from: 10, sure: 60 } },
+  mortar: { ...TINKERING, materials: { ingot: 3 }, task: { from: 20, sure: 70 } },
   saw: { ...TINKERING, materials: { ingot: 4 }, task: { from: 20, sure: 70 } },
   pickaxe: { ...TINKERING, materials: { ingot: 4, log: 2 }, task: { from: 30, sure: 80 } },
   axe: { ...TINKERING, materials: { ingot: 6, log: 2 }, task: { from: 30, sure: 80 } },
@@ -78,11 +80,15 @@ export const RECIPES = {
   studdedsleeves: { ...SEWING, materials: { hide: 10 }, task: { from: 65, sure: 100 } },
   studdedleggings: { ...SEWING, materials: { hide: 12 }, task: { from: 70, sure: 100 } },
   studdedtunic: { ...SEWING, materials: { hide: 14 }, task: { from: 75, sure: 100 } },
+  curepotion: { ...ALCHEMY, materials: { garlic: 2, bottle: 1 }, task: { from: 0, sure: 50 } },
+  healingpotion: { ...ALCHEMY, materials: { ginseng: 3, bottle: 1 }, task: { from: 15, sure: 65 } },
+  manapotion: { ...ALCHEMY, materials: { mandrake: 3, bottle: 1 }, task: { from: 40, sure: 90 } },
+  poisonpotion: { ...ALCHEMY, materials: { nightshade: 4, bottle: 1 }, task: { from: 50, sure: 100 } },
 } as const satisfies Partial<Record<ItemKind, Recipe>>;
 export type Craftable = keyof typeof RECIPES;
 
-/** The skills of all recipes, for which contracts can be written. */
-export const CRAFTS = [...new Set(Object.values(RECIPES).map(({ skill }) => skill))];
+/** The skills for which contracts can be written: those of all recipes but potions, which nobody repairs. */
+export const CRAFTS = [...new Set(Object.values(RECIPES).map(({ skill }) => skill))].filter((skill) => skill !== 'alchemy');
 export type Craft = (typeof CRAFTS)[number];
 /** What writing a repair contract takes: so much of the skill, in tenths, and cloth. */
 export const CONTRACT = { from: 500, cloth: 1 };

@@ -180,9 +180,10 @@ export class Monsters {
     }
   }
 
-  /** It was struck. */
-  wounded(monster: Monster, by: Character, damage: number): void {
+  /** It was struck or, without a `blow`, lost health to poison, which neither frightens it nor makes it look for whoever did it. */
+  wounded(monster: Monster, by: Character, damage: number, blow = true): void {
     monster.damage.set(by, (monster.damage.get(by) ?? 0) + damage);
+    if (!blow) return;
     if (kindOfMonster(monster.kind).nature === 'flees') {
       monster.fears = by;
       monster.since = this.world.now;
@@ -417,6 +418,9 @@ const SPOILS: Partial<Record<MonsterKind, { kind: ItemKind; least: number; most:
   bear: { kind: 'hide', least: 6, most: 8, material: 'thick' },
 };
 
+/** What a skeleton alchemist may have finished. */
+const BREWS = ['curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const;
+
 /** What a monster carried. */
 export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
   const between = (least: number, most: number) => least + Math.floor(random() * (most - least + 1));
@@ -428,6 +432,13 @@ export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
     if (random() < 0.3) loot.push({ kind: 'ingot', amount: between(1, 3) });
     if (random() < 0.3) loot.push({ kind: 'bandage', amount: between(2, 6) });
     if (random() < 0.3) loot.push({ kind: 'arrow', amount: between(3, 10) });
+    return loot;
+  }
+  if (kind === 'alchemist') {
+    loot.push({ kind: 'gold', amount: between(15, 30) });
+    if (random() < 0.3) loot.push({ kind: 'bottle', amount: between(1, 3) });
+    if (random() < 0.3) loot.push({ kind: 'nightshade', amount: between(2, 5) });
+    if (random() < 0.15) loot.push({ kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 });
     return loot;
   }
   loot.push({ kind: 'gold', amount: between(40, 80) }, { kind: 'ingot', amount: between(3, 8) });

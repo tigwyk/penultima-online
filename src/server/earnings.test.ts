@@ -4,6 +4,7 @@ import { CRAFT_MS, RECIPES, craftChances, lossOf, makesOf, materialsOf, recipeOf
 import { GATHER_MS, useOf } from '../shared/gathering.ts';
 import { EXCEPTIONAL_DURABILITY, carryLimit, kindOf, newDurability, type ItemKind, type Slot } from '../shared/items.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
+import { DRINK_MS, type Potion } from '../shared/potions.ts';
 import { HERBS, SPELLS, type Spell } from '../shared/spells.ts';
 import { successChance } from '../shared/skills.ts';
 import { SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
@@ -19,24 +20,27 @@ const HOME = { x: 128, y: 128 };
 const SUPPLIES = 300;
 /** Of each herb. With more, a new mage could not walk. */
 const PLANTS = 150;
+/** More than anyone can use in a session. */
+const POTIONS_EACH = 80;
 
 /** A warrior or archer who has come far, in plate. */
 const GROWN = {
-  skills: { swordsmanship: 900, archery: 900, tactics: 900, parrying: 900, healing: 900 },
+  skills: { swordsmanship: 900, fencing: 900, archery: 900, tactics: 900, parrying: 900, healing: 900 },
   attributes: { strength: 90, dexterity: 80, intelligence: 10 }, health: 95,
 };
 const PLATE: ItemKind[] = ['platetunic', 'plateleggings', 'platesleeves', 'platehelm', 'plategloves', 'plategorget'];
 
-function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 'skeleton', grown = false) {
+function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 'skeleton', grown = false, { fences = false, potion, strong = false }: { fences?: boolean; potion?: Potion | 'poisonpotion'; strong?: boolean } = {}) {
   const { record, items } = dressed(template);
   const w = fightWorld({
     people: ['Ann'],
     items: [
-      ...items.filter(({ kind }) => !['bandage', 'arrow', ...HERBS].includes(kind)), item(900, 'bandage', { amount: SUPPLIES }), ...(template === 'mage' ? HERBS.map((herb, i) => item(910 + i, herb, { amount: PLANTS })) : [item(901, 'arrow', { amount: SUPPLIES })]),
-      ...Array.from({ length: 6 }, (_, i) => item(1_000 + i, template === 'archer' ? 'bow' : template === 'mage' ? 'dagger' : i % 2 ? 'sword' : 'shield')),
+      ...items.filter(({ kind }) => !['bandage', 'arrow', ...HERBS, ...(fences ? ['sword'] : [])].includes(kind)), item(900, 'bandage', { amount: SUPPLIES }), ...(template === 'mage' ? HERBS.map((herb, i) => item(910 + i, herb, { amount: PLANTS })) : [item(901, 'arrow', { amount: SUPPLIES })]),
+      ...Array.from({ length: 6 }, (_, i) => item(1_000 + i, template === 'archer' ? 'bow' : template === 'mage' ? 'dagger' : i % 2 ? (fences ? 'rapier' : 'sword') : 'shield')),
+      ...(potion ? [item(950, potion, { amount: POTIONS_EACH })] : []),
       ...(grown ? PLATE.map((kind, i) => item(2_000 + i, kind, { slot: kindOf({ kind }).slot as Slot })) : []),
     ],
-    change: ([ann]) => { Object.assign(ann!, record); ann!.skills.tactics = 400; if (grown) Object.assign(ann!, structuredClone({ ...GROWN, skills: { ...ann!.skills, ...GROWN.skills } })); },
+    change: ([ann]) => { Object.assign(ann!, record); ann!.skills.tactics = 400; if (strong) ann!.attributes.strength = 60; if (fences) ann!.skills.fencing = ann!.skills.swordsmanship; if (grown) Object.assign(ann!, structuredClone({ ...GROWN, skills: { ...ann!.skills, ...GROWN.skills } })); },
     map: { spawnAreas: [{ ...lair(140, 112, monster, monster === 'skeleton' ? 10 : monster === 'knight' ? 5 : 8), width: monster === 'knight' ? 24 : 32, height: monster === 'knight' ? 24 : 32 }], healer: HOME },
   });
   const foes = new Map<number, Point>();
@@ -69,6 +73,7 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
   const start = w.count('gold');
   const own = new Set(w.known.keys());
   let loot = 0;
+  let drankAt = -Infinity;
   let prey = 0;
   let search: Point = { x: 145, y: 128 };
   while (w.now < SESSION_MS) {
@@ -81,6 +86,12 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
     const corpse = w.corpses().filter(({ corpse: who, id }) => who!.owner === ANN && store.some(({ bag }) => bag === id))
       .sort((a, b) => distance(me, a) - distance(me, b))[0];
     fleeing = health < 25 || (fleeing && health < 55);
+    if (potion === 'manapotion' && health > 0 && mana < SPELLS.fireball.mana && w.now - drankAt >= DRINK_MS) {
+      w.do(ANN, { type: 'drink', id: 950 });
+      drankAt = w.now;
+    }
+    const blade = store.find(({ owner, slot, kind }) => owner === ANN && slot && kind === 'rapier');
+    if (potion === 'poisonpotion' && health > 0 && blade && !blade.doses) w.do(ANN, { type: 'envenom', id: 950, weapon: blade.id });
     if (casting) { // stands still
     } else if (health === 0) {
       if (distance(me, HOME) <= 2) w.do(ANN, { type: 'healer' });
@@ -103,7 +114,7 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
       if (distance(me, search) < 2) search = { x: 142 + Math.floor(Math.random() * 20), y: 114 + Math.floor(Math.random() * 20) };
       walk(search);
     }
-    for (const kind of template === 'archer' ? ['bow'] : template === 'mage' ? ['dagger'] : ['sword', 'shield']) {
+    for (const kind of template === 'archer' ? ['bow'] : template === 'mage' ? ['dagger'] : [fences ? 'rapier' : 'sword', 'shield']) {
       if (health > 0 && !store.some((one) => one.owner === ANN && one.slot && one.kind === kind)) {
         const spare = store.find((one) => one.owner === ANN && one.kind === kind);
         if (spare) w.sim.move(ANN, spare.id, 1, { in: 'worn' });
@@ -111,7 +122,7 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
     }
     // What else was looted is worth what the shopkeeper pays, and is put down before it gets too heavy.
     for (const one of store) {
-      if (one.owner !== ANN || one.slot || own.has(one.id) || ['gold', 'bandage', 'arrow', ...HERBS].includes(one.kind)) continue;
+      if (one.owner !== ANN || one.slot || own.has(one.id) || ['gold', 'bandage', 'arrow', ...HERBS, potion].includes(one.kind)) continue;
       loot += one.amount * (offerFor({ kind: one.kind, durability: one.durability ?? undefined, material: one.material ?? undefined }) ?? 0);
       w.sim.move(ANN, one.id, one.amount, { in: 'ground', x: me.x, y: me.y });
     }
@@ -120,6 +131,7 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
   return {
     gold: w.count('gold', ANN) - start + loot, kills, deaths,
     bandages: SUPPLIES - w.count('bandage', ANN), arrows: template === 'mage' ? 0 : SUPPLIES - w.count('arrow', ANN),
+    potions: potion ? POTIONS_EACH - w.count(potion, ANN) : 0,
     herbs: template === 'mage' ? HERBS.reduce((sum, herb) => sum + PLANTS - w.count(herb, ANN), 0) : 0,
   };
 }
@@ -151,7 +163,7 @@ function mine() {
       w.run(200);
     }
   }
-  return { gold: ore * offerFor({ kind: 'ore' })!, kills: 0, deaths: 0, bandages: 0, arrows: 0, herbs: 0 };
+  return { gold: ore * offerFor({ kind: 'ore' })!, kills: 0, deaths: 0, bandages: 0, arrows: 0, potions: 0, herbs: 0 };
 }
 
 function perHour(session: () => Record<string, number>) {
@@ -221,6 +233,31 @@ test('no craft or gathering earns far more from the shopkeeper than another', ()
   }
   console.table(report);
 });
+
+/** What one potion costs an alchemist who buys everything, with what failures lose. */
+function brewingCost(kind: Potion | 'poisonpotion', skill: number): number {
+  const { success } = craftChances(skill, kind);
+  const used = materialsOf(kind).reduce((sum, [of, amount]) => sum + (success * amount + (1 - success) * lossOf(amount)) * SELLS[of as Ware], 0);
+  return (used + wearOf('mortar')) / success;
+}
+
+test('what potions cost to brew, and what they change for those who use them', () => {
+  const kinds = ['curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const;
+  console.table(Object.fromEntries(kinds.map((kind) => [kind, Object.fromEntries([500, 750, 1_000].map((skill) => [`Alchemy ${skill / 10}`, Number(brewingCost(kind, skill).toFixed(1))]))])));
+  for (const kind of kinds) expect(brewingCost(kind, 1_000)).toBeLessThan(brewingCost(kind, 500) + 0.001);
+  const rows = {
+    'Fencer on boars': perHour(() => hunt('warrior', 'boar', false, { fences: true })),
+    'Fencer with poison on boars': perHour(() => hunt('warrior', 'boar', false, { fences: true, potion: 'poisonpotion' })),
+    'Grown fencer on bears': perHour(() => hunt('warrior', 'bear', true, { fences: true })),
+    'Grown fencer with poison on bears': perHour(() => hunt('warrior', 'bear', true, { fences: true, potion: 'poisonpotion' })),
+    // Strong enough to carry a session's potions, which nobody would in the game.
+    'Mage on skeletons': perHour(() => hunt('mage', 'skeleton', false, { strong: true })),
+    'Mage with potions of mana on skeletons': perHour(() => hunt('mage', 'skeleton', false, { strong: true, potion: 'manapotion' })),
+  };
+  console.table(rows);
+  expect(rows['Fencer with poison on boars'].potions).toBeGreaterThan(0);
+  expect(rows['Mage with potions of mana on skeletons'].potions).toBeGreaterThan(0);
+}, 120_000);
 
 test('skeletons and rocks earn a newcomer about the same', () => {
   const report = { 'Warrior on skeletons': perHour(() => hunt('warrior')), 'Archer on skeletons': perHour(() => hunt('archer')), 'Mage on skeletons': perHour(() => hunt('mage')), 'Smith selling ore': perHour(mine),

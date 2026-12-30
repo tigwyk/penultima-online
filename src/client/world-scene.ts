@@ -5,6 +5,7 @@ import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type Ite
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
 import { rankOf } from '../shared/materials.ts';
+import { DRINK_MS } from '../shared/potions.ts';
 import { strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
@@ -59,6 +60,7 @@ const figureOf = (look: Look): Figure => ANIMALS[look] ?? PERSON;
 const SHEETS = {
   player: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', shoot: 'Attack3', die: 'Die' },
   skeleton: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
+  alchemist: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   knight: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   chicken: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   sheep: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
@@ -99,6 +101,7 @@ const CALM_MS = 10_000;
 /** Below this share of its health a character is badly hurt. */
 const LOW_HEALTH = 1 / 3;
 const TARGET_TINT = 0xff9a8a;
+const POISON_TINT = 0x9be070;
 const GHOST_ALPHA = 0.55;
 /** A longer gap between frames, as in a hidden tab, does not count as walking time. */
 const MAX_FRAME_MS = 250;
@@ -188,6 +191,12 @@ const REFUSALS: Record<Refusal, string> = {
   lifeless: 'No spell brings back the dead. Find the healer.',
   novice: `Only someone with at least ${CONTRACT.from / 10} points in a craft can write contracts for it.`,
   cloth: 'You have no cloth in your backpack to write on.',
+  unpoisoned: 'There is no poison to cure there.',
+  immune: 'Poison does nothing to that.',
+  useless: 'That would do nothing for you now, so you keep it.',
+  sated: 'You cannot drink again so soon.',
+  blunt: 'Poison only goes on a dagger or rapier.',
+  coated: 'There is as much poison on it as it can hold.',
   standing: 'Someone stands there. Step aside first.',
   furnished: 'Furniture or a vendor stands there already.',
   blocking: 'That would block the door or cut off a part of the house.',
@@ -257,11 +266,12 @@ const WORKPLACE_SIZES: Record<Workplace, Size> = {
   rock: { side: 30, up: 40, down: 16 }, tree: { side: 30, up: 95, down: 12 },
   forge: { side: 24, up: 52, down: 12 }, anvil: { side: 22, up: 24, down: 10 },
   workbench: { side: 24, up: 34, down: 12 }, loom: { side: 24, up: 40, down: 12 },
+  alchemytable: { side: 24, up: 40, down: 12 },
 };
 const BREAKABLE_SIZE = { side: 24, up: 36, down: 12 };
 /** Which first step it is to make or repair something. */
 const stepOf = (kind: ItemKind): FirstStep =>
-  (!isCraftable(kind) ? 'smelt' : kind === 'cloth' ? 'weave' : ({ tinkering: 'tinker', carpentry: 'carve', tailoring: 'sew' } as const)[recipeOf(kind).skill as string] ?? 'smith');
+  (!isCraftable(kind) ? 'smelt' : kind === 'cloth' ? 'weave' : ({ tinkering: 'tinker', carpentry: 'carve', tailoring: 'sew', alchemy: 'brew' } as const)[recipeOf(kind).skill as string] ?? 'smith');
 /** The same for furniture, and how high things lie on it. */
 const FURNITURE_SIZE = { side: 16, up: 24, down: 8 };
 const ON_TOP = 14;
@@ -285,6 +295,7 @@ interface Other {
   ghost: boolean;
 }
 type Welcome = Extract<ServerMessage, { type: 'welcome' }>;
+type Health = Extract<ServerMessage, { type: 'health' }>;
 
 export class WorldScene extends Phaser.Scene {
   private readonly connection: Connection;
@@ -313,6 +324,11 @@ export class WorldScene extends Phaser.Scene {
   private readonly falling = new Set<{ sprite: Phaser.GameObjects.Sprite; look: Look; lies: () => void }>();
   private target: number | null = null;
   private ghost = false;
+  /** Who is, among those in view and the player's own character. */
+  private readonly poisoned = new Set<number>();
+  /** As last told, to show them again when poison begins or ends. */
+  private ownHealth: Health | null = null;
+  private foeHealth: Health | null = null;
   private badlyHurt = false;
   private lastHurtAt = -Infinity;
   private bars!: HealthBars;
@@ -371,6 +387,8 @@ export class WorldScene extends Phaser.Scene {
     switch (message.type) {
       case 'enter': {
         const { id, name, looks, worn, monster, ghost = false, title = null } = message;
+        if (message.poisoned) this.poisoned.add(id);
+        else this.poisoned.delete(id);
         const look = monster ?? 'player';
         const other: Other = {
           name, title, look, looks, worn, monster, ghost,
@@ -486,10 +504,12 @@ export class WorldScene extends Phaser.Scene {
           const low = message.health > 0 && message.health < message.maximum * LOW_HEALTH;
           if (low && !this.badlyHurt) this.chat.notice('You are badly hurt. Press H to bandage yourself, or run.');
           this.badlyHurt = low;
-          this.bars.showOwn(message.health, message.maximum, low);
+          this.ownHealth = message;
+          this.bars.showOwn(message.health, message.maximum, low, this.poisoned.has(this.id));
           this.setGhost(message.health === 0);
         } else if (message.id === this.target) {
-          this.bars.showFoe(this.others.get(message.id)?.name ?? 'Target', message.health, message.maximum);
+          this.foeHealth = message;
+          this.bars.showFoe(this.others.get(message.id)?.name ?? 'Target', message.health, message.maximum, this.poisoned.has(message.id));
         }
         break;
       case 'target': {
@@ -518,6 +538,7 @@ export class WorldScene extends Phaser.Scene {
       case 'ghost': {
         const { id, ghost } = message;
         if (ghost) this.fall(id);
+        this.setPoisoned(id, false);
         const other = this.others.get(id);
         if (other) other.ghost = ghost;
         if (id === this.id) {
@@ -553,9 +574,30 @@ export class WorldScene extends Phaser.Scene {
         if (at && amount > 0) this.bars.float(`+${amount}`, 'heal', { x: at.x, y: at.y - HEAD_HEIGHT }, 0);
         if (id !== this.id && patient !== this.id) break;
         const whose = id === this.id ? 'Your bandage' : `The bandage of ${this.nameOf(id) ?? 'someone'}`;
-        this.chat.notice(amount > 0 ? `${whose} gives back ${amount} health.` : `${whose} does not help.`);
+        this.chat.notice(amount > 0 ? `${whose} gives back ${amount} health.` : message.cured ? `${whose} draws out the poison.` : `${whose} does not help.`);
         break;
       }
+      case 'poisoned': {
+        const { id, poisoned } = message;
+        const at = this.figure(id);
+        this.setPoisoned(id, poisoned);
+        if (at && poisoned) this.bars.float('poisoned', 'poison', { x: at.x, y: at.y - figureOf(this.others.get(id)?.look ?? 'player').up }, 0);
+        if (id !== this.id) break;
+        this.chat.notice(poisoned ? 'You are poisoned. Until that ends, all healing gives back only half. Press G to drink a potion of cure.' : 'The poison is gone.');
+        break;
+      }
+      case 'drank': {
+        const { id, kind, amount } = message;
+        const at = this.figure(id);
+        const name = this.nameOf(id);
+        if (name) this.chat.speech(id, name, `*drinks a ${ITEM_KINDS[kind].one}*`);
+        if (at && amount > 0) this.bars.float(`+${amount}`, kind === 'manapotion' ? 'cast' : 'heal', { x: at.x, y: at.y - HEAD_HEIGHT }, 0);
+        if (id === this.id) this.bars.showThirst(DRINK_MS);
+        break;
+      }
+      case 'coated':
+        this.chat.notice(message.doses > 0 ? `Your ${ITEM_KINDS[message.kind].one} is poisoned for its next ${message.doses} hits.` : `The poison on your ${ITEM_KINDS[message.kind].one} is used up.`);
+        break;
       case 'healingEnded':
         this.chat.notice(HEALING_ENDS[message.reason]);
         break;
@@ -693,7 +735,7 @@ export class WorldScene extends Phaser.Scene {
         this.maybeHeavy = false;
         this.inventory.forgetGift();
         this.chat.notice(REFUSALS[message.reason]
-          + (message.seconds ? ` It opens to everyone in ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
+          + (message.seconds ? ` ${message.reason === 'sated' ? 'Wait' : 'It opens to everyone in'} ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
         break;
       case 'putOut':
         this.chat.notice('You were put out of the house. You stand before its door.');
@@ -932,7 +974,7 @@ export class WorldScene extends Phaser.Scene {
 
   private people(): (Person & Pick<Other, 'sprite' | 'mover'>)[] {
     return [...this.others].filter(([, { monster }]) => !monster)
-      .map(([id, { name, title, sprite, ghost, mover }]) => ({ id, name, title, sprite, ghost, mover }));
+      .map(([id, { name, title, sprite, ghost, mover }]) => ({ id, name, title, sprite, ghost, mover, poisoned: this.poisoned.has(id) }));
   }
 
   private peopleAtHand(): (Person & Pick<Other, 'sprite'>)[] {
@@ -994,8 +1036,20 @@ export class WorldScene extends Phaser.Scene {
   private colour(id: number): void {
     const other = this.others.get(id);
     const ghost = other?.ghost ?? this.ghost;
-    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : ghost ? 0xffffff : this.plainColour(other ? other.looks : this.looks))
+    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : this.poisoned.has(id) ? POISON_TINT : ghost ? 0xffffff : this.plainColour(other ? other.looks : this.looks))
       .setAlpha(ghost ? GHOST_ALPHA : 1);
+  }
+
+  private setPoisoned(id: number, poisoned: boolean): void {
+    if (poisoned) this.poisoned.add(id);
+    else this.poisoned.delete(id);
+    this.colour(id);
+    if (id === this.id) {
+      this.inventory.poisoned = poisoned;
+      if (this.ownHealth) this.bars.showOwn(this.ownHealth.health, this.ownHealth.maximum, this.badlyHurt, poisoned);
+    } else if (id === this.target && this.foeHealth?.id === id) {
+      this.bars.showFoe(this.others.get(id)?.name ?? 'Target', this.foeHealth.health, this.foeHealth.maximum, poisoned);
+    }
   }
 
   /** People without art are plain shapes in the colour of their top. All others come in their own colours. */
@@ -1034,7 +1088,7 @@ export class WorldScene extends Phaser.Scene {
 
   private showSpell({ id, spell, target, direction, result, amount }: Extract<ServerMessage, { type: 'spell' }>): void {
     const { name } = SPELLS[spell];
-    const { heals } = kindOfSpell(spell);
+    const { heals, cures, poisons } = kindOfSpell(spell);
     this.magic.end(id);
     this.swings.set(id, { action: 'strike', direction });
     if (id === this.id) {
@@ -1054,7 +1108,8 @@ export class WorldScene extends Phaser.Scene {
     const { up } = figureOf(this.others.get(target)?.look ?? 'player');
     const wait = this.magic.show(spell, from, to, up);
     this.arrivals.set(target, performance.now() + wait);
-    const [text, kind] = result === 'misses' ? ['miss', 'miss'] as const : heals ? [`+${amount}`, 'heal'] as const : [String(amount), 'hurt'] as const;
+    if (poisons && result === 'works' && !this.poisoned.has(target)) return; // which the message about the poison says
+    const [text, kind] = result === 'misses' ? ['miss', 'miss'] as const : poisons ? ['poisoned', 'poison'] as const : cures ? ['cured', 'heal'] as const : heals ? [`+${amount}`, 'heal'] as const : [String(amount), 'hurt'] as const;
     this.bars.float(text, kind, { x: to.x, y: to.y - up }, wait);
   }
 

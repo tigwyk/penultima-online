@@ -10,7 +10,7 @@
  },
  "margin": 0,
  "spacing": 0,
- "tilecount": 464,
+ "tilecount": 465,
  "tilewidth": 256,
  "tileheight": 256,
  "tileoffset": {
@@ -5505,6 +5505,20 @@
    "imagewidth": 256,
    "imageheight": 256,
    "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 464,
+   "image": "../public/placeholder/tiles/Misc B61_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "alchemytable",
    "properties": [
     {
      "name": "blocks",

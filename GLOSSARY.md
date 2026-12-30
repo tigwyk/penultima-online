@@ -219,8 +219,24 @@ The skill that makes mana return faster. It does not work in armour of metal.
 _Avoid_: Focus, trance
 
 **Herb**:
-A plant that casting a spell uses up. It grows wild, and the shopkeeper sells it too.
+A plant that casting a spell or brewing a potion uses up. It grows wild, and the shopkeeper sells it too.
 _Avoid_: Reagent, component, material (which crafting uses)
+
+**Alchemy**:
+The craft of brewing potions from herbs, at the alchemist's table in the workshop.
+_Avoid_: Potion making, herbalism
+
+**Potion**:
+What an alchemist brews into a bottle. A character drinks one of cure, healing or mana, and puts one of poison on a blade.
+_Avoid_: Elixir, flask, consumable
+
+**Poison**:
+What takes a little health again and again for half a minute, halves all healing and keeps health from returning by itself. A cure ends it, and so does death.
+_Avoid_: Damage over time, debuff, toxin
+
+**Dose**:
+The poison on a blade for one hit. A potion of poison gives a dagger or rapier five.
+_Avoid_: Charge, stack
 
 ## Crime
 

@@ -46,6 +46,7 @@ for (const [name, folder] of Object.entries(WRECKS)) {
 }
 const SHEETS = {
   skeleton: ['Enemy 1', 'Idle', 'Walk', 'Attack1', 'Die'],
+  alchemist: ['Enemy 2', 'Idle', 'Walk', 'Attack1', 'Die'],
   knight: ['Enemy 3', 'Idle', 'Walk', 'Attack1', 'Die'],
   shopkeeper: ['NPC1', 'Idle'],
   healer: ['NPC2', 'Idle'],

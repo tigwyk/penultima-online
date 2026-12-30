@@ -61,7 +61,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     const town = findTown(map);
     const work = busy ? { town, tally: newTally() } : undefined;
     const roles = homes.map((_, i) => (busy && i >= crowd && i % 3 === 0 ? (['warrior', 'archer'] as const)[i % 2]! : busy && i >= crowd && i % 12 === 1 ? 'mage' : 'worker'));
-    const grounds = huntingGrounds(map, square, count);
+    const grounds = huntingGrounds(map, square, count, ({ monster }) => monster === 'skeleton' || monster === 'alchemist');
     const pastures = huntingGrounds(map, square, count, ({ monster }) => !MONSTERS[monster].undead);
     // Some archers, and warriors with the dagger they begin with, live among the animals.
     for (const [i, role] of roles.entries()) if (role !== 'worker') homes[i] = (i % 12 === 3 || i % 48 === 0 ? pastures : grounds)[i]!;

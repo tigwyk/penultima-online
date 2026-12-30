@@ -273,7 +273,7 @@ export class Bot {
 }
 
 /**
- * Only counts the first time a name is used. Each craft has a fifth of the workers, and blacksmithing two.
+ * Only counts the first time a name is used. Each craft has a sixth of the workers, and blacksmithing two.
  * Warriors are good with their favourite weapon.
  */
 function choiceFor({ role, favourite }: Life, name: string): Choice {
@@ -282,11 +282,11 @@ function choiceFor({ role, favourite }: Life, name: string): Choice {
     const { skills: { swordsmanship, ...others }, attributes } = TEMPLATES.warrior;
     return { looks: randomLooks(), template: 'custom', skills: { [WEAPONS[favourite]!.skill!]: swordsmanship, ...others }, attributes };
   }
-  const turn = name.charCodeAt(name.length - 1) % 5;
+  const turn = name.charCodeAt(name.length - 1) % 6;
   if (turn === 1) return { looks: randomLooks(), template: 'smith' };
   // Skilled enough for copper or oak.
   const gathering = turn === 2 ? { mining: 20, lumberjacking: 50 } : { mining: 50, lumberjacking: 20 };
-  const craft = (['tinkering', 'blacksmithing', 'carpentry', 'blacksmithing', 'tailoring'] as const)[turn]!;
+  const craft = (['tinkering', 'blacksmithing', 'carpentry', 'blacksmithing', 'tailoring', 'alchemy'] as const)[turn]!;
   return {
     looks: randomLooks(), template: 'custom', skills: { [craft]: 50, ...gathering },
     attributes: { strength: 50, dexterity: 20, intelligence: 10 },

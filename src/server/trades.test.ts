@@ -143,6 +143,16 @@ test('after an acceptance, any change in the same tick takes it back', () => {
   expect(w.ended(BOB)).toEqual(['done']);
 });
 
+test('a potion or a blade on offer can be neither drunk nor used', () => {
+  const w = world([item(1, 'manapotion', ANN), item(2, 'poisonpotion', ANN), item(3, 'dagger', ANN), item(4, 'poisonpotion', ANN), item(5, 'dagger', ANN)]);
+  w.open();
+  w.offers([ANN, 1], [ANN, 2], [ANN, 3]);
+  const refused = (command: Parameters<typeof w.sim.command>[1]) => { w.sim.command(ANN, command); w.run(); return w.refusals(ANN); };
+  expect(refused({ type: 'drink', id: 1 })).toEqual(['locked']);
+  expect(refused({ type: 'envenom', id: 2, weapon: 5 })).toEqual(['locked']);
+  expect(refused({ type: 'envenom', id: 4, weapon: 3 })).toEqual(['locked']);
+});
+
 test('an acceptance never counts for a later trade', () => {
   const w = world();
   w.open();
@@ -362,4 +372,15 @@ test('thousands of random trades neither lose nor copy anything', () => {
   expect(sum()).toEqual(before);
   expect([...w.known.values()].every(({ owner, bag }) => owner !== null || bag !== null)).toBe(true);
   expect(done).toBeGreaterThan(50); // the test did what it is for
+});
+
+test('a poisoned blade changes hands with its poison, which both see beforehand', () => {
+  const w = world([...GOODS, item(6, 'dagger', ANN, { doses: 4 })]);
+  w.open();
+  const version = w.offers([ANN, 6]);
+  expect(w.view(BOB)!.theirs.offers).toMatchObject([{ id: 6, doses: 4 }]);
+  w.accept(ANN, version);
+  w.accept(BOB, version);
+  w.run();
+  expect(w.known.get(6)).toMatchObject({ owner: BOB, doses: 4 });
 });

@@ -460,3 +460,10 @@ test('everyone near is told the tool that someone works with, and of what it is'
   expect(toldWhen(() => sim.recycle(ann, 3, ANVIL))).toEqual([copper]);
   expect(toldWhen(() => sim.use(ann, 4, FORGE))).toEqual([undefined]); // ore is no tool
 });
+
+test('a poisoned blade keeps its poison through a repair', () => {
+  const w = world([item(1, 'ingot', 9), item(2, 'dagger', 1, { durability: 20, maximum: 150, doses: 3 })], { skill: 1_000, tools: ['hammer'] });
+  w.sim.repair(w.ann, 2, ANVIL);
+  expect(own(w.run(CRAFT_MS + TICK_MS), w.ann, 'repaired')).toEqual([{ type: 'repaired', kind: 'dagger', success: true }]);
+  expect(w.all().find(({ id }) => id === 2)).toMatchObject({ doses: 3 });
+});

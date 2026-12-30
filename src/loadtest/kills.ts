@@ -113,7 +113,7 @@ function standFor(site: Site) {
   return { x, y: y + 2 };
 }
 const homes = [
-  ...spreadOut(map, square, 100).filter((home) => isCalm(home)).slice(0, TRADERS / 2).flatMap((home) => [home, home]),
+  ...spreadOut(map, square, 144).filter((home) => isCalm(home)).slice(0, TRADERS / 2).flatMap((home) => [home, home]),
   ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square, town.bank.tile][i % 4]!),
   ...huntingGrounds(map, square, FIGHTERS - GHOSTS - HUNTERS),
   ...huntingGrounds(map, square, HUNTERS, ({ monster }) => monster === 'deer'),
@@ -149,7 +149,7 @@ for (let i = TRADERS; i < BOTS; i++) {
   for (const [kind, amount] of [['gold', 500], ['pickaxe', 1], ['axe', 1], ['hammer', 1], ['tinkertools', 1], ['saw', 1], ['ingot', 30], ['ore', 10], ['log', 10], ['feather', 20], ['sewingkit', 1], ['hide', 12], ['wool', 6], ['bag', 1]] as const) {
     add(kind, amount, { owner: i + 1 });
   }
-  for (let n = 0; n < RAPIERS; n++) add('rapier', 1, { owner: i + 1, material: 'steelstone' });
+  for (let n = 0; n < RAPIERS; n++) add('rapier', 1, { owner: i + 1, material: 'steelstone', doses: 3 });
 }
 for (let i = BOTS; i < ALL; i++) {
   const { x, y } = homes[i]!;
@@ -271,6 +271,8 @@ try {
     check('what must stay the same', totals, { bow: 5_000 + FIGHTERS, armour: TRADERS, steelstone: (BOTS - TRADERS) * RAPIERS * PIECES });
     const [{ recycled: ingots }] = await query<{ recycled: number }>("SELECT coalesce(sum(amount), 0)::int AS recycled FROM items WHERE kind = 'ingot' AND material = 'steelstone'") as [{ recycled: number }];
     recycledSteel = ingots;
+    const [dry] = await query<{ count: number }>("SELECT count(*)::int AS count FROM items WHERE kind = 'rapier' AND material = 'steelstone' AND doses IS DISTINCT FROM 3");
+    check('rapiers that lost their poison', dry!.count, 0);
     const [lost] = await query<{ count: number }>(`
       SELECT count(*)::int AS count FROM items i WHERE
         (bag IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items b WHERE b.id = i.bag AND b.kind IN ('bag', 'corpse', 'crate', 'chest')))

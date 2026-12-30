@@ -59,6 +59,7 @@ export const FIRST_STEPS = {
   carve: { what: 'Make or repair something of wood', how: 'The workshop is across the road from the smithy. Double-click the workbench.' },
   sew: { what: 'Sew or repair something, such as a leather cap', how: 'Double-click your sewing kit. Hides come from cows, deer, boars and wolves.' },
   weave: { what: 'Weave cloth for bandages', how: 'Sheep graze 20 steps down and left of the square and leave wool. Double-click the loom in the workshop, across the road from the smithy.' },
+  brew: { what: 'Brew a potion of cure', how: 'The workshop is across the road from the smithy. Double-click the alchemist\'s table, the one with the bottles.' },
   bandage: { what: 'Bandage your wounds', how: 'Press H when you are hurt. The shopkeeper sells more bandages.' },
   shop: { what: 'Visit the shop', how: 'It is to the right of the square. Click the shopkeeper, who also teaches every skill up to 30.' },
   bank: { what: 'Visit the bank', how: 'It is up and right of the square. Click the banker. What you put in your bank box stays yours when you die.' },
@@ -110,6 +111,10 @@ const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; 
     // The cloth is for those who begin with too little skill to work hides.
     gear: [['sewingkit', 1], ['hide', 12], ['cloth', 3]],
     steps: ['sew', 'weave'],
+  },
+  alchemy: {
+    gear: [['mortar', 1], ['bottle', 10], ['garlic', 20], ['ginseng', 20]],
+    steps: ['brew'],
   },
 };
 

@@ -236,7 +236,7 @@ export function startServer({
           || message.type === 'cancel') simulation.trade(id, message);
         else if (message.type === 'lock') simulation.setLock(id, message.what, message.lock);
         else if (message.type === 'stop') simulation.stop(id);
-        else if (message.type === 'attack' || message.type === 'takeAll' || message.type === 'bandage' || message.type === 'cast'
+        else if (message.type === 'attack' || message.type === 'takeAll' || message.type === 'bandage' || message.type === 'cast' || message.type === 'drink' || message.type === 'envenom'
           || message.type === 'answer' || message.type === 'healer' || message.type === 'forester'
           || message.type === 'build' || message.type === 'house' || message.type === 'evict' || message.type === 'upkeep' || message.type === 'fix' || message.type === 'turn' || message.type === 'write' || message.type === 'demolish' || message.type === 'smash'
           || message.type === 'hire' || message.type === 'let' || message.type === 'rent' || message.type === 'notice' || message.type === 'collectRent' || message.type === 'dress' || message.type === 'dismiss' || message.type === 'stock' || message.type === 'unstock'

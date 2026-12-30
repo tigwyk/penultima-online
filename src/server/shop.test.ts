@@ -179,8 +179,8 @@ test('bandages cost a tailor less than a customer, and the shopkeeper takes none
 });
 
 test('crafting pays more than selling the materials', () => {
-  // The shopkeeper takes neither arrows, feathers nor bandages, nor bags, which may have something in them. Furniture is for players only.
-  const unwanted = ['arrow', 'bandage', 'bag', 'crate', 'chair', 'table', 'chest'] as const;
+  // The shopkeeper takes neither arrows, feathers nor bandages, nor bags, which may have something in them. Furniture and potions are for players only.
+  const unwanted = ['arrow', 'bandage', 'bag', 'crate', 'chair', 'table', 'chest', 'curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const;
   expect(unwanted.map((kind) => offerFor({ kind }))).toEqual(unwanted.map(() => null));
   for (const kind of (Object.keys(RECIPES) as Craftable[]).filter((one) => !(unwanted as readonly string[]).includes(one))) {
     const materials = materialsOf(kind).reduce((total, [material, amount]) => total + offerFor({ kind: material })! * amount, 0);

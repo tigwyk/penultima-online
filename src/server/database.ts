@@ -66,7 +66,7 @@ export class ShardDatabase {
       'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana FROM characters ORDER BY id',
     );
     const items = await this.client.query<ItemRecord>(
-      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs FROM items',
+      'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs, doses FROM items',
     );
     const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full", holds, hungry FROM resources');
     const houses = await this.client.query<HouseRecord>('SELECT id, x, y, size, design, door, name, builder, account, open, friends, paid, vendors, departed, spots, rent, earned, farewells FROM houses ORDER BY id');
@@ -121,15 +121,15 @@ export class ShardDatabase {
             skills = EXCLUDED.skills, attributes = EXCLUDED.attributes, locks = EXCLUDED.locks, health = EXCLUDED.health, mana = EXCLUDED.mana
         `, [JSON.stringify(characters)]);
         await this.client.query(`
-          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs)
-          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, coalesce(banked, false), fixed, vendor, price, coalesce(each, false), coalesce(turned, 0), repairs
+          INSERT INTO items (id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs, doses)
+          SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, coalesce(banked, false), fixed, vendor, price, coalesce(each, false), coalesce(turned, 0), repairs, coalesce(doses, 0)
           FROM jsonb_populate_recordset(NULL::items, $1)
           ON CONFLICT (id) DO UPDATE SET
             kind = EXCLUDED.kind, amount = EXCLUDED.amount, owner = EXCLUDED.owner,
             bag = EXCLUDED.bag, slot = EXCLUDED.slot,
             x = EXCLUDED.x, y = EXCLUDED.y, z = EXCLUDED.z, expires = EXCLUDED.expires,
             maker = EXCLUDED.maker, durability = EXCLUDED.durability, maximum = EXCLUDED.maximum, material = EXCLUDED.material, corpse = EXCLUDED.corpse,
-            banked = EXCLUDED.banked, fixed = EXCLUDED.fixed, vendor = EXCLUDED.vendor, price = EXCLUDED.price, each = EXCLUDED.each, turned = EXCLUDED.turned, repairs = EXCLUDED.repairs
+            banked = EXCLUDED.banked, fixed = EXCLUDED.fixed, vendor = EXCLUDED.vendor, price = EXCLUDED.price, each = EXCLUDED.each, turned = EXCLUDED.turned, repairs = EXCLUDED.repairs, doses = EXCLUDED.doses
         `, [JSON.stringify(items)]);
         await this.client.query('DELETE FROM items WHERE id = ANY($1)', [removedItems]);
         await this.client.query('DELETE FROM characters WHERE id = ANY($1)', [removedCharacters]);

@@ -146,6 +146,8 @@ export const REGAIN_MS = 5_000;
 /** How long a bandage takes: on oneself, on another, and to bring a ghost back. */
 export const BANDAGE_MS = { self: 5_000, other: 4_000, ghost: 10_000 };
 export const HEAL_TASK: Task = { from: 0, sure: 100 };
+/** Whether a bandage that works also ends poison. */
+export const CURE_TASK: Task = { from: 60, sure: 100 };
 export const RESURRECT_TASK: Task = { from: 80, sure: 100 };
 
 /** The health a bandage that works gives back, for a skill in tenths of a point. `roll` is random, from 0 up to 1. */

@@ -922,6 +922,8 @@ export class WorldScene extends Phaser.Scene {
       },
       ownTile: () => this.walker.tile,
       map: this.map.map,
+      land: this.map,
+      ownPosition: () => this.walker.position,
       isInOwnHouse: (thing) => {
         const at = 'place' in thing ? thing.place : this.others.get(thing.id)?.mover.tile;
         return at !== undefined && 'y' in at && this.map.houseAt(at)?.yours === true;

@@ -274,6 +274,10 @@ _Avoid_: Mapmaking, map skill
 What a cartographer draws with a pen on paper: the land around the place where it stood, 48 or 112 tiles wide. It shows no people and no monsters.
 _Avoid_: World map, minimap, chart (only the code says that)
 
+**Radar**:
+The round picture in a corner of the screen that shows the land around the player, as far as 25, 50 or 100 tiles. Everyone always has it. It shows no people and no monsters, and nothing of the crypt from above.
+_Avoid_: Minimap, map
+
 **Treasure Map**:
 A map with a cross, which some monsters carry. A **faded map** is the easier kind, an **ancient map** the harder. It shows nothing until someone reads it, and then anyone can use it.
 _Avoid_: Quest item, scroll

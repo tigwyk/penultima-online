@@ -15,7 +15,7 @@ import { begunSets, progressOf, setDetails, setOf } from '../shared/sets.ts';
 import { SPELLS, herbsOf, isForPeople, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
 import type { Breakable, WorldMap } from '../shared/world-map.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
-import { DEEDS, type HouseView, type Vendor } from '../shared/houses.ts';
+import { DEEDS, type HouseView, type Land, type Vendor } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { LOTS, SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import {
@@ -28,6 +28,7 @@ import { HouseWindows, type HouseGround } from './house-windows.ts';
 import { FirstSteps } from './first-steps.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
+import { Radar } from './radar.ts';
 import { ShopRow } from './shop-row.ts';
 import { TradeWindow, type TradeView } from './trade-window.ts';
 import { VendorWindow, type VendorGround } from './vendor-window.ts';
@@ -57,6 +58,10 @@ export interface Ground extends HouseGround, VendorGround {
   itemAt(screen: Point): ItemView | null;
   /** The world without players' houses. */
   map: WorldMap;
+  /** The world with them. */
+  land: Land<WorldMap>;
+  /** Between two tiles while walking. */
+  ownPosition(): Point;
   /** The nearest tile of the map. */
   tileAt(screen: Point): Point;
   canReach(item: ItemView): boolean;
@@ -211,6 +216,7 @@ export class Inventory {
   private mana = 0;
   /** What a map shows. */
   private readonly chart: ChartWindow;
+  private readonly radar: Radar;
   /** Where the player chooses what to draw, and on what. */
   private readonly drawing: ItemWindow;
   private readonly sheet = document.createElement('select');
@@ -316,9 +322,12 @@ export class Inventory {
     for (const [id, panel] of [['pack', this.pack], ['worn', this.worn], ['skills', this.skills], ['help', this.help]] as const) {
       $(`#show-${id}`).addEventListener('click', () => this.toggle(panel), { signal });
     }
+    $('#show-radar').addEventListener('click', () => this.radar.toggle(), { signal });
     // Or the button would keep the keyboard, and Enter would press it again instead of opening the chat.
     panels.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
     if (window.innerWidth <= 600) this.pack.element.hidden = this.worn.element.hidden = true; // they would cover the whole world
+    // Beside the backpack, or in the corner where that is not open.
+    this.radar = new Radar(this.root, ground.land, () => ground.ownPosition(), (width) => ({ x: window.innerWidth - width - (this.pack.element.offsetWidth && this.pack.element.offsetWidth + 12), y: 12 }), signal);
     this.trade = new TradeWindow(this.root, () => ground.worn(), send, signal);
     this.houses = new HouseWindows(this.root, ground, send, signal);
     this.vendor = new VendorWindow(this.root, ground, () => [...this.items.values()].flatMap(({ item }) => (item.place.in === 'pack' && !this.isOffered(item.id) ? [item] : [])), send, signal);
@@ -586,6 +595,7 @@ export class Inventory {
     this.houses.update();
     this.vendor.update();
     this.chart.update();
+    this.radar.update();
     const item = pointer && !this.drag && pointer.target === this.canvas
       ? this.ground.itemAt(pointer.at) : null;
     if (this.station && this.station !== 'anywhere' && !this.ground.workplaceAtHand(this.station)) this.closeCraft();
@@ -1635,7 +1645,7 @@ export class Inventory {
       this.cast(spell, isForPeople(spell) ? this.ground.ownId() : this.ground.monsterToCastAt());
       return;
     }
-    if (!'ickefqtrhxbg?'.includes(key)) return;
+    if (!'ickefqtrhxbgm?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -1655,6 +1665,9 @@ export class Inventory {
         break;
       case '?':
         this.toggle(this.help);
+        break;
+      case 'm':
+        this.radar.toggle();
         break;
       case 'e': {
         const item = this.ground.itemsAtHand().find((near) => !stays(near));

@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import { kindOf, type Slot, type Worn } from '../shared/items.ts';
 import { LOOKS, type Looks } from '../shared/looks.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
-import { GEAR } from './gear.ts';
+import { setOf, wornSet } from '../shared/sets.ts';
+import { GEAR, SET_COLOURS } from './gear.ts';
 
 /** The pieces that people are drawn from, gathered by scripts/copy-figures.ts. */
 const VERSION = import.meta.env.VITE_PIECES; // see vite.config.ts
@@ -29,10 +30,11 @@ const SHIELD_IN_FRONT: readonly Direction[] = [3, 4, 5, 6];
 /** What to draw for someone, from the back to the front, in the order that the pack was made for. Armour takes the place of clothes, and a helmet that of hair. */
 export function layersOf(looks: Looks, worn: Worn, direction: Direction): Layer[] {
   const gear: Partial<Record<Slot, Layer>> = {}; // a tool has no slot, and is held as a weapon is
+  const set = wornSet(worn);
   for (const { kind, material } of worn) {
     if (!GEAR[kind]) continue;
     const [piece, paint] = GEAR[kind];
-    gear[kindOf({ kind }).slot ?? 'right'] = { piece, colour: paint[material ?? 'plain'] ?? paint.plain };
+    gear[kindOf({ kind }).slot ?? 'right'] = { piece, colour: set && setOf({ kind, material }) === set ? SET_COLOURS[set] : paint[material ?? 'plain'] ?? paint.plain };
   }
   const hairColour = LOOKS.hairColour[looks.hairColour];
   const hair = HAIR[looks.hair];

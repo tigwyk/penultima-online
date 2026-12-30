@@ -4,10 +4,12 @@ import { CRAFT_MS, RECIPES, craftChances, lossOf, makesOf, materialsOf, recipeOf
 import { GATHER_MS, useOf } from '../shared/gathering.ts';
 import { EXCEPTIONAL_DURABILITY, carryLimit, kindOf, newDurability, type ItemKind, type Slot } from '../shared/items.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
+import type { Material } from '../shared/materials.ts';
 import { DRINK_MS, type Potion } from '../shared/potions.ts';
 import { HERBS, SPELLS, type Spell } from '../shared/spells.ts';
 import { successChance } from '../shared/skills.ts';
 import { SELLS, offerFor, priceOf, type Ware } from '../shared/shop.ts';
+import { kindOfSet } from '../shared/sets.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
 import { distance, neighbour } from '../shared/world.ts';
 import type { Outgoing } from './simulation.ts';
@@ -29,8 +31,9 @@ const GROWN = {
   attributes: { strength: 90, dexterity: 80, intelligence: 10 }, health: 95,
 };
 const PLATE: ItemKind[] = ['platetunic', 'plateleggings', 'platesleeves', 'platehelm', 'plategloves', 'plategorget'];
+interface Piece { kind: ItemKind; material?: Material }
 
-function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 'skeleton', grown = false, { fences = false, potion, strong = false }: { fences?: boolean; potion?: Potion | 'poisonpotion'; strong?: boolean } = {}) {
+function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 'skeleton', grown = false, { fences = false, potion, strong = false, worn = PLATE.map((kind) => ({ kind })) }: { fences?: boolean; potion?: Potion | 'poisonpotion'; strong?: boolean; worn?: Piece[] } = {}) {
   const { record, items } = dressed(template);
   const w = fightWorld({
     people: ['Ann'],
@@ -38,7 +41,7 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
       ...items.filter(({ kind }) => !['bandage', 'arrow', ...HERBS, ...(fences ? ['sword'] : [])].includes(kind)), item(900, 'bandage', { amount: SUPPLIES }), ...(template === 'mage' ? HERBS.map((herb, i) => item(910 + i, herb, { amount: PLANTS })) : [item(901, 'arrow', { amount: SUPPLIES })]),
       ...Array.from({ length: 6 }, (_, i) => item(1_000 + i, template === 'archer' ? 'bow' : template === 'mage' ? 'dagger' : i % 2 ? (fences ? 'rapier' : 'sword') : 'shield')),
       ...(potion ? [item(950, potion, { amount: POTIONS_EACH })] : []),
-      ...(grown ? PLATE.map((kind, i) => item(2_000 + i, kind, { slot: kindOf({ kind }).slot as Slot })) : []),
+      ...(grown ? worn.map(({ kind, material }, i) => item(2_000 + i, kind, { slot: kindOf({ kind }).slot as Slot, ...(material && { material, maker: 'Ann' }) })) : []),
     ],
     change: ([ann]) => { Object.assign(ann!, record); ann!.skills.tactics = 400; if (strong) ann!.attributes.strength = 60; if (fences) ann!.skills.fencing = ann!.skills.swordsmanship; if (grown) Object.assign(ann!, structuredClone({ ...GROWN, skills: { ...ann!.skills, ...GROWN.skills } })); },
     map: { spawnAreas: [{ ...lair(140, 112, monster, monster === 'skeleton' ? 10 : monster === 'knight' ? 5 : 8), width: monster === 'knight' ? 24 : 32, height: monster === 'knight' ? 24 : 32 }], healer: HOME },
@@ -270,4 +273,19 @@ test('skeletons and rocks earn a newcomer about the same', () => {
   const mage = report['Mage on skeletons']!;
   expect(mage.gold! - priceOf('garlic', mage.herbs!)).toBeGreaterThan(100); // even one who never picks a herb
   expect(report['Smith selling ore']!.gold).toBeGreaterThan(200);
+}, 120_000);
+
+/** Gold an hour when sets came: archer 2222 and 2227 with Bearskin, warrior 2646 and 2714 with Gravewatch, who died 27 times instead of 66. */
+test('what a set changes for those who have come far', () => {
+  const plate: Piece[] = PLATE.map((kind) => ({ kind, material: 'steelstone' }));
+  const pieces = (set: 'gravewatch' | 'bearskin') => kindOfSet(set).pieces.map((kind): Piece => ({ kind, material: kindOfSet(set).material }));
+  const gravewatch = [...pieces('gravewatch'), ...plate.filter(({ kind }) => /sleeves|gloves|gorget/.test(kind))];
+  const report = {
+    'Archer in plate on skeletons': perHour(() => hunt('archer', 'skeleton', true, { worn: plate })),
+    'Archer in Bearskin on skeletons': perHour(() => hunt('archer', 'skeleton', true, { worn: pieces('bearskin') })),
+    'Warrior in plate on knights': perHour(() => hunt('warrior', 'knight', true, { worn: plate })),
+    'Warrior in Gravewatch on knights': perHour(() => hunt('warrior', 'knight', true, { worn: gravewatch })),
+  };
+  console.table(report);
+  for (const [name, { gold }] of Object.entries(report)) expect(gold, name).toBeGreaterThan(0);
 }, 120_000);

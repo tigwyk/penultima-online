@@ -8,6 +8,7 @@ import { DOSES, DRINK_MS, POTIONS, isPotion, takesPoison, type Potion } from '..
 import { DEEDS, areaOf, type HouseView, type Site, type VendorView } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
+import { wornSet } from '../shared/sets.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
 import { HERBS, SPELL_RANGE, SPELLS, isForPeople, isHerb, type Spell } from '../shared/spells.ts';
 import { LESSON_MOST, noSkills, type Skill } from '../shared/skills.ts';
@@ -50,7 +51,8 @@ export type Tally = Record<
   | 'taught' | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered' | 'deerKilled' | 'toldOfHungryWolves'
   | 'spellsHit' | 'spellsHealed' | 'spellsLost' | 'herbsPicked'
   | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned'
-  | 'locksPicked' | 'lockpicksBroken', number
+  | 'locksPicked' | 'lockpicksBroken'
+  | 'struckInSet', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
@@ -60,6 +62,7 @@ export function newTally(): Tally {
     spellsHit: 0, spellsHealed: 0, spellsLost: 0, herbsPicked: 0,
     brewed: 0, drunk: 0, coated: 0, poisoned: 0, cured: 0, foesPoisoned: 0,
     locksPicked: 0, lockpicksBroken: 0,
+    struckInSet: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
 }
@@ -388,6 +391,7 @@ export class Life {
           tally[message.shot ? 'shot' : 'struck']++;
           const held = this.worn.find(({ kind }) => WEAPONS[kind]);
           if (held) tally.foughtWith[held.kind]!++;
+          if (wornSet(this.worn)) tally.struckInSet++;
         }
         if (message.target !== this.id) break;
         if (message.blocked) tally.blocked++;

@@ -15,8 +15,10 @@ import { Saver } from '../server/saver.ts';
 import { startServer, type TickTiming } from '../server/server.ts';
 import { Simulation, type Outgoing } from '../server/simulation.ts';
 import { openWeb } from '../server/web.ts';
-import { tilesIn } from '../shared/world-map.ts';
+import type { Point } from '../shared/tiles.ts';
+import { contains, tilesIn } from '../shared/world-map.ts';
 import { reportGold, type GoldReport } from '../server/gold.ts';
+import { kindOfSet } from '../shared/sets.ts';
 import { ARMS, findTown } from './life.ts';
 import { botName } from './names.ts';
 import { fillVillage, isTaken, type Village } from './village.ts';
@@ -68,11 +70,21 @@ for (let i = 5; i < items.length; i += 10) Object.assign(items[i]!, { kind: i % 
 // Potions for the fighters, none of whom brews.
 for (let i = 6; i < items.length; i += 10) Object.assign(items[i]!, { kind: (['curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const)[(i - 6) / 10 % 4]!, amount: 1 });
 // Weapons for the fighters, who only begin with the simplest of each skill, and armour that they are strong enough for.
+const pick = (tiles: Point[]) => tiles[Math.floor(Math.random() * tiles.length)]!;
 const lairs = map.spawnAreas.filter(({ monster }) => monster === 'skeleton').map((area) => tilesIn(area).filter((tile) => map.isOpen(tile)));
+// A worn tunic there would take the place of one from a set.
+const byLair = (tile: Point) => map.spawnAreas.some(({ monster, x, y, width, height }) => monster === 'skeleton' && contains({ x: x - 10, y: y - 10, width: width + 20, height: height + 20 }, tile));
+for (const item of items) if (item.kind === 'leathertunic' && byLair(item)) item.kind = 'pickaxe';
 if (items.length > 0) {
-  for (const tiles of lairs) {
-    for (const kind of [...ARMS, 'ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic'] as const) {
-      for (let i = 0; i < 20; i++) items.push({ ...items[0]!, id: items.length + 1, kind, amount: 1, ...tiles[Math.floor(Math.random() * tiles.length)]! });
+  const { pieces, material } = kindOfSet('bearskin');
+  for (const [lair, tiles] of lairs.entries()) {
+    const put = (thing: Partial<ItemRecord>, tile: Point) => items.push({ ...items[0]!, id: items.length + 1, amount: 1, ...thing, ...tile });
+    // A set in every other lair, its pieces together, or hardly anybody would find a whole one.
+    const armour: Partial<ItemRecord>[] = lair % 2 ? pieces.map((kind) => ({ kind, material })) : (['ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic'] as const).map((kind) => ({ kind }));
+    for (let i = 0; i < 20; i++) {
+      for (const kind of ARMS) put({ kind }, pick(tiles));
+      const tile = pick(tiles);
+      for (const piece of armour) put(piece, tile);
     }
   }
 }

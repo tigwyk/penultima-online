@@ -1,5 +1,6 @@
 import type { ItemKind } from '../shared/items.ts';
 import type { Material } from '../shared/materials.ts';
+import type { SetKind } from '../shared/sets.ts';
 
 /** The colours of a kind of thing. The pieces are grey and multiplied by these. */
 type Paint = { plain: number } & Partial<Record<Material, number>>;
@@ -11,6 +12,9 @@ const CHAIN: Paint = { plain: 0xaab2c4, ...METALS };
 const WOOD: Paint = { plain: 0xb07a48, oak: 0xb8903c, ash: 0xf4e6c0, yew: 0xd8683c };
 const LEATHER: Paint = { plain: 0xb87c4c, thick: 0x7c6454 };
 const STUDDED: Paint = { plain: 0x80563a, thick: 0x5c4a40 };
+
+/** The colour of the pieces of a set while all of it is worn. [default] */
+export const SET_COLOURS: Record<SetKind, number> = { gravewatch: 0x9ce8b4, bearskin: 0xa04830 };
 
 /** The piece of the character creator for everything that is worn, held or swung at work. It has none for gorgets and small tools. [default] */
 export const GEAR: Partial<Record<ItemKind, [piece: string, paint: Paint]>> = {

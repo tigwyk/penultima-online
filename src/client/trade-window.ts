@@ -1,6 +1,8 @@
-import { itemDetails, itemLabel, type Offer } from '../shared/items.ts';
+import { itemDetails, itemLabel, type Offer, type Worn } from '../shared/items.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { gearDetails } from '../shared/combat.ts';
+import { setDetails } from '../shared/sets.ts';
+import { explain } from './explain.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
 
@@ -24,9 +26,12 @@ export class TradeWindow {
   /** The ids of what the other side changed last. */
   private marked = new Set<number>();
   private view: TradeView | null = null;
+  /** What the player wears now. */
+  private readonly worn: () => Worn;
   private readonly send: (message: ClientMessage) => void;
 
-  constructor(root: HTMLElement, send: (message: ClientMessage) => void, signal: AbortSignal) {
+  constructor(root: HTMLElement, worn: () => Worn, send: (message: ClientMessage) => void, signal: AbortSignal) {
+    this.worn = worn;
     this.send = send;
     this.window = new ItemWindow(root, 'Trade', () => send({ type: 'cancel' }), signal);
     const { content, element } = this.window;
@@ -126,7 +131,7 @@ export class TradeWindow {
           : `Holds ${offer.inside.map((held) => (held.amount === 1 ? '1 ' : '') + itemLabel(held)).join(', ')}`;
         text.append(inside);
       }
-      row.title = gearDetails(offer) ?? '';
+      explain(row, () => [gearDetails(offer), setDetails(offer, this.worn())]);
       row.append(drawItem(offer), text);
       if (own) {
         const back = document.createElement('button');

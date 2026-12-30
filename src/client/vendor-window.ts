@@ -1,9 +1,11 @@
 import { gearDetails } from '../shared/combat.ts';
 import { DAY_MS, FEE, MAX_PRICE, VENDOR_ITEMS, VENDOR_STAYS_MS, costOf, feeOwed, type Vendor, type VendorView } from '../shared/houses.ts';
-import { countLabel, itemDetails, itemLabel, kindOf, type ItemView } from '../shared/items.ts';
+import { countLabel, itemDetails, itemLabel, kindOf, type ItemView, type Worn } from '../shared/items.ts';
 import { parseLooks, type Looks } from '../shared/looks.ts';
 import { cleanSpeech, isValidName, type ClientMessage, type ServerMessage } from '../shared/protocol.ts';
+import { setDetails } from '../shared/sets.ts';
 import { PART_NAMES } from './create.ts';
+import { explain } from './explain.ts';
 import { button, dateOf, hide } from './house-windows.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
@@ -15,6 +17,8 @@ export interface VendorGround {
   vendorOf(id: number): VendorView | null;
   drawLooks(looks: Looks, canvas: HTMLCanvasElement): void;
   setTyping(typing: boolean): void;
+  /** What the player wears and holds. */
+  worn(): Worn;
   notice(text: string): void;
 }
 
@@ -317,7 +321,7 @@ class PriceRow {
       event.preventDefault();
       onPrice(this.isOffered ? this.most : amount.valueAsNumber, price.valueAsNumber, stacks && each.value === 'each');
     });
-    this.element.title = gearDetails(item) ?? '';
+    explain(this.element, () => [gearDetails(item), setDetails(item, ground.worn())]);
     this.element.append(drawItem(item), this.title, form);
   }
 

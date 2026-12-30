@@ -332,7 +332,7 @@ ADRs 0006 and 0007 hold up well. From UO, add these to the plan:
 | [Powder of Fortifying](https://www.uoguide.com/Powder_of_Fortifying) | [Each use gives back 10 points of maximum durability](https://www.uoguide.com/Durability), so nothing need ever wear out. Breaks **Wear** |
 | [Imbuing](https://www.uoguide.com/Imbuing), [runic tools](https://www.uoguide.com/Runic_Tools), reforging | Choosing the perfect item turns crafting into a calculator. *One mild exception to consider: a bulk order's special tool that adds one step 1-2 property* |
 | [Luck](https://www.uoguide.com/Luck) | Makes everyone wear the same suit |
-| [Artifacts](https://www.uoguide.com/Artifacts), [item sets](https://www.uoguide.com/Item_Sets), [talismans](https://www.uoguide.com/Talismans) | Best items from bosses, never from players |
+| [Artifacts](https://www.uoguide.com/Artifacts), [item sets](https://www.uoguide.com/Item_Sets), [talismans](https://www.uoguide.com/Talismans) | Best items from bosses, never from players. Of sets, only those: sets that players make are [in the game](https://github.com/tigwyk/penultima-online/issues/77) |
 | [Power scrolls](https://www.uoguide.com/Power_Scrolls), soulstones, [skill bonuses on items](https://www.uoguide.com/Item_Properties) | All are ways around the skill cap |
 | Vendor search | [It ended the higher prices of a busy location](https://www.uoguide.com/Vendor). Contradicts ADR 0007 |
 | [Races](https://www.uoguide.com/Races) | Three times the art, and one is always best |

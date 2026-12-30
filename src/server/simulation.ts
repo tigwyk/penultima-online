@@ -19,6 +19,7 @@ import { MONSTERS, kindOfMonster, strideOf } from '../shared/monsters.ts';
 import { DOSES, DRINK_MS, POISON, healthFor, isPotion, kindOfPotion, takesPoison } from '../shared/potions.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
 import { attempt, learn, lesson, maxHealth, maxMana, noLocks, noSkills, successChance, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { kindOfSet, wornSet } from '../shared/sets.ts';
 import { SPELL_RANGE, damageOfSpell, healingOf, isForPeople, kindOfSpell, manaMs, wearsMetal, type Spell } from '../shared/spells.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
@@ -317,6 +318,8 @@ interface Stance {
   bonus?: number;
   /** The share of the damage kept off. */
   armour: number;
+  /** The share of the time between blows that a set saves. */
+  haste?: number;
 }
 
 export interface Outgoing {
@@ -1648,7 +1651,7 @@ export class Simulation {
     if (!target || !this.isDue(fighter.swingAt) || target.health === 0 || (!isMonster(fighter) && fighter.casting)) return;
     const stance = this.stanceOf(fighter, target);
     const { weapon } = stance;
-    const pace = swingMs(weapon, stance.dexterity, stance.item?.material ?? undefined);
+    const pace = swingMs(weapon, stance.dexterity, stance.item?.material ?? undefined) * (1 - (stance.haste ?? 0));
     const due = Math.max(fighter.swingAt, fighter.swungAt + pace);
     if (!this.isDue(due)) return;
     const shot = weapon.range > 1;
@@ -1664,7 +1667,7 @@ export class Simulation {
       this.items.take(arrows, 1, this.time);
       this.sendLoad(fighter);
     }
-    const other = this.stanceOf(target);
+    const other = this.stanceOf(target, fighter);
     // Counted from when it was due, or rounding to ticks would swallow small differences in speed.
     fighter.swungAt = Math.abs(this.now - due) <= TICK_MS / 2 ? due : this.now;
     fighter.swingAt = fighter.swungAt + pace;
@@ -1724,8 +1727,8 @@ export class Simulation {
     return this.map.houseAt(one.tile) === this.map.houseAt(other.tile);
   }
 
-  /** How well it fights, against a certain target where the blow is what matters. */
-  private stanceOf(fighter: Fighter, target?: Fighter): Stance {
+  /** How well it fights and what it withstands, against a certain other where that matters. */
+  private stanceOf(fighter: Fighter, foe?: Fighter): Stance {
     if (isMonster(fighter)) {
       const kind = kindOfMonster(fighter.kind);
       return { ...kind, weapon: { ...FISTS, least: kind.least, most: kind.most, range: kind.range ?? 1 }, item: null };
@@ -1734,10 +1737,14 @@ export class Simulation {
     const item = worn.find(({ kind }) => WEAPONS[kind]) ?? null;
     const weapon = item ? WEAPONS[item.kind]! : FISTS;
     const { skills, attributes: { strength, dexterity } } = fighter;
+    const undead = foe !== undefined && isMonster(foe) && MONSTERS[foe.kind].undead;
+    const set = wornSet(worn);
+    const { ward = 0, haste } = set ? kindOfSet(set) : {};
+    const armour = worn.reduce((sum, one) => sum + protectionOf(one), 0);
     return {
       weapon, item, strength, dexterity: Math.max(0, dexterity - dexterityCost(worn)), tactics: skills.tactics, skill: weapon.skill ? skills[weapon.skill] : 0,
-      bonus: item ? damageBonus(item, target !== undefined && isMonster(target) && MONSTERS[target.kind].undead, skills) : 0,
-      armour: worn.reduce((sum, one) => sum + protectionOf(one), 0),
+      bonus: item ? damageBonus(item, undead, skills) : 0,
+      armour: undead ? armour + (1 - armour) * ward : armour, haste,
     };
   }
 

@@ -200,6 +200,7 @@ const REFUSALS: Record<Refusal, string> = {
   novice: `Only someone with at least ${CONTRACT.from / 10} points in a craft can write contracts for it.`,
   cloth: 'You have no cloth in your backpack to write on.',
   empty: 'That chest is empty. It fills again with time.',
+  padlocked: 'That chest is locked. Double-click a lockpick, then the chest.',
   hunted: 'Something is after you. Shake it off or kill it before you open that.',
   unpoisoned: 'There is no poison to cure there.',
   immune: 'Poison does nothing to that.',
@@ -247,6 +248,11 @@ const HINDRANCES: Record<Hindrance, string> = {
   locked: 'That is offered in your trade. Take it back first.',
   craft: 'That contract is for another craft.',
   beyond: 'Whoever wrote that contract was not skilled enough for this.',
+  nolock: 'A lockpick only works on a practice lock or a locked chest.',
+  emptied: 'That chest is empty now. It fills again with time.',
+  hunted: 'Something is after you. Shake it off or kill it before you open that.',
+  tooHard: 'That lock is beyond you. Practise Lockpicking first.',
+  hurt: 'You were hit and let go of the lock.',
 };
 const TRADE_ENDS: Record<TradeEnd, string> = {
   done: 'The trade is done.',
@@ -658,6 +664,12 @@ export class WorldScene extends Phaser.Scene {
       case 'recycled':
         this.chat.notice(`You recycle the ${nameOf(message)} and get ${countLabel(recycled(message)!)}.`);
         break;
+      case 'picked':
+        if (message.success) {
+          this.chat.notice('The lock clicks open, and you close it again.');
+          this.inventory.firstSteps.did('pick');
+        } else if (message.left !== undefined) this.chat.notice(`Your lockpick breaks. You have ${message.left || 'none'} left.`);
+        break;
       case 'wear': {
         const { one } = ITEM_KINDS[message.kind];
         this.chat.notice(message.broken ? `Your ${one} breaks and is gone.` : `Your ${one} is nearly worn out.`);
@@ -915,9 +927,10 @@ export class WorldScene extends Phaser.Scene {
         // A chest also when it cannot be opened, so that the player is told why.
         const tile = this.placesAtHand((one) => this.map.breakableAt(one) === 'chest' || (this.map.breakableAt(one) !== null && !this.mapView.isBroken(one)))
           .find((one) => isOnThing(point, one, BREAKABLE_SIZE));
-        return tile ? { ...tile, kind: this.map.breakableAt(tile)! } : null;
+        return tile ? { ...tile, kind: this.map.breakableAt(tile)!, locked: this.map.lockAt(tile) !== null && !this.mapView.isBroken(tile) } : null;
       },
       breakableAtHand: () => this.nearest(this.breakablesAtHand()),
+      lockAtHand: () => this.nearest(this.breakablesAtHand().filter((tile) => this.map.lockAt(tile))),
       residentUnder: (screen) => {
         const point = worldAt(screen);
         return (['shopkeeper', 'healer', 'banker', 'forester'] as const)

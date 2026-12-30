@@ -2,6 +2,7 @@ import { WORKPLACES, type Workplace } from './gathering.ts';
 import { isMonsterKind, type MonsterKind } from './monsters.ts';
 import { isHerb, type HerbArea } from './spells.ts';
 import type { Point } from './tiles.ts';
+import { isChestLock, type ChestLock } from './locks.ts';
 import { EDGE, canStep, neighbour, type Terrain } from './world.ts';
 
 /** The parts of Tiled's JSON formats that the game uses. */
@@ -57,7 +58,7 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region`, `stairs`, which lead to those of the same name, or `town`, where nothing breaks. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region`, `lock`, on a chest, `stairs`, which lead to those of the same name, or `town`, where nothing breaks. */
   kind: string;
   /** How many live or grow there. Only for `monsters` and `herbs`, whose name is what does. */
   limit?: number;
@@ -94,6 +95,8 @@ export interface Ground extends Terrain {
   workplaceAt(tile: Point): Workplace | null;
   /** What a blow would break at a tile. */
   breakableAt(tile: Point): Breakable | null;
+  /** The lock on the chest at a tile. */
+  lockAt(tile: Point): ChestLock | null;
   stairsAt(tile: Point): Point | null;
 }
 
@@ -131,6 +134,7 @@ export class WorldMap implements Ground {
   private readonly grass: Uint8Array;
   private readonly workplaces = new Map<number, Workplace>();
   private readonly breakables = new Map<number, Breakable>();
+  private readonly locks = new Map<number, ChestLock>();
   private readonly stairs = new Map<number, Point>();
 
   /** Throws a readable error for mistakes that are easy to make in the editor. */
@@ -225,6 +229,11 @@ export class WorldMap implements Ground {
       }) as [SpawnArea, SpawnArea];
       wolves.hunting = { ground: { x, y, width, height }, deer };
     });
+    for (const { name, x, y } of areas.filter(({ kind }) => kind === 'lock')) {
+      if (!isChestLock(name)) throw new Error(`Unknown lock "${name}"`);
+      if (this.breakableAt({ x, y }) !== 'chest') throw new Error(`The lock at (${x}, ${y}) is not on a chest`);
+      this.locks.set(y * this.size + x, name);
+    }
     const stairs = areas.filter(({ kind }) => kind === 'stairs');
     for (const one of stairs) {
       const others = stairs.filter((other) => other !== one && other.name === one.name);
@@ -251,6 +260,10 @@ export class WorldMap implements Ground {
 
   breakableAt({ x, y }: Point): Breakable | null {
     return x >= 0 && x < this.size ? this.breakables.get(y * this.size + x) ?? null : null;
+  }
+
+  lockAt({ x, y }: Point): ChestLock | null {
+    return x >= 0 && x < this.size ? this.locks.get(y * this.size + x) ?? null : null;
   }
 
   stairsAt({ x, y }: Point): Point | null {

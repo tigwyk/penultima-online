@@ -309,8 +309,8 @@ function choiceFor({ role, favourite }: Life, name: string): Choice {
   }
   const turn = name.charCodeAt(name.length - 1) % 6;
   if (turn === 1) return { looks: randomLooks(), template: 'smith' };
-  // Skilled enough for copper or oak.
-  const gathering = turn === 2 ? { mining: 20, lumberjacking: 50 } : { mining: 50, lumberjacking: 20 };
+  // Skilled enough for copper or oak. Tinkers come with what it takes to practise on a lock.
+  const gathering = turn === 2 ? { mining: 20, lumberjacking: 50 } : turn === 0 ? { mining: 50, lockpicking: 20 } : { mining: 50, lumberjacking: 20 };
   const craft = (['tinkering', 'blacksmithing', 'carpentry', 'blacksmithing', 'tailoring', 'alchemy'] as const)[turn]!;
   return {
     looks: randomLooks(), template: 'custom', skills: { [craft]: 50, ...gathering },

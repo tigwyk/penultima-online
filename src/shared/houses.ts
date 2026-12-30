@@ -317,6 +317,10 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
     return this.map.breakableAt(tile);
   }
 
+  lockAt(tile: Point) {
+    return this.map.lockAt(tile);
+  }
+
   stairsAt(tile: Point) {
     return this.map.stairsAt(tile);
   }

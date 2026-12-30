@@ -38,7 +38,7 @@ export const MELEE = ARMS.filter((kind) => WEAPONS[kind]!.range === 1);
 export const RANGED = ARMS.filter((kind) => !MELEE.includes(kind));
 /** How far a fighter goes for a monster or a corpse. */
 const HUNT_RANGE = 10;
-const CRAFTS = ['dagger', 'mace', 'sword', 'waraxe', 'warhammer', 'rapier', 'katana', 'spear', 'buckler', 'shield', 'heater', 'ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic', 'chaincoif', 'chainleggings', 'chaintunic', 'tinkertools', 'sewingkit', 'saw', 'pickaxe', 'axe', 'arrow', 'staff', 'bow', 'crossbow', 'woodenshield',
+const CRAFTS = ['dagger', 'mace', 'sword', 'waraxe', 'warhammer', 'rapier', 'katana', 'spear', 'buckler', 'shield', 'heater', 'ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic', 'chaincoif', 'chainleggings', 'chaintunic', 'tinkertools', 'sewingkit', 'saw', 'lockpick', 'practicelock', 'pickaxe', 'axe', 'arrow', 'staff', 'bow', 'crossbow', 'woodenshield',
   'cloth', 'bandage', 'bag', 'leathercap', 'leathergloves', 'leathergorget', 'leathersleeves', 'leatherleggings', 'leathertunic', 'studdedgorget', 'studdedgloves', 'studdedsleeves', 'studdedleggings', 'studdedtunic', 'curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const satisfies Craftable[];
 
 /** Only animals have these. */
@@ -49,7 +49,8 @@ export type Tally = Record<
   'taken' | 'dropped' | 'stowed' | 'banked' | 'withdrawn' | 'gathered' | 'smelted' | 'crafted' | 'tinkered' | 'carved' | 'arrowsMade' | 'sewn' | 'repaired' | 'recycled' | 'bought' | 'sold' | 'traded'
   | 'taught' | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered' | 'deerKilled' | 'toldOfHungryWolves'
   | 'spellsHit' | 'spellsHealed' | 'spellsLost' | 'herbsPicked'
-  | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned', number
+  | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned'
+  | 'locksPicked' | 'lockpicksBroken', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
@@ -58,6 +59,7 @@ export function newTally(): Tally {
     struck: 0, shot: 0, killed: 0, looted: 0, healed: 0, died: 0, returned: 0, recovered: 0, deerKilled: 0, toldOfHungryWolves: 0,
     spellsHit: 0, spellsHealed: 0, spellsLost: 0, herbsPicked: 0,
     brewed: 0, drunk: 0, coated: 0, poisoned: 0, cured: 0, foesPoisoned: 0,
+    locksPicked: 0, lockpicksBroken: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
 }
@@ -319,7 +321,7 @@ export class Life {
     else if (this.at === 'smithy') {
       if (!this.smelt() && !this.craft('anvil')) this.travel('workshop', this.town.workshop);
     } else if (this.at === 'workshop') {
-      if (!this.craft('workbench') && !this.craft('loom') && !this.craft('alchemytable')) this.travel('shop', this.town.shop);
+      if (!this.craft('workbench') && !this.craft('loom') && !this.craft('alchemytable') && !this.practise()) this.travel('shop', this.town.shop);
     } else if (this.at === 'shop') {
       if (!this.shop()) this.travel('bank', this.town.bank);
     } else if (!this.bank()) {
@@ -531,6 +533,10 @@ export class Life {
         tally[message.kind === 'ingot' ? 'smelted' : message.kind === 'arrow' ? 'arrowsMade'
           : ({ tinkering: 'tinkered', carpentry: 'carved', tailoring: 'sewn', blacksmithing: 'crafted', alchemy: 'brewed' } as const)[RECIPES[message.kind as Craftable].skill]]++;
         break;
+      case 'picked':
+        if (message.success) tally.locksPicked++;
+        else if (message.left !== undefined) tally.lockpicksBroken++;
+        break;
       case 'repaired':
         tally.repaired++;
         break;
@@ -682,7 +688,7 @@ export class Life {
     if (this.role !== 'worker') return this.pack.filter(({ kind }) => !GEAR.includes(kind) && kind !== this.favourite && !this.isNew(kind));
     const kept = new Set<ItemKind>();
     const brews = this.skills.alchemy >= 300;
-    return this.pack.filter(({ kind, material }) => !(brews && BREWING.some(([one]) => one === kind)) && !(material && !isCraftable(kind)) && (!(TOOLS as readonly ItemKind[]).includes(kind) || kept.size === kept.add(kind).size));
+    return this.pack.filter(({ kind, material }) => !(brews && BREWING.some(([one]) => one === kind)) && kind !== 'lockpick' && kind !== 'practicelock' && !(material && !isCraftable(kind)) && (!(TOOLS as readonly ItemKind[]).includes(kind) || kept.size === kept.add(kind).size));
   }
 
   private seekLife(tile: Point): void {
@@ -907,6 +913,16 @@ export class Life {
     else if (old) this.send({ type: 'recycle', id: old.id, ...this.stationOf(old.kind as Craftable) });
     else if (craft) this.send({ type: 'craft', ...craft, ...this.stationOf(craft.kind) });
     return Boolean(worn || old || craft);
+  }
+
+  /** Now and then a few attempts at a practice lock, for those who made what it takes. */
+  private practise(): boolean {
+    const pick = this.pack.find(({ kind }) => kind === 'lockpick');
+    const lock = this.pack.find(({ kind }) => kind === 'practicelock');
+    if (!pick || !lock || Math.random() < 0.5) return false;
+    this.wait = 3 * WORK_MS;
+    this.send({ type: 'pick', id: pick.id, lock: lock.id });
+    return true;
   }
 
   private stationOf(kind: Craftable): Point {

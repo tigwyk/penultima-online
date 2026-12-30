@@ -47,6 +47,8 @@ export const ITEM_KINDS = {
   saw: { one: 'saw', many: 'saws', weight: 200, durability: 150 },
   sewingkit: { one: 'sewing kit', many: 'sewing kits', weight: 200, durability: 150 },
   mortar: { one: 'mortar and pestle', many: 'mortars and pestles', weight: 300, durability: 150 },
+  lockpick: { one: 'lockpick', many: 'lockpicks', weight: 10, stacks: true },
+  practicelock: { one: 'practice lock', many: 'practice locks', weight: 100, durability: 150 },
   ingot: { one: 'iron ingot', many: 'iron ingots', weight: 100, stacks: true },
   arrow: { one: 'arrow', many: 'arrows', weight: 10, stacks: true },
   hide: { one: 'hide', many: 'hides', weight: 100, stacks: true },

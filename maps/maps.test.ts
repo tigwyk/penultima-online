@@ -359,7 +359,9 @@ test('three chests stand in the crypt, in the rooms of alchemists, knights and t
   const map = await loadMap();
   const chests = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.breakableAt(tile) === 'chest');
   const rooms = chests.map((chest) => map.spawnAreas.filter((area) => contains(area, chest)).map(({ monster }) => monster).sort());
-  expect(rooms.sort()).toEqual([['alchemist', 'knight'], ['knight'], ['knight', 'lich']]);
+  expect([...rooms].sort()).toEqual([['alchemist', 'knight'], ['knight'], ['knight', 'lich']]);
+  const locks = chests.map((chest, i) => [rooms[i]!.join(' '), map.lockAt(chest)]);
+  expect(Object.fromEntries(locks)).toEqual({ 'alchemist knight': null, knight: 'strong', 'knight lich': 'masterly' });
   for (const { x, y } of chests) {
     expect(tilesIn({ x: x - 1, y: y - 1, width: 3, height: 3 }).filter((from) => map.isOpen(from) && canWorkOn(map, from, { x, y })).length).toBeGreaterThanOrEqual(3);
   }

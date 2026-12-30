@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 73,
+ "nextobjectid": 75,
  "tilesets": [
   {
    "firstgid": 1,
@@ -3800,6 +3800,28 @@
     },
     {
      "id": 63,
+     "name": "strong",
+     "type": "lock",
+     "rotation": 0,
+     "visible": true,
+     "x": 21376,
+     "y": 19776,
+     "width": 64,
+     "height": 64
+    },
+    {
+     "id": 64,
+     "name": "masterly",
+     "type": "lock",
+     "rotation": 0,
+     "visible": true,
+     "x": 21376,
+     "y": 18560,
+     "width": 64,
+     "height": 64
+    },
+    {
+     "id": 65,
      "type": "herbs",
      "name": "garlic",
      "rotation": 0,
@@ -3817,7 +3839,7 @@
      ]
     },
     {
-     "id": 64,
+     "id": 66,
      "type": "herbs",
      "name": "garlic",
      "rotation": 0,
@@ -3835,7 +3857,7 @@
      ]
     },
     {
-     "id": 65,
+     "id": 67,
      "type": "herbs",
      "name": "ginseng",
      "rotation": 0,
@@ -3853,7 +3875,7 @@
      ]
     },
     {
-     "id": 66,
+     "id": 68,
      "type": "herbs",
      "name": "ginseng",
      "rotation": 0,
@@ -3871,7 +3893,7 @@
      ]
     },
     {
-     "id": 67,
+     "id": 69,
      "type": "herbs",
      "name": "nightshade",
      "rotation": 0,
@@ -3889,7 +3911,7 @@
      ]
     },
     {
-     "id": 68,
+     "id": 70,
      "type": "herbs",
      "name": "nightshade",
      "rotation": 0,
@@ -3907,7 +3929,7 @@
      ]
     },
     {
-     "id": 69,
+     "id": 71,
      "type": "herbs",
      "name": "mandrake",
      "rotation": 0,
@@ -3925,7 +3947,7 @@
      ]
     },
     {
-     "id": 70,
+     "id": 72,
      "type": "herbs",
      "name": "mandrake",
      "rotation": 0,
@@ -3943,7 +3965,7 @@
      ]
     },
     {
-     "id": 71,
+     "id": 73,
      "type": "monsters",
      "name": "dog",
      "rotation": 0,
@@ -3966,7 +3988,7 @@
      ]
     },
     {
-     "id": 72,
+     "id": 74,
      "type": "monsters",
      "name": "dog",
      "rotation": 0,

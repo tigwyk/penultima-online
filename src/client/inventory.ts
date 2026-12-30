@@ -8,6 +8,7 @@ import {
   type Access, type Corpse, type Slot, type Worn,
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
+import { lockDetails } from '../shared/locks.ts';
 import { DOSES, POTIONS, isPotion, potionDetails, takesPoison } from '../shared/potions.ts';
 import { SPELLS, herbsOf, isForPeople, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
 import type { Breakable } from '../shared/world-map.ts';
@@ -67,9 +68,11 @@ export interface Ground extends HouseGround, VendorGround {
   /** The nearest one the character can work at. */
   workplaceAtHand(kind: Workplace): Point | null;
   /** What can be smashed, or opened if it is a chest, at a point, if the character can reach it. */
-  breakableUnder(screen: Point): (Point & { kind: Breakable }) | null;
+  breakableUnder(screen: Point): (Point & { kind: Breakable; locked: boolean }) | null;
   /** The nearest one. */
   breakableAtHand(): Point | null;
+  /** The nearest locked chest that is not open. */
+  lockAtHand(): Point | null;
   /** The one drawn at a point, if close enough to speak to. */
   residentUnder(screen: Point): Resident | null;
   residentAtHand(who: Resident): boolean;
@@ -242,7 +245,7 @@ export class Inventory {
   /** What can be done with a person who was clicked with the right button. */
   private readonly menu = document.createElement('div');
   /** A tool, bandage, spell or potion of poison waiting for the player to click what to use it on. */
-  private aiming: { tool: ItemView; at: Workplace | 'person' } | { spell: Spell } | { poison: ItemView } | null = null;
+  private aiming: { tool: ItemView; at: Workplace | 'person' } | { spell: Spell } | { poison: ItemView } | { pick: ItemView } | null = null;
   /** Whether the character is, which the scene is told. */
   poisoned = false;
   private pointer: { at: Point; target: EventTarget | null } | null = null;
@@ -323,6 +326,12 @@ export class Inventory {
         }
         if ('poison' in aiming) {
           ground.notice('Poison only goes on a dagger or rapier that you carry or hold.');
+          return;
+        }
+        if ('pick' in aiming) {
+          const chest = ground.breakableUnder(at(event));
+          if (chest?.locked) this.send({ type: 'pick', id: aiming.pick.id, x: chest.x, y: chest.y });
+          else ground.notice('A lockpick only works on a practice lock in your backpack or on a locked chest next to you.');
           return;
         }
         const { tool, at: kind } = aiming;
@@ -582,7 +591,7 @@ export class Inventory {
     }
     else if (item) this.showTip(item, pointer!.at);
     else if (seen) this.showText(`${seen.ghost ? 'The ghost of ' : ''}${nameWithTitle(seen)}${seen.poisoned ? ', poisoned' : ''}${person && !person.ghost ? '. Right-click to trade.' : ''}`, pointer!.at);
-    else if (breakable && !this.ground.isGhost()) this.showText(`${BREAKABLE_NAMES[breakable.kind]}. Double-click to ${breakable.kind === 'chest' ? 'open' : 'smash'}.`, pointer!.at);
+    else if (breakable && !this.ground.isGhost()) this.showText(breakable.locked ? 'A locked chest. Double-click a lockpick, then click it.' : `${BREAKABLE_NAMES[breakable.kind]}. Double-click to ${breakable.kind === 'chest' ? 'open' : 'smash'}.`, pointer!.at);
     else if (resident === 'healer') this.showText(this.ground.isGhost() ? 'The healer. Click to be brought back to life.' : 'The healer. Click to be cured of poison.', pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);
@@ -618,6 +627,7 @@ export class Inventory {
   /** What the pointer looks like while the player chooses what to use something on. */
   private aimed(aiming: NonNullable<typeof this.aiming>, screen: Point): Cursor {
     if ('spell' in aiming) return this.castableUnder(aiming.spell, screen) === null ? 'aim' : 'cast';
+    if ('pick' in aiming) return this.ground.breakableUnder(screen)?.locked ? 'grab' : 'aim';
     if ('poison' in aiming) return 'aim';
     return this.fits(aiming.at, screen) ? USES[aiming.at] : 'aim';
   }
@@ -1170,6 +1180,12 @@ export class Inventory {
         this.send({ type: 'envenom', id: poison.id, weapon: item.id });
         return;
       }
+      if (this.aiming && 'pick' in this.aiming) {
+        const { pick } = this.aiming;
+        this.aiming = null;
+        this.send({ type: 'pick', id: pick.id, lock: item.id });
+        return;
+      }
       const box = button.getBoundingClientRect();
       this.begin(current(), event, { x: event.clientX - box.left, y: event.clientY - box.top });
     });
@@ -1437,7 +1453,18 @@ export class Inventory {
     } else if (item.kind === 'poisonpotion') {
       this.aiming = { poison: item };
       this.ground.notice('Click a dagger or rapier in your backpack or in your hand. Escape cancels.');
-    } else if (isHerb(item.kind) && item.place.in === 'ground') this.move(item, item.amount, { in: 'pack', at: null });
+    } else if (item.kind === 'lockpick') {
+      const lock = [...this.items.values()].find((one) => one.item.kind === 'practicelock' && one.item.place.in === 'pack');
+      const chest = this.ground.lockAtHand();
+      if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
+      else if (!byKeyboard) {
+        this.aiming = { pick: item };
+        this.ground.notice('Click a practice lock in your backpack, or a locked chest next to you. Escape cancels.');
+      } else if (chest) this.send({ type: 'pick', id: item.id, x: chest.x, y: chest.y });
+      else if (lock) this.send({ type: 'pick', id: item.id, lock: lock.item.id });
+      else this.ground.notice('You have no practice lock in your backpack, and no locked chest is next to you.');
+    } else if (item.kind === 'practicelock') this.ground.notice('Double-click a lockpick, then this lock.');
+    else if (isHerb(item.kind) && item.place.in === 'ground') this.move(item, item.amount, { in: 'pack', at: null });
     else if (item.kind === 'sewingkit') {
       if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
       else this.openCraft('anywhere');
@@ -1619,7 +1646,7 @@ function groupOf(kind: ItemKind): string {
 function tipOf(item: ItemView): string {
   const fixed = item.fixed && (kindOf(item).bag ? `Fixed here, ${{ ...FOR_WHOM, owner: 'only for the owner' }[item.fixed]}` : 'Fixed here');
   const { holds } = kindOf(item);
-  return [itemDetails(item), gearDetails(item), potionDetails(item.kind), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
+  return [itemDetails(item), gearDetails(item), potionDetails(item.kind), lockDetails(item.kind), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
 }
 
 /** One thing to make or repair, with what it takes. */

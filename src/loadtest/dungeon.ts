@@ -56,6 +56,7 @@ const PLATE: ItemKind[] = ['platetunic', 'plateleggings', 'platesleeves', 'plate
 const LEATHER: ItemKind[] = ['leathertunic', 'leatherleggings', 'leathersleeves', 'leathercap', 'leathergloves', 'leathergorget'];
 const FIGHTER = { strength: 90, dexterity: 80, intelligence: 10 };
 const ATTRIBUTES = { warrior: FIGHTER, slayer: FIGHTER, champion: FIGHTER, archer: FIGHTER, mage: { strength: 70, dexterity: 10, intelligence: 100 } };
+const PICKS = 50;
 const lasting = { durability: 1_000_000, maximum: 1_000_000 };
 
 function gear(style: Style, owner: number): ItemRecord[] {
@@ -73,22 +74,24 @@ function gear(style: Style, owner: number): ItemRecord[] {
 }
 
 /** Plays until the time is over, or until `done` says so. */
-function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite = false, done = () => false }: {
+function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite = false, locksmith = false, done = () => false }: {
   start: Point[]; areas?: readonly SpawnArea[]; ms: number;
   /** Where to look for more, one after the other. Without it they only fight what they see. */
   route?: Point[];
   /** Whether those who shoot keep out of the reach of what they shoot at. */
   kite?: boolean;
+  /** Whether the first of them has 80 Lockpicking and all the lockpicks it needs. */
+  locksmith?: boolean;
   done?: (state: { killed: Partial<Record<MonsterKind, number>>; alive: number }) => boolean;
 }) {
   const ground: typeof map = Object.create(map, { spawnAreas: { value: areas } });
   const names = styles.map((_, i) => `Hero ${'abc'[i]}`);
   const skills = { swordsmanship: 900, archery: 900, magery: 900, meditation: 900, tactics: 900, parrying: 900, healing: 900 };
   const w = fightWorld({
-    people: names, ground, items: styles.flatMap((style, i) => gear(style, i + 1)),
+    people: names, ground, items: [...styles.flatMap((style, i) => gear(style, i + 1)), ...(locksmith ? [item(PICKS, 'lockpick', { owner: 1, amount: 500 })] : [])],
     change: (all) => all.forEach((one, i) => {
       const attributes = ATTRIBUTES[styles[i]!];
-      Object.assign(one, start[i], { attributes, skills: { ...one.skills, ...skills }, health: maxHealth(attributes), mana: maxMana(attributes) });
+      Object.assign(one, start[i], { attributes, skills: { ...one.skills, ...skills, ...(locksmith && i === 0 && { lockpicking: 800 }) }, health: maxHealth(attributes), mana: maxMana(attributes) });
     }),
   });
   const own = new Set(w.known.keys());
@@ -108,6 +111,11 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
         killed[kind] = (killed[kind] ?? 0) + 1;
         foes.delete(message.id);
       }
+      if (message.type === 'chest') {
+        loot.chests = (loot.chests ?? 0) + 1;
+        loot.chestGold = (loot.chestGold ?? 0) + message.contents.find(({ kind }) => kind === 'gold')!.amount;
+      }
+      if (message.type === 'picked') loot.broken = (loot.broken ?? 0) + 1;
       if (message.type === 'healing') hero.busy = true;
       if (message.type === 'healed' || message.type === 'healingEnded') hero.busy = false;
       if (message.type === 'mana') hero.mana = message.mana;
@@ -158,7 +166,7 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
       if (undressed) { w.sim.move(id, undressed.id, 1, { in: 'worn' }); continue; }
       const corpse = !near && w.corpses().filter(({ corpse: who, id: bag }) => (who!.of !== 'person' || who!.owner === id) && store.some((thing) => thing.bag === bag) && distance(one, store.find((thing) => thing.id === bag)!) < 20)
         .sort((a, b) => distance(one, a) - distance(one, b))[0];
-      const chest = !near && chests.find((tile) => !gone.includes(keyOf(tile)) && distance(one, tile) < 13);
+      const chest = !near && chests.find((tile) => (!map.lockAt(tile) || (locksmith && i === 0)) && !gone.includes(keyOf(tile)) && distance(one, tile) < 13);
       if (near) {
         const [foe, at] = near;
         const isSafe = away > (at.kind === 'lich' ? 8 : 3);
@@ -178,7 +186,7 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
         }
       } else if (chest) {
         if (distance(one, chest) > 1) walk(tilesIn({ x: chest.x - 1, y: chest.y - 1, width: 3, height: 3 }).find((tile) => map.isOpen(tile))!);
-        else w.do(id, { type: 'smash', ...chest });
+        else w.do(id, map.lockAt(chest) ? { type: 'pick', id: PICKS, x: chest.x, y: chest.y } : { type: 'smash', ...chest });
       } else if (route && (i === 0 || distance(one, people[0]!) > 4 || people[0]!.health === 0)) {
         const to = i === 0 || people[0]!.health === 0 ? route[hero.leg % route.length]! : people[0]!;
         // The first waits until the others are there and all are well.
@@ -300,11 +308,11 @@ if (isMainThread) {
       const won = all.filter(({ killed }) => killed.lich);
       report[name] = { fights: all.length, 'lich killed': won.length, 'killed without a death': won.filter(({ deaths }) => !deaths).length, 'minutes to win': Number(mean(won.map(({ ms }) => ms / 60_000)).toFixed(1)), 'nobody won': all.filter(({ killed, alive }) => !killed.lich && alive > 0).length };
     }),
-    ...['Three warriors for an hour', 'Warrior, archer and mage for an hour'].map(async (name) => {
+    ...['Three warriors for an hour', 'Three warriors, one a locksmith, for an hour', 'Warrior, archer and mage for an hour'].map(async (name) => {
       const all = await run(name);
       const each = (what: string) => Math.round(mean(all.map(({ loot }) => loot[what] ?? 0)));
       income[name] = {
-        gold: each('gold'), 'gold and sales': each('value'), 'all died': all.filter(({ alive }) => alive === 0).length, minutes: Math.round(mean(all.map(({ ms }) => ms / 60_000))), steelstone: each('steelstone ingot'), silver: each('silver ingot'), yew: each('yew log'),
+        gold: each('gold'), chests: Number(mean(all.map(({ loot }) => loot.chests ?? 0)).toFixed(1)), 'gold in chests': each('chestGold'), 'lockpicks broken': Number(mean(all.map(({ loot }) => loot.broken ?? 0)).toFixed(1)), 'gold and sales': each('value'), 'all died': all.filter(({ alive }) => alive === 0).length, minutes: Math.round(mean(all.map(({ ms }) => ms / 60_000))), steelstone: each('steelstone ingot'), silver: each('silver ingot'), yew: each('yew log'),
         deaths: mean(all.map(({ deaths }) => deaths)), liches: mean(all.map(({ killed }) => killed.lich ?? 0)), knights: mean(all.map(({ killed }) => killed.knight ?? 0)),
       };
     }),
@@ -326,7 +334,7 @@ if (isMainThread) {
       done: ({ killed, alive }) => Boolean(killed.lich) || alive === 0, route: [center(lichRoom)],
     }))
     : Array.from({ length: HOURS }, () => play(workerData.startsWith('Three') ? ['warrior', 'warrior', 'warrior'] : ['warrior', 'archer', 'mage'], {
-      start: [0, 1, 2].map((i) => ({ x: entrance.x + i, y: entrance.y })), ms: HOUR, done: ({ alive }) => alive === 0,
+      start: [0, 1, 2].map((i) => ({ x: entrance.x + i, y: entrance.y })), ms: HOUR, locksmith: workerData.includes('locksmith'), done: ({ alive }) => alive === 0,
       route: [...new Map(crypt.map((area) => [`${area.x},${area.y}`, center(area)])).values()],
     })));
 }

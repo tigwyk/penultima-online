@@ -2,13 +2,16 @@
 import { GROUND_MS, type ItemRecord } from '../server/items.ts';
 import type { CharacterRecord, HouseRecord } from '../server/simulation.ts';
 import { character } from '../server/test-people.ts';
+import { TreasureLand } from '../server/treasure-land.ts';
+import { TREASURE_MAP_SIZE } from '../shared/charts.ts';
 import { repairCost } from '../shared/crafting.ts';
 import { DAY_MS, HOUSE_SIZES, Land, WEEK_MS, areaOf, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
-import { ITEM_KINDS, type ItemKind } from '../shared/items.ts';
+import { ITEM_KINDS, kindOf, type ItemKind, type Slot } from '../shared/items.ts';
 import { looksFrom } from '../shared/looks.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, tilesIn, type WorldMap } from '../shared/world-map.ts';
-import { distancesTo } from '../shared/world.ts';
+import { maxHealth } from '../shared/skills.ts';
+import { distance, distancesTo } from '../shared/world.ts';
 import type { Kept, Work } from './life.ts';
 
 const HOUSES = 120;
@@ -17,6 +20,8 @@ const KEPT = 30;
 /** Houses that are put up and taken down all the time. Their sites come last. */
 const BUILT = 4;
 const MENDERS = 4;
+/** Camps of two who hunt treasure. */
+const CAMPS = 4;
 const VENDORS = 100;
 const GOODS = 40;
 const SWORDS = 200;
@@ -30,6 +35,49 @@ export interface Village {
   sites: Site[];
   /** The bots before this one live as they always did. */
   firstBot: number;
+  camps: Camp[];
+}
+
+/** Where two hunt treasure, and the places close by where some of it lies. */
+export interface Camp {
+  home: Point;
+  crosses: Point[];
+}
+
+/** Far from each other, from monsters and from what is taken. */
+export function planCamps(map: WorldMap, count: number, isFree: (tile: Point) => boolean): Camp[] {
+  const { spots } = TreasureLand.of(map);
+  const camps: Camp[] = [];
+  for (const home of spots) {
+    if (camps.length === count) break;
+    if (!isFree(home) || camps.some((other) => distance(other.home, home) < 30)) continue;
+    if (map.spawnAreas.some(({ x, y, width, height }) => contains({ x: x - 20, y: y - 20, width: width + 40, height: height + 40 }, home))) continue;
+    const crosses = spots.filter((spot) => distance(spot, home) <= 5 && isFree(spot));
+    if (crosses.length > 60) camps.push({ home, crosses: crosses.filter((_, i) => i % 6 === 0) });
+  }
+  if (camps.length < count) throw new Error(`Only ${camps.length} camps have room`);
+  return camps;
+}
+
+/** What makes those at a camp good at it, whether they dig or open. */
+export const seekerSkills = { cartography: 1_000, lockpicking: 1_000, swordsmanship: 1_000, tactics: 1_000, parrying: 1_000, healing: 1_000 };
+const SEEKER = { strength: 100, dexterity: 80, intelligence: 10 };
+export const seekerBody = { attributes: SEEKER, health: maxHealth(SEEKER) };
+export const SHEETS = 200;
+
+/** What the two at a camp carry: `maps` that lead to places close by, and a few that nobody has read. */
+export function equipCamp(add: (kind: ItemKind, amount: number, change: Partial<ItemRecord>) => unknown, { crosses }: Camp, digger: number, opener: number, maps: number): void {
+  for (const kind of ['sword', 'heater', 'chaintunic', 'plateleggings', 'platesleeves', 'platehelm', 'plategloves', 'plategorget'] as const) {
+    add(kind, 1, { owner: digger, slot: kindOf({ kind }).slot as Slot });
+  }
+  for (const [kind, amount] of [['pickaxe', 1], ['bandage', 200]] as const) add(kind, amount, { owner: digger });
+  for (let i = 0; i < maps; i++) {
+    const cross = crosses[i % crosses.length]!;
+    const corner = { x: Math.max(0, cross.x - TREASURE_MAP_SIZE / 2), y: Math.max(0, cross.y - TREASURE_MAP_SIZE / 2) };
+    add(i % 4 ? 'fadedmap' : 'ancientmap', 1, { owner: digger, chart: { ...corner, size: TREASURE_MAP_SIZE, of: 'the wilds', cross } });
+  }
+  for (let i = 0; i < 5; i++) add('fadedmap', 1, { owner: digger });
+  for (const [kind, amount] of [['lockpick', 200], ['paper', SHEETS], ['pen', 1], ['pen', 1], ['pen', 1], ['bandage', 50]] as const) add(kind, amount, { owner: opener });
 }
 
 export function planVillage(map: WorldMap, start: Point, bots: number): Village {
@@ -49,7 +97,8 @@ export function planVillage(map: WorldMap, start: Point, bots: number): Village 
   for (const tile of corners) if (sites.length < 20) put(tile, 'medium');
   for (const tile of corners) if (sites.length < HOUSES) put(tile, 'small');
   if (sites.length < HOUSES) throw new Error(`Only ${sites.length} houses have room`);
-  return { sites, firstBot: bots - 2 * KEPT - BUILT - MENDERS };
+  const camps = planCamps(map, CAMPS, (tile) => !sites.some((site) => contains(yardOf(site), tile)));
+  return { sites, camps, firstBot: bots - 2 * CAMPS - 2 * KEPT - BUILT - MENDERS };
 }
 
 /** The map for finding ways, with the walls of all houses except the one that collapses. */
@@ -61,11 +110,16 @@ export function mapWith(map: WorldMap, { sites }: Village): WorldMap {
 
 const builtBy = ({ sites, firstBot }: Village) => sites.slice(-BUILT).map((site, i) => ({ site, bot: firstBot + 2 * KEPT + i }));
 
+/** The camp of one of the last bots, two of which share each. */
+const campOf = ({ camps, firstBot }: Village, bot: number) => camps[(bot - firstBot - 2 * KEPT - BUILT - MENDERS) >> 1];
+
 /** Where a bot of the village begins, or null for the others. */
 export function homeIn(village: Village, bot: number, smithy: Point): Point | null {
   const n = bot - village.firstBot;
   if (n < 0) return null;
   if (n < 2 * KEPT) { const { x, y } = village.sites[1 + (n >> 1)]!; return { x: x + 2 + n % 2, y: y + 2 }; }
+  const camp = campOf(village, bot);
+  if (camp) return camp.home;
   const built = builtBy(village).find((one) => one.bot === bot);
   if (!built) return smithy;
   const { x, y } = doorstepOf(built.site);
@@ -75,6 +129,7 @@ export function homeIn(village: Village, bot: number, smithy: Point): Point | nu
 export function workIn(village: Village, bot: number, kept: Kept): Partial<Work> {
   const n = bot - village.firstBot;
   if (n < 0) return {};
+  if (campOf(village, bot)) return n % 2 ? { seeker: 'opens' } : { seeker: 'digs', role: 'warrior', favourite: 'sword' };
   const built = builtBy(village).find((one) => one.bot === bot);
   return n < 2 * KEPT ? { keeper: kept, slower: 10 } : built ? { site: built.site, slower: 10 } : { mender: true };
 }
@@ -145,14 +200,19 @@ export function fillVillage(village: Village, nameOf: (bot: number) => string, s
     add('ingot', 5_000, { owner: bot + 1 });
   }
   const bots = Array.from({ length: 2 * KEPT + BUILT + MENDERS }, (_, i) => village.firstBot + i);
+  const seekers = village.camps.map((camp, i) => {
+    const digger = village.firstBot + bots.length + 2 * i;
+    equipCamp(add, camp, digger + 1, digger + 2, 40);
+    return [digger, digger + 1];
+  }).flat();
   for (const bot of bots.slice(-MENDERS)) {
     add('cloth', SWORDS, { owner: bot + 1 });
     add('ingot', SWORDS * repairCost('sword').amount, { owner: bot + 1 });
     for (let n = 0; n < SWORDS / 2; n++) add('sword', 1, { owner: bot + 1, durability: 10 });
   }
-  const characters = bots.map((bot) => {
+  const characters = [...bots, ...seekers].map((bot) => {
     const one = character(bot + 1, nameOf(bot));
-    return { ...one, account: bot + 1, ...homeIn(village, bot, smithy)!, skills: { ...one.skills, blacksmithing: 700 } };
+    return { ...one, account: bot + 1, ...homeIn(village, bot, smithy)!, ...(seekers.includes(bot) && seekerBody), skills: { ...one.skills, ...(seekers.includes(bot) ? seekerSkills : { blacksmithing: 700 }) } };
   });
   if (vendors !== VENDORS) throw new Error(`${vendors} vendors instead of ${VENDORS}`);
   return { characters, houses, items };

@@ -53,6 +53,7 @@ export const RECIPES = {
   tinkertools: { ...TINKERING, materials: { ingot: 2 }, task: { from: 0, sure: 50 } },
   sewingkit: { ...TINKERING, materials: { ingot: 2 }, task: { from: 10, sure: 60 } },
   practicelock: { ...TINKERING, materials: { ingot: 3 }, task: { from: 10, sure: 60 }, plain: true },
+  pen: { ...TINKERING, materials: { ingot: 1, feather: 1 }, task: { from: 15, sure: 65 }, plain: true },
   mortar: { ...TINKERING, materials: { ingot: 3 }, task: { from: 20, sure: 70 } },
   saw: { ...TINKERING, materials: { ingot: 4 }, task: { from: 20, sure: 70 } },
   lockpick: { ...TINKERING, materials: { ingot: 1 }, task: { from: 25, sure: 75 }, plain: true },

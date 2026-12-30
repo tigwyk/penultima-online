@@ -130,7 +130,7 @@ test('the lich comes after an archer who stands beyond its reach', () => {
   expect(blowsOf(w.run(10_000))).not.toHaveLength(0);
 });
 
-test('the lich is back after half an hour, and leaves gold, steelstone and a potion', () => {
+test('the lich is back after half an hour, and leaves gold, steelstone, a potion and an ancient map', () => {
   const w = crypt({ people: ['Ann', 'Bob'], change: (records) => { records[0]!.x = 60; } });
   const { monsters } = w.sim as never as { monsters: World['sim']['monsters'] };
   w.sim['wound'](monsters.get(FOE)!, w.sim['present'].get(ANN)!, MONSTERS.lich.health);
@@ -140,7 +140,7 @@ test('the lich is back after half an hour, and leaves gold, steelstone and a pot
   expect([...monsters.present.values()].map(({ kind }) => kind)).toEqual(['lich']);
   for (const roll of [0, 0.5, 0.999]) {
     const [gold, ingots, potion, ...rest] = lootOf('lich', () => roll);
-    expect(rest).toEqual([]);
+    expect(rest).toEqual([{ kind: 'ancientmap', amount: 1 }]);
     expect([gold!.kind, ingots!.kind, ingots!.material, potion!.amount]).toEqual(['gold', 'ingot', 'steelstone', 1]);
     expect(potion!.kind).toMatch(/potion$/);
     expect(gold!.amount).toBeGreaterThanOrEqual(100); expect(gold!.amount).toBeLessThanOrEqual(200);

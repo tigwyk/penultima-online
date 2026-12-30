@@ -127,7 +127,13 @@ test('houses are saved, changed and removed', async () => {
   expect(saved.items.find(({ id }) => id === 952)).toMatchObject({ maker: 'Ann', repairs: { skill: 'tailoring', level: 725 } });
   new Simulation({ random: Math.random, map: testMap(), ...saved });
   await expect(shard.save({ ...nothing, items: [{ ...contract, repairs: null }] })).rejects.toThrow(); // for no craft
-  await shard.save({ ...nothing, removedItems: [950, 952] });
+  const chart = { x: 40, y: 8, size: 64, of: 'Northwood', cross: { x: 60, y: 30 } };
+  const map = { ...lying, id: 953, kind: 'fadedmap' as const, amount: 1, durability: null, maximum: null, expires: 5, chart };
+  await shard.save({ ...nothing, items: [map, { ...map, id: 954, chart: null }] });
+  const maps = (await shard.load()).items.filter(({ kind }) => kind === 'fadedmap');
+  expect(maps.map(({ chart }) => chart)).toEqual([chart, null]);
+  await expect(shard.save({ ...nothing, items: [{ ...lying, expires: 5, chart }] })).rejects.toThrow(); // on a thing that is no map
+  await shard.save({ ...nothing, removedItems: [950, 952, 953, 954] });
   const sim = new Simulation({ random: Math.random, map: testMap(), ...loaded });
   expect(sim.takeChanges()).toMatchObject({ houses: [], removedHouses: [] });
   expect(sim.putUp({ ...house, y: 80 })).toBe(4); // and never the number of one that stands
@@ -295,7 +301,7 @@ test('a character whose tile was built over is moved to the starting area', asyn
 });
 
 const savedItems = async () => (await other.query<ItemRecord>(
-  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs, doses FROM items ORDER BY id',
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs, doses, chart FROM items ORDER BY id',
 )).rows;
 
 test('items stay where they were after a restart, and their time on the ground carries on', async () => {

@@ -21,7 +21,7 @@
       .danger { color: #ffb9aa; background: #3a1210; border-color: #d0553f; }
       .primary:hover, .danger:hover { filter: brightness(1.25); }
       :is(button, .primary):is(:disabled, [aria-disabled="true"]) { color: var(--quiet); background: none; border-color: #6b5a3c; filter: none; }
-      :where(input:not([type=range], [type=checkbox]), .lesson select, .vendor select) {
+      :where(input:not([type=range], [type=checkbox]), .lesson select, .vendor select, .drawing select) {
         box-sizing: border-box; padding: 6px 10px; color: var(--cream); background: var(--well); border: 1px solid var(--rim); font: inherit; color-scheme: dark; caret-color: var(--gold);
       }
       [type=checkbox] { accent-color: var(--gold); }
@@ -297,6 +297,12 @@
       .choices span::first-letter { text-transform: uppercase; }
       .choices span { display: inline-block; }
       .choices canvas { width: 24px; height: 24px; }
+      .chart { width: min(400px, calc(100vw - 46px)); }
+      .chart canvas { display: block; width: 100%; border: 1px solid var(--rim); }
+      .chart p { margin: 8px 0; }
+      .drawing label { display: grid; gap: 4px; margin-bottom: 10px; }
+      .drawing select { padding: 6px; font: inherit; }
+      .drawing > p { margin-top: 10px; }
       .shop li { grid-template-columns: 32px 1fr auto auto; }
       .shop > p { font-weight: 600; }
       .lesson { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
@@ -450,6 +456,8 @@
         <dt>Open, wear or use</dt><dd>Double-click, or <kbd>F</kbd>. Also for corpses, the anvil, the workbench, the loom, the alchemist's table and a sewing kit</dd>
         <dt>Move</dt><dd>Drag. Hold <kbd>Shift</kbd> to choose how many</dd>
         <dt>Repair something with a contract</dt><dd>Take the contract, the thing and the material to the anvil or workbench and double-click the contract. For leather and cloth do so anywhere. Crafters with 50 points write contracts there, on cloth</dd>
+        <dt>Draw a map</dt><dd>Double-click a pen and choose paper, or a map to draw over. Double-click a map to look at it, with a dot where you are</dd>
+        <dt>Find treasure</dt><dd>Skeletons and their alchemists sometimes carry a faded map, knights and the lich an ancient one. Whoever knows enough Cartography can read it, and then anyone can use it. Dig at the cross with a pickaxe, but not alone: the chest has guardians and a lock. What is in it goes to whoever dug</dd>
         <dt>Take the nearest</dt><dd><kbd>E</kbd></dd>
         <dt>Drop the selected</dt><dd><kbd>Q</kbd></dd>
       </dl>

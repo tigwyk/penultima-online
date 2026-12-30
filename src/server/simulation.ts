@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { DIG_MS, DIG_REACH, DRAWN, DRAW_MS, NEAR_DIGGER, TREASURES, TREASURE_MS, isTreasureMap, type DrawnSize, type TreasureMap } from '../shared/charts.ts';
 import { dexterityCost, pieceOf, placeStruck } from '../shared/armour.ts';
 import {
   BANDAGE_MS, FISTS, CURE_TASK, HEAL_TASK, REGAIN_MS, RESURRECT_TASK, RETURN_HEALTH, STEADY_MS, WEAPONS,
@@ -33,9 +34,10 @@ import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, s
 import type { ChatLine } from './accounts.ts';
 import { Herbs } from './herbs.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
-import { Monsters, chestLoot, lootOf, refillOf, type Monster } from './monsters.ts';
+import { Monsters, chestLoot, lootOf, refillOf, treasureLoot, type Monster } from './monsters.ts';
 import { Resources, stateOf, type ResourceRecord } from './resources.ts';
 import { SpatialGrid } from './spatial-grid.ts';
+import { TreasureLand, isFree } from './treasure-land.ts';
 
 export const TICK_MS = 100;
 /** How late a step may arrive without slowing its walker down; absorbs network jitter. */
@@ -162,9 +164,33 @@ type Job = { target: Point } & (
   | { type: 'craft'; kind: Craftable; material?: Material }
   /** With a lockpick: on this practice lock, where one stands, or else on the chest at the tile. */
   | { type: 'pick'; item: number; lock?: number }
+  /** With a lockpick: on this chest that someone dug up. */
+  | { type: 'pick'; item: number; treasure: number }
+  /** With a pen, on this paper or map. With `again`, over and over. */
+  | { type: 'draw'; item: number; on: number; size: DrawnSize; again: boolean }
+  /** Reading a map, or digging with a pickaxe. */
+  | { type: 'read' | 'dig'; item: number }
 );
 
-const isChestJob = (job: Job): boolean => job.type === 'pick' && job.lock === undefined;
+const isChestJob = (job: Job): boolean => job.type === 'pick' && ('treasure' in job || job.lock === undefined);
+
+/** How long one attempt takes. */
+function attemptMs(job: Job): number {
+  if (job.type === 'pick') return isChestJob(job) ? CHEST_PICK_MS : GATHER_MS;
+  if (job.type === 'dig') return DIG_MS;
+  return job.type === 'draw' || job.type === 'read' ? DRAW_MS : job.type === 'use' ? GATHER_MS : CRAFT_MS;
+}
+
+/** What someone dug up. Never saved: after a restart, the map leads to it again. */
+interface Treasure extends Point {
+  /** The ids of the map, which is used up when the chest is opened, and of whoever dug. */
+  map: number;
+  digger: number;
+  kind: TreasureMap;
+  /** When it and its guardians are gone. */
+  until: number;
+  guardians: Monster[];
+}
 
 type VendorCommand = ClientMessage & { type: 'hire' | 'let' | 'rent' | 'notice' | 'collectRent' | 'dress' | 'dismiss' | 'stock' | 'unstock' | 'leaveGold' | 'collectGold' | 'purchase' };
 type TradeCommand = ClientMessage & { type: 'trade' | 'offer' | 'accept' | 'cancel' };
@@ -200,7 +226,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -361,6 +387,10 @@ export class Simulation {
   /** Rocks and trees that are empty and things that were smashed, by `placeOf`, and until when. */
   private readonly broken = new Map<string, Point & { until: number }>();
   private readonly monsters: Monsters;
+  /** By the id of the chest, also after that was opened, until the guardians leave. */
+  private readonly treasures = new Map<number, Treasure>();
+  /** Without the houses. */
+  private readonly ground: Ground;
   private readonly sight: Terrain;
   /** Who has each bag open, or each vendor, by its id below 0: the same as every `Character.open`, seen from the other side. */
   private readonly watching = new Map<number, Set<Character>>();
@@ -381,6 +411,7 @@ export class Simulation {
     this.resources = new Resources(resources, random);
     this.random = random;
     this.map = new Land(map);
+    this.ground = map;
     for (const { x, y, source, until } of this.resources.emptied(this.time)) {
       if (map.workplaceAt({ x, y }) === source) this.broken.set(placeOf({ x, y }), { x, y, until });
     }
@@ -412,6 +443,10 @@ export class Simulation {
       step: (monster, direction, hurried) => this.stepMonster(monster, direction, hurried),
       tellHealth: (monster) => this.tellHealth(monster),
     });
+  }
+
+  private get land(): TreasureLand {
+    return TreasureLand.of(this.ground);
   }
 
   /** Puts up a house at once and returns its id, or null when something or someone is in the way. */
@@ -1246,7 +1281,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1420,6 +1455,7 @@ export class Simulation {
     this.takeFees();
     this.shutOut();
     this.stirWolves();
+    this.buryTreasures();
     this.monsters.tick();
     for (const monster of this.monsters.present.values()) this.fight(monster);
     this.sicken();
@@ -1467,7 +1503,10 @@ export class Simulation {
 
   /** Only someone beside it whom nothing hunts can open a chest. */
   private whyNotOpen(character: Character, target: Point): 'empty' | 'far' | 'hunted' | null {
-    if (this.broken.has(placeOf(target))) return 'empty';
+    return this.broken.has(placeOf(target)) ? 'empty' : this.whyNotAtChest(character, target);
+  }
+
+  private whyNotAtChest(character: Character, target: Point): 'far' | 'hunted' | null {
     if (!canWorkOn(this.map, character.tile, target) || distance(character.tile, target) > 1) return 'far';
     if ([...this.monsters.present.values()].some((monster) => monster.target === character)) return 'hunted';
     return null;
@@ -1476,12 +1515,58 @@ export class Simulation {
   /** Gives what is in it to whoever opened it. */
   private openChest(character: Character, target: Point): void {
     this.handle(character, target, CHEST_MS);
-    for (const other of this.present.values()) {
-      if (other.work && isChestJob(other.work.job) && isDeepStrictEqual(other.work.job.target, target)) this.rest(other, { reason: 'emptied' });
-    }
+    this.interruptPickers(target, 'emptied');
     const contents = chestLoot(this.random, this.map.lockAt(target));
     for (const { kind, amount, material } of contents) this.give(character, kind, amount, { material }, { who: character.id, reason: 'loot' });
     this.send(character, { type: 'chest', contents });
+  }
+
+  private interruptPickers(target: Point, reason: Hindrance): void {
+    for (const other of this.present.values()) {
+      if (other.work && isChestJob(other.work.job) && isDeepStrictEqual(other.work.job.target, target)) this.rest(other, { reason });
+    }
+  }
+
+  /** Why someone cannot try the lock of a chest that was dug up. */
+  private whyNotUnlock(character: Character, id: number): Hindrance | null {
+    const treasure = this.treasures.get(id);
+    if (!treasure || !this.items.get(id)) return 'opened';
+    const reason = this.whyNotAtChest(character, treasure);
+    if (reason) return reason;
+    if (character.skills.lockpicking < CHEST_LOCKS[TREASURES[treasure.kind].lock].task.from * 10) return 'tooHard';
+    const digger = this.present.get(treasure.digger);
+    if (!digger || digger.health === 0 || distance(digger.tile, treasure) > NEAR_DIGGER) return 'digger';
+    const map = this.items.get(treasure.map);
+    return map && this.carries(digger, map) && !this.isLocked(digger, map) ? null : 'mapless';
+  }
+
+  /** Gives what is in it to whoever dug it up, and uses up the map in the same moment. */
+  private openTreasure(character: Character, id: number): void {
+    const { digger: digging, map, kind, x, y } = this.treasures.get(id)!;
+    const digger = this.present.get(digging)!;
+    this.rest(character);
+    this.items.take(this.items.get(id)!, 1, this.time);
+    this.items.take(this.items.get(map)!, 1, this.time);
+    this.interruptPickers({ x, y }, 'opened');
+    const contents = treasureLoot(kind, this.random);
+    for (const { kind, amount, material } of contents) this.give(digger, kind, amount, { material }, { who: digger.id, reason: 'loot' });
+    this.send(digger, { type: 'chest', contents });
+    if (character !== digger) this.send(character, { type: 'chest', contents, to: digger.name });
+  }
+
+  /** Lets treasures that lay open long enough go back under the ground, and their guardians with them. */
+  private buryTreasures(): void {
+    for (const [id, { until, guardians, digger, x, y }] of this.treasures) {
+      if (until > this.time) continue;
+      this.treasures.delete(id);
+      for (const guardian of guardians) this.monsters.dismiss(guardian);
+      const chest = this.items.get(id);
+      if (!chest) continue;
+      this.items.take(chest, 1, this.time);
+      this.interruptPickers({ x, y }, 'opened');
+      const who = this.present.get(digger);
+      if (who) this.send(who, { type: 'dug', result: 'gone' });
+    }
   }
 
   /** Turns to something and leaves it broken or empty for a while. */
@@ -1531,9 +1616,15 @@ export class Simulation {
         else if (command.type === 'close') this.closeBag(character, command.id);
         else if (command.type === 'work') this.beginWork(character, command.job);
         else if (command.type === 'pick') {
-          const { x, y } = 'lock' in command ? character.tile : command;
-          this.beginWork(character, { type: 'pick', item: command.id, ...('lock' in command && { lock: command.lock }), target: { x, y } });
-        }
+          const treasure = 'lock' in command ? this.treasures.get(command.lock) : undefined;
+          const { x, y } = treasure ?? ('lock' in command ? character.tile : command);
+          this.beginWork(character, {
+            type: 'pick', item: command.id, target: { x, y }, ...('lock' in command && (treasure ? { treasure: command.lock } : { lock: command.lock })),
+          });
+        } else if (command.type === 'draw') {
+          const { x, y } = character.tile;
+          this.beginWork(character, { type: 'draw', item: command.id, on: command.on, size: command.size, again: this.items.get(command.on)?.kind === 'map', target: { x, y } });
+        } else if (command.type === 'look') this.look(character, command.id);
         else if (command.type === 'buy' || command.type === 'sell' || command.type === 'learn') {
           const reason = command.type === 'buy' ? this.purchase(character, command)
             : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
@@ -1814,6 +1905,7 @@ export class Simulation {
       of: monster.kind, name: MONSTERS[monster.kind].name, direction: monster.direction,
       owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
     }, { in: 'ground', ...monster.tile }, this.time);
+    if (monster.place.isGuarded) return;
     for (const { kind, amount, left, material } of lootOf(monster.kind, this.random)) {
       const item = this.items.create(
         kind, amount, this.spotIn({ in: 'bag', bag: corpse.id }), this.time, { material }, { who: heir.id, reason: 'loot' },
@@ -2140,7 +2232,23 @@ export class Simulation {
     if (reason) this.send(character, { type: 'healingEnded', reason });
   }
 
-  private beginWork(character: Character, job: Job): void {
+  /** Shows a character a map that it carries, or lets it try to read one that nobody has read yet. */
+  private look(character: Character, id: number): void {
+    const item = this.items.get(id);
+    if (!item || !this.carries(character, item)) return this.refuse(character, 'gone');
+    const { x, y } = character.tile;
+    if (isTreasureMap(item.kind) && !item.chart) return this.beginWork(character, { type: 'read', item: id, target: { x, y } });
+    if (!item.chart) return this.refuse(character, 'gone');
+    // Someone may have built a house there.
+    const chart = this.land.corrected(item.chart, this.map, this.random);
+    if (chart !== item.chart) this.items.setChart(item, chart);
+    this.send(character, { type: 'chart', id, kind: item.kind, chart });
+  }
+
+  private beginWork(character: Character, asked: Job): void {
+    // With a map that shows where treasure lies, a pickaxe is for more than rocks.
+    const isDigging = asked.type === 'use' && this.items.get(asked.item)?.kind === 'pickaxe' && this.map.workplaceAt(asked.target) !== 'rock' && this.treasureMaps(character).length > 0;
+    const job: Job = isDigging ? { type: 'dig', item: asked.item, target: asked.target } : asked;
     // Asking again must neither hurry nor delay the attempt under way.
     if (isDeepStrictEqual(character.work?.job, job)) return;
     this.rest(character);
@@ -2152,9 +2260,8 @@ export class Simulation {
     this.setTarget(character, null);
     this.endHealing(character, 'left');
     const { target } = job;
-    const duration = isChestJob(job) ? CHEST_PICK_MS : job.type === 'use' || job.type === 'pick' ? GATHER_MS : CRAFT_MS;
     const tool = this.toolOf(character, job);
-    character.work = { job, due: Math.max(this.now, character.busyUntil) + duration, ...(tool && { tool: seenOf(tool) }) };
+    character.work = { job, due: Math.max(this.now, character.busyUntil) + attemptMs(job), ...(tool && { tool: seenOf(tool) }) };
     const { x, y } = character.tile;
     character.direction = directionToward(tileToScreen({ x: target.x - x, y: target.y - y })) ?? character.direction; // sewing is done where one stands
     this.changed.add(character);
@@ -2171,6 +2278,7 @@ export class Simulation {
     if (this.isLocked(character, item)) return 'locked';
     if (job.type === 'pick') {
       if (item.kind !== 'lockpick') return 'tool';
+      if ('treasure' in job) return this.whyNotUnlock(character, job.treasure);
       if (job.lock === undefined) {
         const kind = this.map.lockAt(target);
         if (!kind) return 'nolock';
@@ -2180,6 +2288,13 @@ export class Simulation {
       const lock = this.items.get(job.lock);
       if (!lock || !this.carries(character, lock)) return 'tool';
       return this.isLocked(character, lock) ? 'locked' : lock.kind === 'practicelock' ? null : 'nolock';
+    }
+    if (job.type === 'draw') return item.kind === 'pen' ? this.whyNotDraw(character, job.on, job.size) : 'tool';
+    if (job.type === 'read') return !isTreasureMap(item.kind) || item.chart ? 'target' : character.skills.cartography < TREASURES[item.kind].task.from * 10 ? 'unreadable' : null;
+    if (job.type === 'dig') {
+      if (!canReach(this.map, character.tile, target)) return 'far';
+      const maps = this.treasureMaps(character, target);
+      return maps.length > 0 && maps.every((map) => this.isDugUp(map)) ? 'dugUp' : null;
     }
     if (job.type === 'repair') {
       if (!isCraftable(item.kind)) return 'unrepairable';
@@ -2240,15 +2355,16 @@ export class Simulation {
   /** What someone who can do this job does it with. */
   private toolOf(character: Character, job: Job): Item | undefined {
     if (job.type === 'craft') return this.toolFor(character, job.kind);
-    if (job.type === 'pick') return undefined;
+    if (job.type === 'pick' || job.type === 'draw' || job.type === 'read') return undefined;
     const item = this.items.get(job.item)!;
+    if (job.type === 'dig') return item;
     if (job.type === 'use') return useOf(item)!.at === 'forge' ? undefined : item;
     if (job.type === 'repair' && job.contract !== undefined) return undefined;
     return this.toolFor(character, item.kind as Craftable, item);
   }
 
   private explain(job: Job, reason: Hindrance): { reason: Hindrance; tool?: ItemKind } {
-    if (reason !== 'needed' || job.type === 'use' || job.type === 'pick') return { reason };
+    if (reason !== 'needed' || (job.type !== 'craft' && job.type !== 'repair' && job.type !== 'recycle')) return { reason };
     const kind = job.type === 'craft' ? job.kind : this.items.get(job.item)!.kind as Craftable;
     return { reason, tool: recipeOf(kind).tool };
   }
@@ -2272,11 +2388,23 @@ export class Simulation {
       this.rest(character);
     } else if (job.type === 'pick') {
       const pick = this.items.get(job.item)!;
-      work.due += isChestJob(job) ? CHEST_PICK_MS : GATHER_MS;
-      if (job.lock === undefined) this.pickChest(character, pick, job.target);
+      work.due += attemptMs(job);
+      if ('treasure' in job) {
+        if (this.useSkill(character.id, 'lockpicking', CHEST_LOCKS[TREASURES[this.treasures.get(job.treasure)!.kind].lock].task)) this.openTreasure(character, job.treasure);
+        else this.breakPick(character, pick);
+      } else if (job.lock === undefined) this.pickChest(character, pick, job.target);
       else this.practise(character, pick, this.items.get(job.lock)!);
       // That the last lockpick or the lock broke, or the chest opened, has been reported already.
       if (character.work && this.whyNotWork(character, job)) this.rest(character);
+    } else if (job.type === 'draw') {
+      work.due += attemptMs(job);
+      this.draw(character, job);
+    } else if (job.type === 'read') {
+      work.due += attemptMs(job);
+      this.read(character, this.items.get(job.item)!);
+    } else if (job.type === 'dig') {
+      this.rest(character);
+      this.unearth(character, this.items.get(job.item)!, job.target);
     } else {
       work.due += GATHER_MS;
       const { at } = useOf(this.items.get(job.item)!)!;
@@ -2288,6 +2416,75 @@ export class Simulation {
         if (after) this.rest(character, this.explain(job, after));
       }
     }
+  }
+
+  private whyNotDraw(character: Character, on: number, size: DrawnSize): Hindrance | null {
+    const sheet = this.items.get(on);
+    if (!sheet || !this.carries(character, sheet)) return 'paper';
+    if (this.isLocked(character, sheet)) return 'locked';
+    if (sheet.kind !== 'paper' && sheet.kind !== 'map') return 'sheet';
+    if (character.skills.cartography < DRAWN[size].task.from * 10) return 'skill';
+    return this.land.isUnderground(character.tile) ? 'underground' : null;
+  }
+
+  /** One attempt at a map. The paper goes and the map comes in the same moment; a map that is drawn over stays the same thing. */
+  private draw(character: Character, job: Job & { type: 'draw' }): void {
+    const pen = this.items.get(job.item)!;
+    const sheet = this.items.get(job.on)!;
+    const success = this.useSkill(character.id, 'cartography', DRAWN[job.size].task);
+    const chart = this.land.around(character.tile, DRAWN[job.size].size);
+    if (success && sheet.kind === 'map') this.items.setChart(sheet, chart);
+    else {
+      this.items.take(sheet, 1, this.time);
+      if (success) job.on = this.give(character, 'map', 1, { chart }).id;
+      else if (!this.items.get(job.on)) job.on = this.stacksOf(character, 'paper')[0]?.id ?? job.on;
+      this.sendLoad(character);
+    }
+    this.send(character, { type: 'charted', how: 'drawn', success });
+    this.wearDown(character, pen, 1);
+    // A pen that broke has been reported already.
+    if ((success && !job.again) || !this.items.get(job.item)) this.rest(character);
+    else {
+      const after = this.whyNotWork(character, job);
+      if (after) this.rest(character, { reason: after });
+    }
+  }
+
+  /** One attempt at a treasure map. Only now is it decided where it leads. */
+  private read(character: Character, map: Item): void {
+    const success = this.useSkill(character.id, 'cartography', TREASURES[map.kind as TreasureMap].task);
+    if (success) this.items.setChart(map, this.land.hide(this.map, this.random));
+    this.send(character, { type: 'charted', how: 'read', success });
+    if (!success) return;
+    this.rest(character);
+    this.look(character, map.id);
+  }
+
+  /** The maps a character carries, in bags too, that show treasure, or only treasure that can be dug up from a tile. */
+  private treasureMaps(character: Character, from?: Point): Item[] {
+    const search = (items: Iterable<Item>): Item[] => [...items].flatMap((item) => [
+      ...(isTreasureMap(item.kind) && item.chart?.cross && (!from || distance(item.chart.cross, from) <= DIG_REACH) ? [item] : []),
+      ...(kindOf(item).bag ? search(this.items.inBag(item.id)) : []),
+    ]);
+    return search(this.items.ownedBy(character.id));
+  }
+
+  /** Whether what a map leads to is out of the ground at the moment. */
+  private isDugUp({ id }: Item): boolean {
+    return [...this.treasures.values()].some(({ map }) => map === id);
+  }
+
+  /** Digs once at a tile. */
+  private unearth(character: Character, pickaxe: Item, target: Point): void {
+    this.wearDown(character, pickaxe, 1);
+    const map = this.treasureMaps(character, target).find((one) => !this.isDugUp(one) && isFree(this.map, one.chart!.cross!));
+    if (!map) return this.send(character, { type: 'dug', result: 'nothing' });
+    const { x, y } = map.chart!.cross!;
+    const kind = map.kind as TreasureMap;
+    const chest = this.items.sprout('treasurechest', 1, { in: 'ground', x, y, z: 0 }, this.time);
+    const guardians = this.monsters.guard(TREASURES[kind].guardians, { x, y }, character);
+    this.treasures.set(chest.id, { map: map.id, digger: character.id, kind, x, y, until: this.time + TREASURE_MS, guardians });
+    this.send(character, { type: 'dug', result: 'chest' });
   }
 
   /** One attempt at a practice lock, which gives nothing but skill. */
@@ -2452,21 +2649,24 @@ export class Simulation {
   }
 
   /** Puts something new into the backpack, or on the ground at the character's feet when it is full. */
-  private give(character: Character, kind: ItemKind, amount: number, make: Make = {}, cause?: Cause): void {
+  private give(character: Character, kind: ItemKind, amount: number, make: Make = {}, cause?: Cause): Item {
     const pack: Container = { in: 'pack', owner: character.id };
     const contents = this.contentsOf(pack);
     const stack = contents.find((item) => hasRoomFor(item, { kind, ...make }, amount));
+    let given = stack;
     if (stack) this.items.grow(stack, amount, this.time, cause);
-    else if (contents.length < MAX_ITEMS) this.items.create(kind, amount, this.spotIn(pack), this.time, make, cause);
-    else this.drop(kind, amount, character.tile, make, cause);
+    else if (contents.length < MAX_ITEMS) given = this.items.create(kind, amount, this.spotIn(pack), this.time, make, cause);
+    else given = this.drop(kind, amount, character.tile, make, cause);
     this.sendLoad(character);
+    return given!;
   }
 
   /** Puts something new on the ground, onto a pile where there is one. */
-  private drop(kind: ItemKind, amount: number, tile: Position, make: Make = {}, cause?: Cause): void {
+  private drop(kind: ItemKind, amount: number, tile: Position, make: Make = {}, cause?: Cause): Item {
     const pile = [...this.items.at(tile)].find((item) => !item.fixed && hasRoomFor(item, { kind, ...make }, amount));
-    if (pile) this.items.grow(pile, amount, this.time, cause);
-    else this.items.create(kind, amount, { in: 'ground', ...tile }, this.time, make, cause);
+    if (!pile) return this.items.create(kind, amount, { in: 'ground', ...tile }, this.time, make, cause);
+    this.items.grow(pile, amount, this.time, cause);
+    return pile;
   }
 
   /** Gold and goods change hands together, or this returns why neither does. */
@@ -3183,7 +3383,9 @@ function hasRoomFor(stack: Item, thing: Pick<ItemView, 'kind' | 'material'>, amo
   return stacksWith(stack, thing) && stack.amount + amount <= MAX_STACK;
 }
 
-function viewItem({ expires: _, wild: ___, corpse, ...view }: Item): ItemView {
+function viewItem({ expires: _, wild: ___, corpse, chart, ...rest }: Item): ItemView {
+  // Where treasure lies, and even in which region, is only for those who look at the map.
+  const view: ItemView = { ...rest, ...(chart && { chart: { size: chart.size, ...(!chart.cross && { of: chart.of }) } }) };
   if (!corpse) return view;
   const { until: __, ...who } = corpse;
   return { ...view, corpse: who };

@@ -1,5 +1,6 @@
 import type { ItemKind } from '../shared/items.ts';
 import type { Material } from '../shared/materials.ts';
+import { TREASURES, type TreasureMap } from '../shared/charts.ts';
 import { CHEST_LOCKS, type ChestLock } from '../shared/locks.ts';
 import { MONSTERS, kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
 import type { Direction, Point, Position } from '../shared/tiles.ts';
@@ -85,6 +86,8 @@ interface SpawnPlace {
   range: Range;
   /** When those that died are replaced, the first first. */
   refills: number[];
+  /** Its monsters guard treasure. They carry nothing, and nothing takes their place. */
+  isGuarded?: true;
 }
 
 /** What monsters need from the world they live in. */
@@ -146,7 +149,8 @@ export class Monsters {
   remap(where: Rect): void {
     const { map } = this.world;
     const changed = new Map<Range, Set<string>>();
-    for (const { usual, hunting } of this.places) {
+    const guarded = [...this.present.values()].map(({ place }) => place).filter(({ isGuarded }) => isGuarded);
+    for (const { usual, hunting } of [...this.places, ...guarded]) {
       for (const range of [usual, hunting]) {
         if (!range || !overlaps(range.area, where)) continue;
         range.tiles = largestPart(map, range.area);
@@ -211,12 +215,37 @@ export class Monsters {
     refills.sort((a, b) => a - b);
   }
 
+  /** Puts guardians around a treasure, who go for whoever dug it up. */
+  guard(kinds: readonly MonsterKind[], { x, y }: Point, digger: Character): Monster[] {
+    const rect = { x: x - 2, y: y - 2, width: 5, height: 5 };
+    const tiles = largestPart(this.world.map, rect).filter((tile) => tile.x !== x || tile.y !== y);
+    return kinds.flatMap((monster) => {
+      const area = { monster, limit: 1, ...rect };
+      const range = { area, tiles, notice: NOTICE_RANGE, leash: LEASH };
+      const place: SpawnPlace = { area, usual: range, hunting: null, range, refills: [], isGuarded: true };
+      const home = this.freeTile(place);
+      if (!home) return [];
+      const guardian = this.add(place, home);
+      // Or all of them would strike before anyone sees them.
+      guardian.busyUntil = guardian.swingAt = this.world.now + 1_000;
+      this.hunt(guardian, digger);
+      return [guardian];
+    });
+  }
+
+  /** Takes one out of the world that is not dead, for good. */
+  dismiss(monster: Monster): void {
+    if (!this.present.delete(monster.id)) return;
+    monster.damage.clear(); // or poison would still work in it
+    this.leave(monster, false);
+  }
+
   /** Whoever did the most damage; of equals, the one who struck first. */
   heirOf({ damage }: Monster): Character {
     return [...damage].reduce((best, one) => (one[1] > best[1] ? one : best))[0];
   }
 
-  private add(place: SpawnPlace, home: Point): void {
+  private add(place: SpawnPlace, home: Point): Monster {
     const { random } = this.world;
     const monster: Monster = {
       id: -++this.lastId, kind: place.area.monster, place, range: place.range, home, tile: { ...home, z: 0 },
@@ -227,6 +256,7 @@ export class Monsters {
     this.refresh(monster);
     this.present.set(monster.id, monster);
     this.arrive(monster);
+    return monster;
   }
 
   private arrive(monster: Monster): void {
@@ -450,6 +480,7 @@ export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
     if (random() < 0.3) loot.push({ kind: 'ingot', amount: between(1, 3) });
     if (random() < 0.3) loot.push({ kind: 'bandage', amount: between(2, 6) });
     if (random() < 0.3) loot.push({ kind: 'arrow', amount: between(3, 10) });
+    if (random() < 0.01) loot.push({ kind: 'fadedmap', amount: 1 });
     return loot;
   }
   if (kind === 'alchemist') {
@@ -457,26 +488,39 @@ export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
     if (random() < 0.3) loot.push({ kind: 'bottle', amount: between(1, 3) });
     if (random() < 0.3) loot.push({ kind: 'nightshade', amount: between(2, 5) });
     if (random() < 0.15) loot.push({ kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 });
+    if (random() < 0.04) loot.push({ kind: 'fadedmap', amount: 1 });
     return loot;
   }
   if (kind === 'lich') {
     return [
       { kind: 'gold', amount: between(100, 200) }, { kind: 'ingot', amount: between(6, 10), material: 'steelstone' },
-      { kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 },
+      { kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 }, { kind: 'ancientmap', amount: 1 },
     ];
   }
   loot.push({ kind: 'gold', amount: between(40, 80) }, { kind: 'ingot', amount: between(3, 8) });
   if (random() < 0.25) loot.push({ kind: 'sword', amount: 1, left: between(30, 90) });
   if (random() < 0.25) loot.push({ kind: 'shield', amount: 1, left: between(30, 90) });
+  if (random() < 0.02) loot.push({ kind: 'ancientmap', amount: 1 });
   return loot;
 }
 
 /** What is in a chest of a dungeon. A lock guards more gold. */
 export function chestLoot(random: () => number, lock?: ChestLock | null): Loot[] {
+  return chestOf(random, 1, lock ? CHEST_LOCKS[lock].gold : [20, 40]);
+}
+
+/** What is in the chest that a map led to. */
+export function treasureLoot(kind: TreasureMap, random: () => number): Loot[] {
+  return chestOf(random, TREASURES[kind].piles, TREASURES[kind].gold);
+}
+
+function chestOf(random: () => number, piles: number, [few, many]: readonly [number, number]): Loot[] {
   const between = (least: number, most: number) => least + Math.floor(random() * (most - least + 1));
-  const [kind, material, least, most] = ([['ingot', 'silver', 6, 10], ['ingot', 'steelstone', 4, 8], ['log', 'yew', 6, 10]] as const)[between(0, 2)]!;
-  const [few, many] = lock ? CHEST_LOCKS[lock].gold : [20, 40];
-  return [{ kind, material, amount: between(least, most) }, { kind: 'gold', amount: between(few, many) }];
+  const materials = Array.from({ length: piles }, (): Loot => {
+    const [kind, material, least, most] = ([['ingot', 'silver', 6, 10], ['ingot', 'steelstone', 4, 8], ['log', 'yew', 6, 10]] as const)[between(0, 2)]!;
+    return { kind, material, amount: between(least, most) };
+  });
+  return [...materials, { kind: 'gold', amount: between(few, many) }];
 }
 
 /** The open tiles of an area that belong together, without pockets that nothing could leave. */

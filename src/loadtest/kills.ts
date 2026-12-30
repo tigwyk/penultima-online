@@ -12,6 +12,7 @@
  * The friend rents a spot in the same house and sells there too, the owner gives notice, offers the spot again and collects the rent. The first agreements end one after the other.
  * Menders write repair contracts on cloth and repair swords with them: contracts, cloth, ingots and swords must always add up.
  * Neglected houses collapse one after the other: each stands with its things fixed, or is gone and all of them lie there, also what its vendor had.
+ * Pairs hunt treasure: every map that is gone must have given its digger one chest, and every sheet of paper is still one or has become a map.
  * Some fighters hunt deer and hungry wolves. Corpses show when each animal died, so the herds can be worked out from them.
  */
 import { fork } from 'node:child_process';
@@ -36,6 +37,7 @@ import type { Point } from '../shared/tiles.ts';
 import { contains, tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
 import { findTown, newKept, newTally } from './life.ts';
+import { SHEETS, equipCamp, planCamps, seekerBody, seekerSkills } from './village.ts';
 import { Players, botName, huntingGrounds, spreadOut } from './run.ts';
 
 const TRADERS = 20;
@@ -53,6 +55,9 @@ const BUILDERS = 20;
 const KEEPERS = 20;
 /** After those, at the anvil, with so much cloth and so many worn swords each. */
 const MENDERS = 10;
+/** After those, in pairs, one who digs and one who opens. */
+const SEEKERS = 20;
+const MAPS = 12;
 const CLOTH = 90;
 const SWORDS = 60;
 const HELMS = 12;
@@ -112,6 +117,7 @@ function standFor(site: Site) {
   const { x, y } = doorstepOf(site);
   return { x, y: y + 2 };
 }
+const camps = planCamps(map, SEEKERS / 2, (tile) => ![...sites, ...homesteads, ...ruins].some((site) => contains(yardOf(site), tile)));
 const homes = [
   ...spreadOut(map, square, 144).filter((home) => isCalm(home)).slice(0, TRADERS / 2).flatMap((home) => [home, home]),
   ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square, town.bank.tile][i % 4]!),
@@ -121,8 +127,11 @@ const homes = [
   ...sites.map(standFor),
   ...homesteads.flatMap(({ x, y }) => [{ x: x + 2, y: y + 2 }, { x: x + 3, y: y + 2 }]),
   ...Array.from({ length: MENDERS }, () => town.smithy.tile),
+  ...camps.flatMap(({ home }) => [home, home]),
 ];
-const PEOPLE = ALL + BUILDERS + KEEPERS + MENDERS;
+/** All but the seekers. */
+const SETTLED = ALL + BUILDERS + KEEPERS + MENDERS;
+const PEOPLE = SETTLED + SEEKERS;
 if (homes.length !== PEOPLE) throw new Error('Too few places without monsters');
 const isGhost = (i: number) => i >= ALL - GHOSTS && i < ALL;
 const isHunter = (i: number) => i >= ALL - GHOSTS - HUNTERS && i < ALL - GHOSTS;
@@ -177,7 +186,9 @@ for (const [i, { x, y }] of homesteads.entries()) {
   add('gold', LEASED, { vendor: KEEPERS / 2 + RUINS + 1 + i });
   for (const n of [1, 2]) add('gold', PURSE, { owner: ALL + BUILDERS + 2 * i + n });
 }
-for (let i = PEOPLE - MENDERS; i < PEOPLE; i++) {
+for (const [i, camp] of camps.entries()) equipCamp(add, camp, SETTLED + 2 * i + 1, SETTLED + 2 * i + 2, MAPS);
+const treasureMaps = items.filter(({ kind }) => kind === 'fadedmap' || kind === 'ancientmap');
+for (let i = SETTLED - MENDERS; i < SETTLED; i++) {
   add('cloth', CLOTH, { owner: i + 1 });
   add('ingot', SWORDS * MENDING.amount, { owner: i + 1 });
   for (let n = 0; n < SWORDS; n++) add('sword', 1, { owner: i + 1, durability: 10 });
@@ -197,6 +208,11 @@ function fighter(i: number) {
   return { template: 'warrior' as const, health: isGhost(i) ? 0 : isHunter(i) ? 60 : 5 + (i % 4) * 20, skills: { ...skills, swordsmanship: 500, archery: 1_000, healing: 1_000 } };
 }
 
+/** Whether a character has it, or left it in its corpse. */
+const heldBy = (who: string) => `(i.owner = ${who} OR i.bag IN (SELECT b.id FROM items b WHERE (b.corpse->>'owner')::int = ${who}))`;
+/** What those at the camps have found is not counted with the rest. */
+const isSeekers = `(coalesce(owner, 0) > ${SETTLED} OR coalesce(bag IN (SELECT b.id FROM items b WHERE (b.corpse->>'owner')::int > ${SETTLED}), false))`;
+
 const database = await createTestDatabase();
 const look = new pg.Client(database.url);
 const problems: string[] = [];
@@ -207,13 +223,14 @@ let fullest = 0;
 let mended = 0;
 let fees = 0;
 let fallen = 0;
+let [opened, read] = [0, 0];
 try {
   const seeding = await ShardDatabase.open(database.url);
   await createSessions(database.url, homes.map((_, i) => botName(i)));
   await seeding.save({
     time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS + PURSE * KEEPERS + TILL * RUINS + LEASED * KEEPERS / 2 }],
     houses: [...ruins.map((site, i) => ({ ...site, id: KEEPERS / 2 + 1 + i, name: 'Ruin', builder: 'Nobody', account: null, open: true, paid: (i + 1) * FALL_EVERY_MS - NEGLECT_MS, vendors: [vendorAt(KEEPERS / 2 + i, site.x + 2, site.y + 3, WEEK_MS)] })), ...homesteads.map((site, i) => ({ ...site, id: i + 1, paid: PAID, name: 'Home', builder: botName(ALL + BUILDERS + 2 * i), account: ALL + BUILDERS + 2 * i + 1, open: true, spots: 1, rent: RENT, friends: [ALL + BUILDERS + 2 * i + 2], vendors: [vendorAt(i, site.x + 3, site.y + 3, feePaid(i)), leaseAt(i, site, ALL + BUILDERS + 2 * i + 2)] }))],
-    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)), ...(i >= PEOPLE - MENDERS && { skills: { ...character(i + 1, '').skills, blacksmithing: 700 } }) })),
+    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)), ...(i >= SETTLED && { ...seekerBody, skills: { ...character(i + 1, '').skills, ...seekerSkills } }), ...(i >= SETTLED - MENDERS && i < SETTLED && { skills: { ...character(i + 1, '').skills, blacksmithing: 700 } }) })),
   });
   await seeding.close();
   await look.connect();
@@ -243,7 +260,7 @@ try {
         restless: false, arrive: false,
         work: (i) => ({
           town, tally,
-          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= PEOPLE - MENDERS ? { mender: true } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= SETTLED ? (i - SETTLED) % 2 ? { seeker: 'opens' as const } : { seeker: 'digs' as const, role: 'warrior' as const, favourite: 'sword' as const } : i >= SETTLED - MENDERS ? { mender: true } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
         }),
       });
       // Long enough, now and then, to get far on the way to the healer.
@@ -267,9 +284,9 @@ try {
     const [totals] = await query<{ bow: number; armour: number; steelstone: number }>(`
       SELECT coalesce(sum(amount) FILTER (WHERE kind = 'bow' AND id <= ${items.length}), 0)::int AS bow,
         coalesce(sum(amount) FILTER (WHERE kind = 'platetunic'), 0)::int AS armour,
-        coalesce(sum(CASE kind WHEN 'rapier' THEN ${PIECES} ELSE amount END) FILTER (WHERE material = 'steelstone'), 0)::int AS steelstone FROM items`);
+        coalesce(sum(CASE kind WHEN 'rapier' THEN ${PIECES} ELSE amount END) FILTER (WHERE material = 'steelstone' AND NOT ${isSeekers}), 0)::int AS steelstone FROM items`);
     check('what must stay the same', totals, { bow: 5_000 + FIGHTERS, armour: TRADERS, steelstone: (BOTS - TRADERS) * RAPIERS * PIECES });
-    const [{ recycled: ingots }] = await query<{ recycled: number }>("SELECT coalesce(sum(amount), 0)::int AS recycled FROM items WHERE kind = 'ingot' AND material = 'steelstone'") as [{ recycled: number }];
+    const [{ recycled: ingots }] = await query<{ recycled: number }>(`SELECT coalesce(sum(amount), 0)::int AS recycled FROM items WHERE kind = 'ingot' AND material = 'steelstone' AND NOT ${isSeekers}`) as [{ recycled: number }];
     recycledSteel = ingots;
     const [dry] = await query<{ count: number }>("SELECT count(*)::int AS count FROM items WHERE kind = 'rapier' AND material = 'steelstone' AND doses IS DISTINCT FROM 3");
     check('rapiers that lost their poison', dry!.count, 0);
@@ -294,11 +311,29 @@ try {
         count(*) FILTER (WHERE kind = 'contract')::int AS contracts, count(*) FILTER (WHERE kind = 'sword')::int AS swords,
         count(*) FILTER (WHERE kind = 'sword' AND maximum = ${ITEM_KINDS.sword.durability - MENDING.loss} AND durability = maximum)::int AS mended,
         count(*) FILTER (WHERE kind = 'sword' AND durability <> 10 AND durability <> maximum OR repairs->>'level' <> '700')::int AS odd
-      FROM items WHERE owner > ${PEOPLE - MENDERS} GROUP BY owner ORDER BY owner`);
+      FROM items WHERE owner > ${SETTLED - MENDERS} AND owner <= ${SETTLED} GROUP BY owner ORDER BY owner`);
     check('menders', repairs, repairs.map(({ mended: done, cloth }) =>
       ({ cloth, ingots: (SWORDS - done) * MENDING.amount, contracts: CLOTH - cloth - done, swords: SWORDS, mended: done, odd: 0 })));
     check('how many menders there are', repairs.length, MENDERS);
     mended = repairs.reduce((sum, { mended: done }) => sum + done, 0);
+    const hunts = await query<{ digger: number; left: number; chests: number; least: number; most: number; piles: number; paper: number }>(`
+      SELECT c.id AS digger, (SELECT count(*) FROM items i WHERE i.id BETWEEN ${treasureMaps[0]!.id} AND ${treasureMaps.at(-1)!.id} AND ${heldBy('c.id')} AND i.kind IN ('fadedmap', 'ancientmap'))::int AS left,
+        count(g.*)::int AS chests, coalesce(min(g.amount), 200)::int AS least, coalesce(max(g.amount), 900)::int AS most,
+        (SELECT coalesce(sum(i.amount), 0) FROM items i WHERE ${heldBy('c.id')} AND i.material IS NOT NULL)::int AS piles,
+        (SELECT coalesce(sum(i.amount), 0) FROM items i WHERE ${heldBy('c.id + 1')} AND i.kind IN ('paper', 'map'))::int AS paper
+      FROM characters c LEFT JOIN gold_log g ON g.who = c.id AND g.reason = 'loot' WHERE c.id > ${SETTLED} AND (c.id - ${SETTLED}) % 2 = 1 GROUP BY c.id ORDER BY c.id`);
+    check('how many dig', hunts.length, SEEKERS / 2);
+    opened = 0;
+    for (const { digger, left, chests, least, most, piles, paper } of hunts) {
+      check(`maps used up by digger ${digger}`, treasureMaps.filter(({ owner }) => owner === digger).length - left, chests);
+      check(`what digger ${digger} found, ${piles} pieces and ${least} to ${most} gold`, least >= 200 && most <= 900 && piles >= 4 * chests && piles <= 30 * chests, true);
+      check(`sheets of the one with digger ${digger}`, paper, SHEETS);
+      opened += chests;
+    }
+    const [charts] = await query<{ blank: number; chests: number; read: number }>(`SELECT count(*) FILTER (WHERE kind = 'map' AND chart IS NULL)::int AS blank, count(*) FILTER (WHERE kind = 'treasurechest')::int AS chests,
+      count(*) FILTER (WHERE kind IN ('fadedmap', 'ancientmap') AND chart IS NOT NULL AND id = ANY('{${treasureMaps.filter(({ chart }) => !chart).map(({ id }) => id).join()}}'))::int AS read FROM items`);
+    check('maps with nothing on them, and chests that should not be saved', [charts!.blank, charts!.chests], [0, 0]);
+    read = charts!.read;
     const [equipped] = await query<{ count: number }>('SELECT count(*)::int AS count FROM items i JOIN characters c ON c.id = i.owner WHERE c.health = 0 AND NOT i.banked');
     const [boxes] = await query<{ most: number; all: number }>(`
       WITH RECURSIVE box AS (SELECT id, owner FROM items WHERE banked UNION ALL SELECT i.id, box.owner FROM items i JOIN box ON i.bag = box.id)
@@ -406,6 +441,8 @@ try {
   console.log(`Killed by the last check of the herds: ${hunted.deer} deer, ${hunted.wolves} wolves`);
   console.log('In houses:', kept, `days of fees paid: ${fees}, and of rent: ${rentDays}`);
   if (kills > 5 && (kept.paid < 20 || [kept.fixed, kept.released, kept.putIn, kept.takenOut, kept.stocked, kept.unstocked, kept.bought, kept.collected].some((count) => count < 100))) problems.push('Too little was done in houses');
+  console.log(`Treasures opened: ${opened}, and maps read: ${read}`);
+  if (kills > 5 && (opened < 5 || read < 5)) problems.push('Too little treasure was found');
   console.log(`Swords repaired by contract: ${mended}`);
   if (kills > 5 && mended < 50) problems.push('Too little was repaired by contract');
   console.log(`Most things in a crate: ${fullest}`);

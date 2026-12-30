@@ -208,7 +208,7 @@ test('less Intelligence leaves less mana', () => {
 });
 
 test('herbs grow in their places, are picked like anything on the ground, and grow back', () => {
-  const place = { herb: 'garlic', limit: 3, x: 128, y: 126, width: 5, height: 5 } as const;
+  const place = { herb: 'garlic', limit: 3, x: 126, y: 126, width: 5, height: 5 } as const;
   const w = world({ people: ['Ann'], items: [], random: Math.random, map: { spawnAreas: [], herbAreas: [place] } });
   const wild = () => [...w.sim['items']['byId'].values()].filter(({ wild }) => wild);
   expect(wild()).toHaveLength(3);

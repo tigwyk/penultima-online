@@ -5,6 +5,7 @@
  */
 import pg from 'pg';
 import { Accounts } from '../server/accounts.ts';
+import { adminRoutes } from '../server/admin.ts';
 import { ChatLog } from '../server/chat-log.ts';
 import { ShardDatabase } from '../server/database.ts';
 import { GROUND_MS, type ItemRecord } from '../server/items.ts';
@@ -100,7 +101,7 @@ const saver = new Saver(simulation, {
 });
 const web = await openWeb({ host: '127.0.0.1', port: 0, publicUrl: 'http://loadtest', folder: null });
 const accounts = new Accounts(process.argv[2]!);
-startServer({
+const game = startServer({
   maxPlayers: Infinity, maxPerAddress: Infinity,
   web, accounts, chatLog: new ChatLog(accounts),
   onTick: ({ durationMs, lateMs, bytesSent }) => {
@@ -115,6 +116,7 @@ startServer({
   },
   simulation,
 });
+web.route = adminRoutes({ web, accounts, simulation, game, onRestart: () => {} });
 
 let startedAt = 0;
 let fellAt: number | null = null;

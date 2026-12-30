@@ -20,6 +20,8 @@ const TOWN_EVERY_MS = 180_000;
 const DIG_MS = 5_500;
 const BANK_ERRANDS = 8;
 const TRADE_MS = 8_000;
+/** With less time left after a notice, a renter stays to the end and pays its rent, which the test with kills must see. */
+const MOVES_OUT_MS = 3_600_000;
 /** Longest wait for an answer that should come after one attempt. */
 const WORK_MS = 3_000;
 const TOOLS = ['pickaxe', 'axe', 'hammer', 'tinkertools', 'saw', 'sewingkit'] as const satisfies Ware[];
@@ -588,7 +590,7 @@ export class Life {
     const till = there.find(({ kind }) => kind === 'gold');
     const own = pick([...this.pack.filter(({ kind }) => kind !== 'gold'), ...(ware ? [ware] : [])]);
     const chance = Math.random();
-    if (rental && rental.ends !== null) { // it moves out, so that the spot is let again
+    if (rental && rental.ends !== null && rental.ends > MOVES_OUT_MS) { // so that the spot is let again
       if (ware) this.send({ type: 'unstock', item: ware.id, amount: ware.amount });
       else if (till) this.send({ type: 'collectGold', id, amount: till.amount });
       else this.send({ type: 'dismiss', id });

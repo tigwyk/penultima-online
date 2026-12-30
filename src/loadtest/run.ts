@@ -75,7 +75,8 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     const { bots } = players;
 
     players.lateMs = [];
-    if (work) Object.assign(work.tally, newTally());
+    // The wolves mostly become hungry while bots still arrive, and may stay so to the end, with no other warning.
+    if (work) Object.assign(work.tally, newTally(), { toldOfHungryWolves: work.tally.toldOfHungryWolves });
     Object.assign(kept, newKept());
     const before = bots.map(({ steps, corrections, heard, returns, misplaced }) =>
       ({ steps, corrections, heard, returns, misplaced }));

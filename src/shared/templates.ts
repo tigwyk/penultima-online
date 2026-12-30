@@ -57,7 +57,7 @@ export const FIRST_STEPS = {
   smith: { what: 'Make or repair a dagger', how: 'Double-click the anvil in the smithy.' },
   tinker: { what: 'Make or repair a tool', how: 'The workshop is across the road from the smithy. Double-click the workbench.' },
   carve: { what: 'Make or repair something of wood', how: 'The workshop is across the road from the smithy. Double-click the workbench.' },
-  sew: { what: 'Sew or repair something, such as a leather cap', how: 'Double-click your sewing kit. Hides come from deer, boars and wolves.' },
+  sew: { what: 'Sew or repair something, such as a leather cap', how: 'Double-click your sewing kit. Hides come from cows, deer, boars and wolves.' },
   weave: { what: 'Weave cloth for bandages', how: 'Sheep graze 20 steps down and left of the square and leave wool. Double-click the loom in the workshop, across the road from the smithy.' },
   bandage: { what: 'Bandage your wounds', how: 'Press H when you are hurt. The shopkeeper sells more bandages.' },
   shop: { what: 'Visit the shop', how: 'It is to the right of the square. Click the shopkeeper, who also teaches every skill up to 30.' },

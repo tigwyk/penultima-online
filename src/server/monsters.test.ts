@@ -244,7 +244,7 @@ test('on the real map a struck animal gets away from someone who walks, and goes
   const TRIES = 25;
   const fromTown = distancesTo(map, map.size, tilesIn(map.spawn).find((tile) => map.isOpen(tile))!);
   const report: Record<string, Record<string, number>> = {};
-  for (const kind of ['chicken', 'sheep', 'deer'] as const) {
+  for (const kind of ['chicken', 'sheep', 'cow', 'deer'] as const) {
     const areas = map.spawnAreas.filter(({ monster }) => monster === kind);
     const gaps: number[] = [];
     let strayed = 0;
@@ -303,8 +303,8 @@ test('animals leave hides, wool or feathers and no gold, and only a bear thick h
     const amounts = loot.map(({ amount }) => amount);
     return [[...new Set(loot.map(({ kind: what, material }) => `${material ?? 'plain'} ${what}`))].join(), Math.min(...amounts), Math.max(...amounts)];
   };
-  expect((['chicken', 'sheep', 'deer', 'boar', 'wolf', 'bear'] as const).map(left)).toEqual([
-    ['plain feather', 4, 8], ['plain wool', 3, 5], ['plain hide', 3, 5], ['plain hide', 3, 5], ['plain hide', 2, 3], ['thick hide', 6, 8],
+  expect((['chicken', 'sheep', 'cow', 'deer', 'boar', 'wolf', 'bear'] as const).map(left)).toEqual([
+    ['plain feather', 4, 8], ['plain wool', 3, 5], ['plain hide', 2, 3], ['plain hide', 3, 5], ['plain hide', 3, 5], ['plain hide', 2, 3], ['thick hide', 6, 8],
   ]);
   expect((['feather', 'wool', 'hide'] as const).map((kind) => offerFor({ kind }))).toEqual([null, 1, 2]);
   // In a real corpse too.

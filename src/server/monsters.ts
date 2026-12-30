@@ -410,6 +410,7 @@ export interface Loot {
 const SPOILS: Partial<Record<MonsterKind, { kind: ItemKind; least: number; most: number; material?: Material }>> = {
   chicken: { kind: 'feather', least: 4, most: 8 },
   sheep: { kind: 'wool', least: 3, most: 5 },
+  cow: { kind: 'hide', least: 2, most: 3 },
   deer: { kind: 'hide', least: 3, most: 5 },
   boar: { kind: 'hide', least: 3, most: 5 },
   wolf: { kind: 'hide', least: 2, most: 3 },

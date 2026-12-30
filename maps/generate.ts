@@ -276,7 +276,7 @@ const GROWTH: Record<Region, { from: number; cover?: string; ground?: string }> 
 /**
  * Skeletons live where a newcomer can find one away from the others, and none near the rock straight up from the square. The one
  * newcomers go to is the largest, and the one in Old Varrow keeps away from the bridge. Knights live in the far crags, the graveyard
- * and beyond the lake. Harmless animals live around the town. Wolves live in the thickest forest and bears at the edge of the world,
+ * and beyond the lake. Harmless animals live around the town, the cows along the road north. Wolves live in the thickest forest and bears at the edge of the world,
  * both out of sight of everything a newcomer is sent to.
  */
 const LAIRS = ([
@@ -285,6 +285,7 @@ const LAIRS = ([
   ['knight', 5, 18, 14, 20, 20], ['knight', 5, 220, 14, 20, 20], ['knight', 5, 222, 186, 20, 20],
   ['chicken', 6, 146, 112, 14, 14], ['chicken', 6, 95, 126, 14, 14],
   ['sheep', 8, 146, 130, 20, 16], ['sheep', 8, 112, 141, 20, 14],
+  ['cow', 5, 124, 95, 18, 12],
   ['boar', 5, 80, 118, 14, 20], ['boar', 5, 144, 150, 18, 18],
   ['deer', 8, 144, 84, 28, 24], ['deer', 8, 166, 148, 24, 19],
   ['wolf', 8, 161, 40, 28, 28], ['wolf', 6, 200, 42, 24, 24], ['wolf', 6, 50, 222, 26, 22],

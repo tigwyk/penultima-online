@@ -130,6 +130,10 @@ _Avoid_: Barter, deal, sale
 What one side of a trade would give. It stays with its owner, locked, until the trade ends.
 _Avoid_: Bid, stake
 
+**Set**:
+A named group of armour pieces of one material that gives its wearer a bonus while all of them are worn.
+_Avoid_: Suit (which is any armour of one kind), collection, outfit
+
 ## Death
 
 **Ghost**:

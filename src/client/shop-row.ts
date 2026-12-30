@@ -1,5 +1,7 @@
 import { gearDetails } from '../shared/combat.ts';
-import { kindOf, type ItemView } from '../shared/items.ts';
+import { kindOf, type ItemView, type Worn } from '../shared/items.ts';
+import { setDetails } from '../shared/sets.ts';
+import { explain } from './explain.ts';
 import { drawItem } from './item-art.ts';
 
 /** One thing to buy or sell. What stacks has a box for how many. */
@@ -15,13 +17,13 @@ export class ShopRow {
   private lot = 1;
   private gold = Infinity;
 
-  constructor(thing: Pick<ItemView, 'kind' | 'material'>, verb: 'Buy' | 'Sell', ground: { setTyping(typing: boolean): void }, onDeal: (amount: number) => void, stacks = kindOf(thing).stacks === true) {
+  constructor(thing: Pick<ItemView, 'kind' | 'material'>, verb: 'Buy' | 'Sell', ground: { setTyping(typing: boolean): void; worn(): Worn }, onDeal: (amount: number) => void, stacks = kindOf(thing).stacks === true) {
     this.verb = verb;
     this.stacks = stacks;
     const { amount, button } = this;
     const text = document.createElement('div');
     text.append(this.title, this.cost);
-    this.element.title = gearDetails(thing) ?? '';
+    explain(this.element, () => [gearDetails(thing), setDetails(thing, ground.worn())]);
     button.type = 'button';
     button.textContent = verb;
     button.addEventListener('click', () => {

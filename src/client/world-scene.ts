@@ -11,6 +11,7 @@ import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage
 import { SHOP_REACH } from '../shared/shop.ts';
 import { SPELL_RANGE, SPELLS, kindOfSpell } from '../shared/spells.ts';
 import { ATTRIBUTES, LESSON_MOST, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
+import { bonusOf, kindOfSet, wornSet } from '../shared/sets.ts';
 import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
@@ -471,7 +472,12 @@ export class WorldScene extends Phaser.Scene {
       case 'worn': {
         const other = this.others.get(message.id);
         if (other) other.worn = message.worn;
-        else if (message.id === this.id) this.worn = message.worn;
+        else if (message.id === this.id) {
+          const [before, after] = [wornSet(this.worn), wornSet(message.worn)];
+          this.worn = message.worn;
+          if (before && before !== after) this.chat.notice(`${kindOfSet(before).name} is no longer complete.`);
+          if (after && before !== after) this.chat.notice(`${kindOfSet(after).name} is complete: ${bonusOf(after)}.`);
+        }
         this.dress(message.id);
         this.inventory.showFigure(message.id);
         break;
@@ -981,6 +987,7 @@ export class WorldScene extends Phaser.Scene {
       },
       setDragging: (dragging) => { this.dragging = dragging; },
       setTyping: (typing) => this.setTyping(typing),
+      worn: () => this.worn,
       notice: (text) => this.chat.notice(text),
     }, (message) => {
       if (message.type === 'move') this.maybeHeavy ||= this.mayOverload(message);

@@ -8,6 +8,7 @@ import { WEAPONS } from '../shared/combat.ts';
 import { canWorkOn } from '../shared/gathering.ts';
 import { kindOf, type ItemKind, type Slot } from '../shared/items.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
+import { kindOfSet } from '../shared/sets.ts';
 import { offerFor } from '../shared/shop.ts';
 import { maxHealth, maxMana, successChance } from '../shared/skills.ts';
 import { HERBS, SPELLS, SPELL_RANGE } from '../shared/spells.ts';
@@ -50,22 +51,25 @@ function stepTo(from: Point, to: Point, taken: Set<number>) {
   return null;
 }
 
-/** A slayer is a warrior with an exceptional silver sword, and a champion one in exceptional steelstone plate too. */
-type Style = 'warrior' | 'slayer' | 'champion' | 'archer' | 'mage';
+/** A slayer is a warrior with an exceptional silver sword, a champion one in exceptional steelstone plate too, and a warden one with Gravewatch in place of half that plate. */
+type Style = 'warrior' | 'slayer' | 'champion' | 'warden' | 'archer' | 'mage';
 const PLATE: ItemKind[] = ['platetunic', 'plateleggings', 'platesleeves', 'platehelm', 'plategloves', 'plategorget'];
 const LEATHER: ItemKind[] = ['leathertunic', 'leatherleggings', 'leathersleeves', 'leathercap', 'leathergloves', 'leathergorget'];
 const FIGHTER = { strength: 90, dexterity: 80, intelligence: 10 };
-const ATTRIBUTES = { warrior: FIGHTER, slayer: FIGHTER, champion: FIGHTER, archer: FIGHTER, mage: { strength: 70, dexterity: 10, intelligence: 100 } };
+const ATTRIBUTES = { warrior: FIGHTER, slayer: FIGHTER, champion: FIGHTER, warden: FIGHTER, archer: FIGHTER, mage: { strength: 70, dexterity: 10, intelligence: 100 } };
 const PICKS = 50;
 const lasting = { durability: 1_000_000, maximum: 1_000_000 };
 
 function gear(style: Style, owner: number): ItemRecord[] {
-  const worn = style === 'mage' ? LEATHER : [...PLATE, ...(style === 'archer' ? ['bow' as const] : ['katana' as const, 'heater' as const])];
+  const set = kindOfSet('gravewatch');
+  const plate = style === 'warden' ? [...set.pieces, ...PLATE.filter((kind) => !set.pieces.some((piece) => kindOf({ kind: piece }).slot === kindOf({ kind }).slot))] : PLATE;
+  const worn = style === 'mage' ? LEATHER : [...plate, ...(style === 'archer' ? ['bow' as const] : ['katana' as const, 'heater' as const])];
   let id = owner * 100;
   return [
     ...worn.map((kind) => item(id++, kind === 'katana' && style !== 'warrior' ? 'sword' : kind, {
       owner, slot: kindOf({ kind }).slot as Slot, ...lasting,
-      ...(kind === 'katana' && style !== 'warrior' && { maker: 'Smith', material: 'silver' }), ...(PLATE.includes(kind) && style === 'champion' && { maker: 'Smith', material: 'steelstone' }),
+      ...(kind === 'katana' && style !== 'warrior' && { maker: 'Smith', material: 'silver' }), ...(PLATE.includes(kind) && (style === 'champion' || style === 'warden') && { maker: 'Smith', material: 'steelstone' }),
+      ...(style === 'warden' && set.pieces.includes(kind) && { maker: 'Smith', material: set.material }),
     })),
     item(id++, 'bandage', { owner, amount: 400 }),
     ...(style === 'archer' ? [item(id++, 'arrow', { owner, amount: 2_000 })] : []),
@@ -280,6 +284,7 @@ const fights: Record<string, { styles: Style[]; kite?: boolean }> = {
   'One warrior': { styles: ['warrior'] },
   'One with a silver sword': { styles: ['slayer'] },
   'One with a silver sword and the best plate': { styles: ['champion'] },
+  'One with a silver sword and Gravewatch': { styles: ['warden'] },
   'Two warriors': { styles: ['warrior', 'warrior'] },
   'Two with silver swords': { styles: ['slayer', 'slayer'] },
   'Three warriors': { styles: ['warrior', 'warrior', 'warrior'] },

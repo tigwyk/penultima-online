@@ -62,7 +62,7 @@ export const SHIELDS: Partial<Record<ItemKind, { least: number; most: number }>>
 export const EXCEPTIONAL = { damage: 0.15, protection: 0.1 };
 
 /** Only exceptional things name their maker. */
-type Made = { kind: ItemKind; maker?: string | null; material?: Material };
+export type Made = { kind: ItemKind; maker?: string | null; material?: Material };
 
 /** What a weapon adds to its damage by being well made and of a good material, and by another skill that helps with it. */
 export function damageBonus({ kind, maker, material }: Made, undead: boolean, skills?: Sheet['skills']): number {

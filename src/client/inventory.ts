@@ -10,6 +10,7 @@ import {
 import { useOf, type Workplace } from '../shared/gathering.ts';
 import { lockDetails } from '../shared/locks.ts';
 import { DOSES, POTIONS, isPotion, potionDetails, takesPoison } from '../shared/potions.ts';
+import { begunSets, progressOf, setDetails, setOf } from '../shared/sets.ts';
 import { SPELLS, herbsOf, isForPeople, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
 import type { Breakable } from '../shared/world-map.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
@@ -226,6 +227,8 @@ export class Inventory {
   private readonly slots: Record<Slot, HTMLElement>;
   private readonly weight = document.createElement('p');
   private readonly protection = document.createElement('p');
+  /** Sets that are complete or begun. */
+  private readonly sets = document.createElement('p');
   private readonly bags = new Map<number, ItemWindow>();
   private readonly items = new Map<number, { item: ItemView; button: HTMLButtonElement }>();
   private readonly listeners = new AbortController();
@@ -302,7 +305,7 @@ export class Inventory {
     // Or the button would keep the keyboard, and Enter would press it again instead of opening the chat.
     panels.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
     if (window.innerWidth <= 600) this.pack.element.hidden = this.worn.element.hidden = true; // they would cover the whole world
-    this.trade = new TradeWindow(this.root, send, signal);
+    this.trade = new TradeWindow(this.root, () => ground.worn(), send, signal);
     this.houses = new HouseWindows(this.root, ground, send, signal);
     this.vendor = new VendorWindow(this.root, ground, () => [...this.items.values()].flatMap(({ item }) => (item.place.in === 'pack' && !this.isOffered(item.id) ? [item] : [])), send, signal);
     this.menu.className = 'menu';
@@ -434,7 +437,7 @@ export class Inventory {
     }
     this.markOffered(item, button);
     button.lastElementChild!.textContent = item.amount > 1 ? item.amount.toLocaleString('en') : '';
-    if (this.described === item.id) this.tip.textContent = tipOf(item);
+    if (this.described === item.id) this.tip.textContent = this.tipOf(item);
     this.showWorn();
     this.showCraft();
     this.showBook();
@@ -761,7 +764,8 @@ export class Inventory {
     this.showFigure(this.ground.ownId());
     const about = document.createElement('div');
     about.style.gridArea = 'about';
-    about.append(name, this.protection, this.weight);
+    this.sets.style.whiteSpace = 'pre-line';
+    about.append(name, this.protection, this.sets, this.weight);
     content.append(this.ownFigure, about);
     return Object.fromEntries(slots) as Record<Slot, HTMLElement>;
   }
@@ -875,7 +879,7 @@ export class Inventory {
     for (const [kind, row] of this.recipes) {
       const thing = { kind, material: this.chosenFor(kind) };
       const { success, exceptional } = craftChances(this.skillsNow[recipeOf(kind).skill], kind, thing.material);
-      row.look(thing);
+      row.look(thing, setDetails(thing, this.wornNow()));
       show(row, thing, needsOf(kind, thing.material), `Success ${percent(success)}${kindOf({ kind }).durability ? `, exceptional ${percent(exceptional)}` : ''}${potionDetails(kind) ? `. ${potionDetails(kind)}` : ''}`);
     }
 
@@ -1145,17 +1149,30 @@ export class Inventory {
     this.shop.element.hidden = true;
   }
 
+  private wornNow(): ItemView[] {
+    return [...this.items.values()].flatMap(({ item }) => (item.place.in === 'worn' ? [item] : []));
+  }
+
+  /** All about an item, with lines of their own for what it does when worn. */
+  private tipOf(item: ItemView): string {
+    const fixed = item.fixed && (kindOf(item).bag ? `Fixed here, ${{ ...FOR_WHOM, owner: 'only for the owner' }[item.fixed]}` : 'Fixed here');
+    const { holds } = kindOf(item);
+    return [itemDetails(item), gearDetails(item), setDetails(item, this.wornNow()), potionDetails(item.kind), lockDetails(item.kind), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
+  }
+
   /** Adds up the armour, and marks the left hand while something in the right one keeps it busy. */
   private showWorn(): void {
-    const worn = [...this.items.values()].filter(({ item }) => item.place.in === 'worn');
-    const all = worn.map(({ item }) => item);
+    const all = this.wornNow();
     const cost = Number(dexterityCost(all).toFixed(1));
     this.protection.textContent = `Protection: ${percentOf(all.reduce((sum, item) => sum + protectionOf(item), 0))}`
       + (cost ? `, Dexterity -${cost}` : '');
-    const held = worn.find(({ item }) => kindOf(item).bothHands);
+    this.sets.textContent = begunSets(all).map((set) => progressOf(set, all)).join('\n');
+    // What they say counts what is worn.
+    for (const { item, button } of this.items.values()) if (setOf(item)) this.markOffered(item, button);
+    const held = all.find((item) => kindOf(item).bothHands);
     this.slots.left.classList.toggle('busy', held !== undefined);
     const shield = all.find(({ kind }) => SHIELDS[kind]);
-    this.slots.left.nextElementSibling!.textContent = SLOTS.left + (held ? ` (holds the ${ITEM_KINDS[held.item.kind].one})`
+    this.slots.left.nextElementSibling!.textContent = SLOTS.left + (held ? ` (holds the ${ITEM_KINDS[held.kind].one})`
       : shield ? ` (blocks ${Math.round(100 * blockChance(shield, this.skillsNow.parrying))}%)` : '');
   }
 
@@ -1203,7 +1220,7 @@ export class Inventory {
   }
 
   private showTip(item: ItemView, { x, y }: Point): void {
-    this.showText(tipOf(item), { x, y });
+    this.showText(this.tipOf(item), { x, y });
     this.described = item.id;
   }
 
@@ -1342,7 +1359,7 @@ export class Inventory {
   private markOffered(item: ItemView, button: HTMLButtonElement): void {
     const offered = this.isOffered(item.id);
     button.classList.toggle('offered', offered);
-    button.ariaLabel = tipOf(item) + (offered ? ', offered in the trade' : '');
+    button.ariaLabel = this.tipOf(item) + (offered ? ', offered in the trade' : '');
   }
 
   private markAll(): void {
@@ -1642,13 +1659,6 @@ function groupOf(kind: ItemKind): string {
   return kind in POTIONS || kind === 'poisonpotion' ? 'Potions' : suit ? SUITS[suit].name : WEAPONS[kind] ? 'Weapons' : slot ? 'Shields' : kind === 'arrow' ? 'Arrows' : ['cloth', 'bandage', 'bag'].includes(kind) ? 'Cloth' : kindOf({ kind }).furniture ? 'Furniture' : 'Tools';
 }
 
-/** All about an item, with lines of their own for what it does when worn. */
-function tipOf(item: ItemView): string {
-  const fixed = item.fixed && (kindOf(item).bag ? `Fixed here, ${{ ...FOR_WHOM, owner: 'only for the owner' }[item.fixed]}` : 'Fixed here');
-  const { holds } = kindOf(item);
-  return [itemDetails(item), gearDetails(item), potionDetails(item.kind), lockDetails(item.kind), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
-}
-
 /** One thing to make or repair, with what it takes. */
 class CraftRow {
   readonly element = document.createElement('li');
@@ -1674,15 +1684,15 @@ class CraftRow {
   }
 
   /** Names and draws it as it would be of another material, and says what that does for it. */
-  look(thing: Pick<ItemView, 'kind' | 'material'>): void {
+  look(thing: Pick<ItemView, 'kind' | 'material'>, set: string | null): void {
     const name = itemLabel({ ...thing, amount: isCraftable(thing.kind) ? makesOf(thing.kind) : 1 });
+    const effect = [effectOf(thing), set].filter(Boolean).join('. ') || 'no better than a plain one';
+    this.effect.textContent = effect[0]!.toUpperCase() + effect.slice(1);
     if (name === this.title.textContent) return;
     this.title.textContent = name;
     this.button.ariaLabel = `${this.verb} ${name}`;
     this.effect.hidden = !thing.material;
-    const effect = effectOf(thing) ?? 'no better than a plain one';
     this.element.title = gearDetails(thing) ?? '';
-    this.effect.textContent = effect[0]!.toUpperCase() + effect.slice(1);
     this.element.firstElementChild!.replaceWith(drawItem(thing));
   }
 

@@ -1,4 +1,5 @@
 import type { SuitKind } from './armour.ts';
+import { DRAWN, type Cover } from './charts.ts';
 import type { Looks } from './looks.ts';
 import { propertiesOf, type Material } from './materials.ts';
 import { SKILLS, type Skill } from './skills.ts';
@@ -49,6 +50,11 @@ export const ITEM_KINDS = {
   mortar: { one: 'mortar and pestle', many: 'mortars and pestles', weight: 300, durability: 150 },
   lockpick: { one: 'lockpick', many: 'lockpicks', weight: 10, stacks: true },
   practicelock: { one: 'practice lock', many: 'practice locks', weight: 100, durability: 150 },
+  pen: { one: 'pen', many: 'pens', weight: 10, durability: 150 },
+  paper: { one: 'sheet of paper', many: 'sheets of paper', weight: 1, stacks: true },
+  map: { one: 'map', many: 'maps', weight: 10 },
+  fadedmap: { one: 'faded map', many: 'faded maps', weight: 10 },
+  ancientmap: { one: 'ancient map', many: 'ancient maps', weight: 10 },
   ingot: { one: 'iron ingot', many: 'iron ingots', weight: 100, stacks: true },
   arrow: { one: 'arrow', many: 'arrows', weight: 10, stacks: true },
   hide: { one: 'hide', many: 'hides', weight: 100, stacks: true },
@@ -112,6 +118,7 @@ export const ITEM_KINDS = {
   chair: { one: 'chair', many: 'chairs', weight: 1200, furniture: 'Misc B27' },
   table: { one: 'table', many: 'tables', weight: 2000, furniture: 'Misc B28' },
   chest: { one: 'chest', many: 'chests', weight: 4000, bag: true, holds: 80, furniture: 'Chest A1' },
+  treasurechest: { one: 'locked chest', many: 'locked chests', weight: 0, fixed: true, furniture: 'Chest A1' },
   corpse: { one: 'corpse', many: 'corpses', weight: 0, bag: true, fixed: true },
 } as const satisfies Record<string, KindOfItem>;
 export type ItemKind = keyof typeof ITEM_KINDS;
@@ -207,6 +214,8 @@ export interface ItemView {
   repairs?: Repairs;
   /** How many hits the poison on a blade still lasts for. Missing when there is none. */
   doses?: number;
+  /** Only for maps, and missing on one that nobody has read yet. The rest is only for whoever carries it and looks. */
+  chart?: Cover;
 }
 
 /** Where a player wants an item. A container without a spot means wherever there is room in it. */
@@ -250,7 +259,9 @@ export function effectOf({ kind, material }: Pick<ItemView, 'kind' | 'material'>
   ].filter(Boolean).join(', ') || null;
 }
 
-export function itemLabel({ kind, amount, maker, material, repairs }: Pick<ItemView, 'kind' | 'amount' | 'maker' | 'material' | 'repairs'>): string {
+export function itemLabel({ kind, amount, maker, material, repairs, chart }: Pick<ItemView, 'kind' | 'amount' | 'maker' | 'material' | 'repairs' | 'chart'>): string {
+  if (chart?.of) return `${Object.values(DRAWN).find(({ size }) => size === chart.size)!.name} of ${chart.of}`;
+  if (chart) return `${ITEM_KINDS[kind].one}, read`;
   if (repairs) return `repair contract for ${SKILLS[repairs.skill].name} ${(repairs.level / 10).toFixed(1)}, by ${maker}`;
   const one = nameOf({ kind, material });
   const many = madeOf(ITEM_KINDS[kind].many, material);

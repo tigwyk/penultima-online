@@ -1,3 +1,4 @@
+import { isDrawnSize, type Chart, type DrawnSize } from './charts.ts';
 import { CRAFTS, RECIPES, choicesFor, type Craftable, type Craft } from './crafting.ts';
 import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MAX_PRICE, MAX_RENT, MOST_WEEKS, NEGLECT_MS, VENDORS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle, type Sale } from './houses.ts';
 import { parseLooks, type Looks } from './looks.ts';
@@ -80,6 +81,10 @@ export type ClientMessage =
   | { type: 'envenom'; id: number; weapon: number }
   /** Tries lockpicks, again and again, on a practice lock in the backpack or on the locked chest at a tile. */
   | ({ type: 'pick'; id: number } & ({ lock: number } | Point))
+  /** Draws a map of where the sender stands, with a pen, on paper or over a map drawn before. */
+  | { type: 'draw'; id: number; on: number; size: DrawnSize }
+  /** Looks at a map the sender carries, or tries to read it if nobody has yet. */
+  | { type: 'look'; id: number }
   /** Whether a ghost lets the one who asked bring it back. */
   | { type: 'answer'; yes: boolean }
   /** Asks the healer for life. */
@@ -146,7 +151,8 @@ export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crow
 /** Why work did not begin or did not go on. */
 export type Hindrance = 'tool' | 'needed' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'
   | 'unrepairable' | 'spent' | 'whole' | 'unrecyclable' | 'takeoff' | 'locked' | 'craft' | 'beyond' | 'nolock'
-  | 'emptied' | 'hunted' | 'tooHard' | 'hurt';
+  | 'emptied' | 'hunted' | 'tooHard' | 'hurt'
+  | 'paper' | 'sheet' | 'underground' | 'unreadable' | 'dugUp' | 'opened' | 'digger' | 'mapless';
 
 /** One side of a trade. */
 export interface TradeSide {
@@ -170,7 +176,7 @@ export type ServerMessage =
   | { type: 'houses'; houses: HouseView[] }
   | { type: 'houseGone'; id: number; collapsed?: true }
   /** The receiver opened a chest, and has all this now or at its feet. */
-  | { type: 'chest'; contents: Pick<ItemView, 'kind' | 'amount' | 'material'>[] }
+  | { type: 'chest'; contents: Pick<ItemView, 'kind' | 'amount' | 'material'>[]; to?: string }
   /** The receiver was in a house where it may no longer be, and now stands before the door. */
   | { type: 'putOut' }
   /** Monsters have negative ids, so they never equal those of characters. */
@@ -255,6 +261,12 @@ export type ServerMessage =
   | { type: 'recycled'; kind: ItemKind; material?: Material }
   /** How the receiver's attempt at a lock ended. `left` is how many lockpicks remain, if one broke. */
   | { type: 'picked'; success: boolean; left?: number }
+  /** How the receiver's attempt to draw or read a map ended. */
+  | { type: 'charted'; how: 'drawn' | 'read'; success: boolean }
+  /** What is on a map that the receiver carries and looks at. */
+  | { type: 'chart'; id: number; kind: ItemKind; chart: Chart }
+  /** What the receiver dug up, or that nobody opened it in time. */
+  | { type: 'dug'; result: 'chest' | 'nothing' | 'gone' }
   /** An item of the receiver is nearly worn out, or was destroyed. */
   | { type: 'wear'; kind: ItemKind; broken: boolean }
   /** The receiver bought or sold this for so much gold in all. */
@@ -464,6 +476,11 @@ export function parseClientMessage(text: string): ClientMessage | null {
     if (!isWhole(id, 1, MAX_ID)) return null;
     if (lock === undefined) return isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID) ? { type: 'pick', id, x, y } : null;
     return isWhole(lock, 1, MAX_ID) ? { type: 'pick', id, lock } : null;
+  }
+  if (message.type === 'look') return isWhole(message.id, 1, MAX_ID) ? { type: 'look', id: message.id } : null;
+  if (message.type === 'draw') {
+    const { id, on, size } = message;
+    return isWhole(id, 1, MAX_ID) && isWhole(on, 1, MAX_ID) && isDrawnSize(size) ? { type: 'draw', id, on, size } : null;
   }
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
   if (message.type === 'healer' || message.type === 'forester') return { type: message.type };

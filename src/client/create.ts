@@ -39,6 +39,7 @@ const SKILL_USES: Record<Skill, string> = {
   tailoring: 'Make cloth, bandages, bags and leather armour.',
   alchemy: 'Brew potions from herbs.',
   lockpicking: 'Open the locked chests in the crypt.',
+  cartography: 'Draw maps, and read those that lead to treasure.',
 };
 
 /** What the choices are called on the screen. A colour is shown, and called by its own name. */

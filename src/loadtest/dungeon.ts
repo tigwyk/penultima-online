@@ -1,9 +1,12 @@
 /**
- * Usage: node src/loadtest/dungeon.ts
+ * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only]
  * How grown characters fare in the crypt on the real map: how often one, two or three of them beat the lich, and
- * what a group of three brings home in an hour, or until all of them die, beside what a miner does. Played by simple bots without a network, so hours take seconds.
+ * what a group of three brings home in an hour, or until all of them die, beside what a miner does.
+ * Also what hunting treasure yields to those who have enough maps, and how many maps a hunter of knights finds. Played by simple bots without a network, so hours take seconds.
  */
+import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { DIG_MS, TREASURE_MAP_SIZE, type TreasureMap } from '../shared/charts.ts';
 import { WEAPONS } from '../shared/combat.ts';
 import { canWorkOn } from '../shared/gathering.ts';
 import { kindOf, type ItemKind, type Slot } from '../shared/items.ts';
@@ -20,6 +23,7 @@ import type { ItemRecord } from '../server/items.ts';
 import { AREA_SIZE } from '../server/resources.ts';
 import type { Outgoing } from '../server/simulation.ts';
 import { fightWorld, item } from '../server/test-fights.ts';
+import { TreasureLand } from '../server/treasure-land.ts';
 
 const map = await loadMap();
 const sight = sightOf(map);
@@ -35,9 +39,19 @@ const exits = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).map((ti
     return [direction, keyOf(map.stairsAt(next) ?? next)] as const;
   }) : []));
 
+/** How many steps each tile is from places far away that someone went to. */
+const ways = new Map<number, Int32Array>();
+
 /** The first step of a shortest way, around whoever stands on it, or null. */
 function stepTo(from: Point, to: Point, taken: Set<number>) {
   const end = keyOf(to);
+  if (distance(from, to) > 14) {
+    // Looking all over the map at every step would take minutes.
+    if (!ways.has(end)) ways.set(end, stepsFrom(to));
+    const steps = ways.get(end)!;
+    const free = exits[keyOf(from)]!.filter(([, next]) => !taken.has(next) && steps[next]! >= 0);
+    return free.length ? free.reduce((a, b) => (steps[b[1]]! < steps[a[1]]! ? b : a))[0] : null;
+  }
   const first = new Map<number, number>();
   const queue = [keyOf(from)];
   for (let i = 0; i < queue.length; i++) {
@@ -57,7 +71,7 @@ const PLATE: ItemKind[] = ['platetunic', 'plateleggings', 'platesleeves', 'plate
 const LEATHER: ItemKind[] = ['leathertunic', 'leatherleggings', 'leathersleeves', 'leathercap', 'leathergloves', 'leathergorget'];
 const FIGHTER = { strength: 90, dexterity: 80, intelligence: 10 };
 const ATTRIBUTES = { warrior: FIGHTER, slayer: FIGHTER, champion: FIGHTER, warden: FIGHTER, archer: FIGHTER, mage: { strength: 70, dexterity: 10, intelligence: 100 } };
-const PICKS = 50;
+const PICKS = 50, PICKAXE = 51, MAPS = 52, MOST_MAPS = 40;
 const lasting = { durability: 1_000_000, maximum: 1_000_000 };
 
 function gear(style: Style, owner: number): ItemRecord[] {
@@ -78,7 +92,7 @@ function gear(style: Style, owner: number): ItemRecord[] {
 }
 
 /** Plays until the time is over, or until `done` says so. */
-function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite = false, locksmith = false, done = () => false }: {
+function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite = false, locksmith = false, treasure, done = () => false }: {
   start: Point[]; areas?: readonly SpawnArea[]; ms: number;
   /** Where to look for more, one after the other. Without it they only fight what they see. */
   route?: Point[];
@@ -86,13 +100,18 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
   kite?: boolean;
   /** Whether the first of them has 80 Lockpicking and all the lockpicks it needs. */
   locksmith?: boolean;
+  /** What maps the first of them has, as many as it can use, each read already. */
+  treasure?: TreasureMap;
   done?: (state: { killed: Partial<Record<MonsterKind, number>>; alive: number }) => boolean;
 }) {
   const ground: typeof map = Object.create(map, { spawnAreas: { value: areas } });
   const names = styles.map((_, i) => `Hero ${'abc'[i]}`);
   const skills = { swordsmanship: 900, archery: 900, magery: 900, meditation: 900, tactics: 900, parrying: 900, healing: 900 };
+  const { spots } = TreasureLand.of(map);
+  const crosses = treasure ? Array.from({ length: MOST_MAPS }, () => spots[Math.floor(Math.random() * spots.length)]!) : [];
+  let [chestId, workingUntil] = [0, 0];
   const w = fightWorld({
-    people: names, ground, items: [...styles.flatMap((style, i) => gear(style, i + 1)), ...(locksmith ? [item(PICKS, 'lockpick', { owner: 1, amount: 500 })] : [])],
+    people: names, ground, items: [...(treasure ? [item(PICKAXE, 'pickaxe', { owner: 1, ...lasting }), ...crosses.map((cross, i) => item(MAPS + i, treasure, { owner: 1, chart: { x: 0, y: 0, size: TREASURE_MAP_SIZE, of: '', cross } }))] : []), ...styles.flatMap((style, i) => gear(style, i + 1)), ...(locksmith ? [item(PICKS, 'lockpick', { owner: 1, amount: 500 })] : [])],
     change: (all) => all.forEach((one, i) => {
       const attributes = ATTRIBUTES[styles[i]!];
       Object.assign(one, start[i], { attributes, skills: { ...one.skills, ...skills, ...(locksmith && i === 0 && { lockpicking: 800 }) }, health: maxHealth(attributes), mana: maxMana(attributes) });
@@ -115,6 +134,8 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
         killed[kind] = (killed[kind] ?? 0) + 1;
         foes.delete(message.id);
       }
+      if (message.type === 'items' && to === 1) chestId = message.items.find(({ kind }) => kind === 'treasurechest')?.id ?? chestId;
+      if (message.type === 'chest' || (message.type === 'dug' && message.result === 'gone')) chestId = 0;
       if (message.type === 'chest') {
         loot.chests = (loot.chests ?? 0) + 1;
         loot.chestGold = (loot.chestGold ?? 0) + message.contents.find(({ kind }) => kind === 'gold')!.amount;
@@ -126,6 +147,7 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
       if (message.type === 'casting' && message.id === to) hero.casting = true;
       if ((message.type === 'spell' || message.type === 'castingEnded') && message.id === to) hero.casting = false;
       if (message.type === 'correct') hero.epoch = message.epoch;
+      if (message.type === 'ghost' && message.id === to) hero.busy = false;
       if (message.type === 'ghost' && message.ghost && message.id === to) deaths++;
       if (message.type === 'broken') gone.push(...message.tiles.map(keyOf));
       if (message.type === 'breaks') gone.push(keyOf(message));
@@ -151,7 +173,8 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
       if (one.health === 0) {
         // Whoever is left brings it back, or else it goes to the healer.
         const friend = people.find((other) => other !== one && other.health > 0);
-        if (friend && distance(friend, one) < 25) { w.do(id, { type: 'answer', yes: true }); if (distance(friend, one) > 1) walk(friend); }
+        if (treasure && canReach(map, one, map.healer!, 2)) w.do(id, { type: 'healer' });
+        else if (friend && distance(friend, one) < 25) { w.do(id, { type: 'answer', yes: true }); if (distance(friend, one) > 1) walk(friend); }
         else if (map.healer && canReach(map, one, map.healer, 2)) w.do(id, { type: 'healer' });
         else if (route) walk(map.healer!);
         continue;
@@ -166,9 +189,11 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
       if (!hero.busy && ghost >= 0 && !near) { w.do(id, { type: 'bandage', id: ghost + 1 }); continue; }
       if (!hero.busy && one.health < most * (near ? 0.75 : 0.9)) w.do(id, { type: 'bandage', id });
       if (!near && one.health < most * 0.8) continue;
+      const fallen = treasure && !near && people.find((other) => other.health === 0 && distance(one, other) < 25);
+      if (fallen) { if (distance(one, fallen) > 1) walk(fallen); continue; }
       const undressed = !near && store.find((thing) => thing.owner === id && !thing.slot && own.has(thing.id) && kindOf(thing).slot);
       if (undressed) { w.sim.move(id, undressed.id, 1, { in: 'worn' }); continue; }
-      const corpse = !near && w.corpses().filter(({ corpse: who, id: bag }) => (who!.of !== 'person' || who!.owner === id) && store.some((thing) => thing.bag === bag) && distance(one, store.find((thing) => thing.id === bag)!) < 20)
+      const corpse = !near && w.corpses().filter(({ corpse: who, id: bag }) => (who!.of !== 'person' || who!.owner === id) && store.some((thing) => thing.bag === bag) && ((treasure && who!.of === 'person') || distance(one, store.find((thing) => thing.id === bag)!) < 20))
         .sort((a, b) => distance(one, a) - distance(one, b))[0];
       const chest = !near && chests.find((tile) => (!map.lockAt(tile) || (locksmith && i === 0)) && !gone.includes(keyOf(tile)) && distance(one, tile) < 13);
       if (near) {
@@ -191,6 +216,16 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
       } else if (chest) {
         if (distance(one, chest) > 1) walk(tilesIn({ x: chest.x - 1, y: chest.y - 1, width: 3, height: 3 }).find((tile) => map.isOpen(tile))!);
         else w.do(id, map.lockAt(chest) ? { type: 'pick', id: PICKS, x: chest.x, y: chest.y } : { type: 'smash', ...chest });
+      } else if (treasure && i === 0 && crosses.some((_, n) => w.known.get(MAPS + n)?.owner === 1)) {
+        const cross = crosses.find((_, n) => w.known.get(MAPS + n)?.owner === 1)!;
+        if (w.now < workingUntil) continue;
+        if (distance(one, cross) > 1) {
+          if (people.every((other, n) => distance(one, other) < 12 && other.health >= maxHealth(ATTRIBUTES[styles[n]!]) * 0.85)) walk(cross);
+        } else if (chestId) w.do(id, { type: 'pick', id: PICKS, lock: chestId });
+        else {
+          w.sim.use(id, PICKAXE, cross);
+          workingUntil = w.now + DIG_MS + 400;
+        }
       } else if (route && (i === 0 || distance(one, people[0]!) > 4 || people[0]!.health === 0)) {
         const to = i === 0 || people[0]!.health === 0 ? route[hero.leg % route.length]! : people[0]!;
         // The first waits until the others are there and all are well.
@@ -295,6 +330,14 @@ const fights: Record<string, { styles: Style[]; kite?: boolean }> = {
   'One mage who keeps away': { styles: ['mage'], kite: true },
 };
 const miners: Record<string, boolean> = { 'Miner with 80 Mining, digs everything': false, 'Miner with 80 Mining, seeks steelstone': true };
+const hunts: Record<string, { styles: Style[]; treasure?: TreasureMap }> = {
+  'Three warriors with faded maps': { styles: ['warrior', 'warrior', 'warrior'], treasure: 'fadedmap' },
+  'Three warriors with ancient maps': { styles: ['warrior', 'warrior', 'warrior'], treasure: 'ancientmap' },
+  'Warrior, archer and mage with ancient maps': { styles: ['warrior', 'archer', 'mage'], treasure: 'ancientmap' },
+  'One warrior with faded maps': { styles: ['warrior'], treasure: 'fadedmap' },
+  'One warrior among knights': { styles: ['warrior'] },
+  'Three warriors among knights': { styles: ['warrior', 'warrior', 'warrior'] },
+};
 const FIGHTS = 600, HOURS = 6, SHIFTS = 12;
 const center = ({ x, y, width, height }: SpawnArea): Point => tilesIn({ x: x + 3, y: y + 3, width: width - 6, height: height - 6 }).find((tile) => map.isOpen(tile))!;
 const door = { x: lichRoom.x - 3, y: lichRoom.y + 5 };
@@ -307,6 +350,29 @@ if (isMainThread) {
   const report: Record<string, object> = {};
   const income: Record<string, object> = {};
   const mined: Record<string, object> = {};
+  const hunted: Record<string, object> = {};
+  const onlyHunts = process.argv[2] === 'treasure';
+  // One hour each, and not all at once, or the computer could do nothing else.
+  const waiting = Object.entries(hunts).flatMap(([name, { treasure }]) => Array.from({ length: treasure ? HOURS : 2 * HOURS }, () => name));
+  const done: Record<string, ReturnType<typeof play>[]> = {};
+  await Promise.all(Array.from({ length: Math.ceil(availableParallelism() / 2) }, async () => {
+    for (let name = waiting.shift(); name; name = waiting.shift()) (done[name] ??= []).push(...await run(name));
+  }));
+  for (const name of Object.keys(hunts)) {
+    const all = done[name]!;
+    const hours = all.reduce((sum, { ms }) => sum + ms / HOUR, 0);
+    const total = (what: string) => all.reduce((sum, { loot }) => sum + (loot[what] ?? 0), 0);
+    const chests = total('chests');
+    const each = (what: string) => Number((total(what) / hours).toFixed(1));
+    hunted[name] = {
+      hours, chests: each('chests'), 'minutes a chest': Number((hours * 60 / chests).toFixed(1)), 'gold a chest': Math.round(total('chestGold') / chests), 'gold in all': Math.round(each('gold')), 'with sales': Math.round(each('value')),
+      steelstone: each('steelstone ingot'), silver: each('silver ingot'), yew: each('yew log'), knights: Number((all.reduce((sum, { killed }) => sum + (killed.knight ?? 0), 0) / hours).toFixed(1)),
+      'faded maps': each('fadedmap'), 'ancient maps': each('ancientmap'), deaths: Number((all.reduce((sum, { deaths }) => sum + deaths, 0) / hours).toFixed(1)),
+    };
+  }
+  console.log('In an hour, for all of them together:');
+  console.table(Object.fromEntries(Object.keys(hunts).map((name) => [name, hunted[name]])));
+  if (onlyHunts) process.exit();
   await Promise.all([
     ...Object.keys(fights).map(async (name) => {
       const all = await run(name);
@@ -333,7 +399,10 @@ if (isMainThread) {
   const fight = fights[workerData];
   const crypt = map.spawnAreas.filter(({ x }) => x >= entrance.x - 2);
   const last = map.spawnAreas.filter(({ x, y }) => x === lichRoom.x && y === lichRoom.y);
-  parentPort!.postMessage(workerData in miners ? [mine(miners[workerData]!)] : fight
+  const search = hunts[workerData];
+  const knights = map.spawnAreas.filter(({ monster, x }) => monster === 'knight' && x < entrance.x - 2);
+  const square = tilesIn(map.spawn).filter((tile) => map.isOpen(tile));
+  parentPort!.postMessage(search ? [play(search.styles, { start: square, ms: HOUR, locksmith: true, treasure: search.treasure, route: knights.map(center) })] : workerData in miners ? [mine(miners[workerData]!)] : fight
     ? Array.from({ length: FIGHTS }, () => play(fight.styles, {
       start: fight.styles.map((_, i) => ({ x: door.x - i, y: door.y + i % 2 })), areas: last, ms: HOUR / 6, kite: fight.kite,
       done: ({ killed, alive }) => Boolean(killed.lich) || alive === 0, route: [center(lichRoom)],

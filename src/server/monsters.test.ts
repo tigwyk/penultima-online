@@ -349,7 +349,7 @@ test('loot is what was agreed', () => {
     const gold = sum(kind).filter((loot) => loot.kind === 'gold').map(({ amount }) => amount);
     expect([Math.min(...gold), Math.max(...gold)]).toEqual([least, most]);
   }
-  expect(new Set(sum('knight').map(({ kind }) => kind))).toEqual(new Set(['gold', 'ingot', 'sword', 'shield']));
+  expect(new Set(sum('knight').map(({ kind }) => kind))).toEqual(new Set(['gold', 'ingot', 'sword', 'shield', 'ancientmap']));
 });
 
 const PLATE = { platetunic: 'chest', plateleggings: 'legs', platesleeves: 'arms', platehelm: 'head', plategloves: 'hands', plategorget: 'neck' } as const;

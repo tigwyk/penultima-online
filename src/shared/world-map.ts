@@ -78,6 +78,8 @@ export interface SpawnArea extends Rect {
 
 /** The part of the map that the simulation needs. */
 export interface Ground extends Terrain {
+  /** Tiles along each side. */
+  readonly size: number;
   /** Where new characters appear. */
   readonly spawn: Rect;
   /** Where the shopkeeper stands, if there is one. */
@@ -89,6 +91,8 @@ export interface Ground extends Terrain {
   readonly herbAreas: readonly HerbArea[];
   /** Those of the map itself. */
   readonly buildings: readonly Rect[];
+  /** Where several overlap, the last one counts. */
+  readonly regions: readonly (Rect & { name: string })[];
   isGrass(tile: Point): boolean;
   buildingAt(tile: Point): { name: string } | null;
   /** What can be worked on at a tile. */
@@ -126,6 +130,7 @@ export class WorldMap implements Ground {
   readonly spawnAreas: readonly SpawnArea[];
   readonly herbAreas: readonly HerbArea[];
   readonly buildings: readonly Area[];
+  readonly regions: readonly Area[];
   readonly areas: readonly Area[];
   readonly layers: readonly Layer[];
   readonly tiles: ReadonlyMap<number, Tile>;
@@ -190,6 +195,7 @@ export class WorldMap implements Ground {
     this.layers = layers;
     this.areas = areas;
     this.buildings = areas.filter(({ kind }) => kind === 'building');
+    this.regions = areas.filter(({ kind }) => kind === 'region');
     for (const town of areas.filter(({ kind }) => kind === 'town')) {
       for (const { x, y } of tilesIn(town)) this.breakables.delete(y * this.size + x);
     }
@@ -273,7 +279,7 @@ export class WorldMap implements Ground {
   /** The region around a tile, or null close to its border, so that pacing along one does not change it all the time. */
   regionAt({ x, y }: Point): string | null {
     const [one, other] = [-REGION_BORDER, REGION_BORDER].map((off) =>
-      this.areas.findLast((area) => area.kind === 'region' && contains(area, { x: x + off, y: y + off }))?.name);
+      this.regions.findLast((region) => contains(region, { x: x + off, y: y + off }))?.name);
     return one !== undefined && one === other ? one : null;
   }
 

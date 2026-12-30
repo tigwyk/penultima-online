@@ -254,6 +254,14 @@ const HINDRANCES: Record<Hindrance, string> = {
   hunted: 'Something is after you. Shake it off or kill it before you open that.',
   tooHard: 'That lock is beyond you. Practise Lockpicking first.',
   hurt: 'You were hit and let go of the lock.',
+  paper: 'You have no more paper. The shopkeeper sells it.',
+  sheet: 'You can only draw on paper or over a map that someone drew.',
+  underground: 'You see too little of the land from here to draw a map.',
+  unreadable: 'You cannot make sense of this map yet. Practise Cartography by drawing maps first.',
+  dugUp: 'What this map leads to is out of the ground already.',
+  opened: 'That chest is not there any more.',
+  digger: 'Whoever dug this chest up must be alive and near it.',
+  mapless: 'Whoever dug this chest up must have the map with them, and not in a trade.',
 };
 const TRADE_ENDS: Record<TradeEnd, string> = {
   done: 'The trade is done.',
@@ -519,7 +527,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       }
       case 'chest':
-        this.chat.notice(`In the chest: ${message.contents.map(itemLabel).join(' and ')}.`);
+        this.chat.notice(`In the chest: ${message.contents.map(itemLabel).join(' and ')}.${message.to ? ` It is for ${message.to}, who dug it up.` : ''}`);
         break;
       case 'mends':
         this.mapView.setBroken(message, false);
@@ -675,6 +683,21 @@ export class WorldScene extends Phaser.Scene {
           this.chat.notice('The lock clicks open, and you close it again.');
           this.inventory.firstSteps.did('pick');
         } else if (message.left !== undefined) this.chat.notice(`Your lockpick breaks. You have ${message.left || 'none'} left.`);
+        break;
+      case 'charted':
+        this.chat.notice(message.how === 'drawn' ? message.success ? 'You finish the map.' : 'You make a mess of it and throw it away.'
+          : message.success ? 'Now you see where it leads.' : 'You cannot make it out yet.');
+        if (message.how === 'drawn' && message.success) this.inventory.firstSteps.did('draw');
+        break;
+      case 'chart':
+        this.inventory.showChart(message);
+        break;
+      case 'dug':
+        this.chat.notice({
+          chest: 'You dig up a chest, and its guardians come for you! What is in it is yours once someone picks the lock.',
+          nothing: 'You find nothing here.',
+          gone: 'The chest you dug up sinks back into the ground. Your map still leads to it.',
+        }[message.result]);
         break;
       case 'wear': {
         const { one } = ITEM_KINDS[message.kind];
@@ -898,6 +921,7 @@ export class WorldScene extends Phaser.Scene {
           .sort((a, b) => away(a) - away(b)).map(({ item }) => item);
       },
       ownTile: () => this.walker.tile,
+      map: this.map.map,
       isInOwnHouse: (thing) => {
         const at = 'place' in thing ? thing.place : this.others.get(thing.id)?.mover.tile;
         return at !== undefined && 'y' in at && this.map.houseAt(at)?.yours === true;

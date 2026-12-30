@@ -288,6 +288,7 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
     this.map = map;
   }
 
+  get size() { return this.map.size; }
   get spawn() { return this.map.spawn; }
   get shopkeeper() { return this.map.shopkeeper; }
   get healer() { return this.map.healer; }
@@ -296,6 +297,7 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
   get spawnAreas() { return this.map.spawnAreas; }
   get herbAreas() { return this.map.herbAreas; }
   get buildings() { return this.map.buildings; }
+  get regions() { return this.map.regions; }
 
   isOpen(tile: Point): boolean {
     return this.map.isOpen(tile);

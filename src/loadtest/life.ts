@@ -1,9 +1,11 @@
 import { pieceOf } from '../shared/armour.ts';
 import { RECIPES, choicesFor, isCraftable, meeting, needsOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need } from '../shared/crafting.ts';
+import { DIG_MS as UNEARTH_MS, DRAW_MS, isTreasureMap } from '../shared/charts.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { ACCESS, BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
 import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
 import { kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
+import { CHEST_PICK_MS } from '../shared/locks.ts';
 import { DOSES, DRINK_MS, POTIONS, isPotion, takesPoison, type Potion } from '../shared/potions.ts';
 import { DEEDS, areaOf, type HouseView, type Site, type VendorView } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
@@ -39,7 +41,7 @@ export const MELEE = ARMS.filter((kind) => WEAPONS[kind]!.range === 1);
 export const RANGED = ARMS.filter((kind) => !MELEE.includes(kind));
 /** How far a fighter goes for a monster or a corpse. */
 const HUNT_RANGE = 10;
-const CRAFTS = ['dagger', 'mace', 'sword', 'waraxe', 'warhammer', 'rapier', 'katana', 'spear', 'buckler', 'shield', 'heater', 'ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic', 'chaincoif', 'chainleggings', 'chaintunic', 'tinkertools', 'sewingkit', 'saw', 'lockpick', 'practicelock', 'pickaxe', 'axe', 'arrow', 'staff', 'bow', 'crossbow', 'woodenshield',
+const CRAFTS = ['dagger', 'mace', 'sword', 'waraxe', 'warhammer', 'rapier', 'katana', 'spear', 'buckler', 'shield', 'heater', 'ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic', 'chaincoif', 'chainleggings', 'chaintunic', 'tinkertools', 'sewingkit', 'saw', 'lockpick', 'practicelock', 'pen', 'pickaxe', 'axe', 'arrow', 'staff', 'bow', 'crossbow', 'woodenshield',
   'cloth', 'bandage', 'bag', 'leathercap', 'leathergloves', 'leathergorget', 'leathersleeves', 'leatherleggings', 'leathertunic', 'studdedgorget', 'studdedgloves', 'studdedsleeves', 'studdedleggings', 'studdedtunic', 'curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const satisfies Craftable[];
 
 /** Only animals have these. */
@@ -52,6 +54,7 @@ export type Tally = Record<
   | 'spellsHit' | 'spellsHealed' | 'spellsLost' | 'herbsPicked'
   | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned'
   | 'locksPicked' | 'lockpicksBroken'
+  | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
   | 'struckInSet', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
@@ -62,6 +65,7 @@ export function newTally(): Tally {
     spellsHit: 0, spellsHealed: 0, spellsLost: 0, herbsPicked: 0,
     brewed: 0, drunk: 0, coated: 0, poisoned: 0, cured: 0, foesPoisoned: 0,
     locksPicked: 0, lockpicksBroken: 0,
+    mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
     struckInSet: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
@@ -85,6 +89,8 @@ export interface Work {
   slower?: number;
   /** It does nothing but write repair contracts and repair worn swords with them at the anvil. */
   mender?: boolean;
+  /** At a camp close to treasure: one reads maps, digs and fights the guardians, and the other draws maps and opens what was dug up. */
+  seeker?: 'digs' | 'opens';
   /** With a house that will collapse, it waits for that and then takes what it can from there. */
   looter?: { site: Site; taken: number };
   /** Whether it also writes to others alone, mutes and reports them, and may be kicked. */
@@ -228,6 +234,9 @@ export class Life {
   private readonly keeper: Work['keeper'];
   private readonly looter: Work['looter'];
   private readonly mender: boolean;
+  private readonly seeker: Work['seeker'];
+  /** Where its maps lead, by their ids, as far as it has looked at them. */
+  private readonly crosses = new Map<number, Point>();
   private readonly slower: number;
   private hasFallen = false;
   /** Its own house or that of its friend. */
@@ -241,7 +250,7 @@ export class Life {
   readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, site, keeper, looter, mender = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, site, keeper, looter, seeker, mender = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -255,12 +264,13 @@ export class Life {
     this.keeper = keeper;
     this.looter = looter;
     this.mender = mender;
+    this.seeker = seeker;
     this.slower = slower;
     this.at = start;
     this.role = role;
     this.favourite = favourite;
     this.sight = sightOf(map);
-    if (!partner && !site && !keeper && !looter && !mender && role === 'worker') this.dig = this.findDig(name);
+    if (!partner && !site && !keeper && !looter && !seeker && !mender && role === 'worker') this.dig = this.findDig(name);
   }
 
   /** Whether furniture is in the way there. */
@@ -283,7 +293,7 @@ export class Life {
   }
 
   get standing(): boolean {
-    return this.partner !== undefined || this.site !== undefined || this.keeper !== undefined || this.looter !== undefined || this.mender || this.trade !== null || this.still > 0 || this.at !== 'home';
+    return this.partner !== undefined || this.site !== undefined || this.keeper !== undefined || this.looter !== undefined || this.seeker !== undefined || this.mender || this.trade !== null || this.still > 0 || this.at !== 'home';
   }
 
   /** Lets time pass while the bot is not on its way somewhere. */
@@ -318,6 +328,7 @@ export class Life {
       this.wait = 200;
       if (this.partner.asks && neighbours.has(this.partnerId)) this.send({ type: 'trade', id: this.partnerId });
     } else if (this.remains) this.recover(tile, this.remains);
+    else if (this.seeker) this.seek(tile);
     else if (this.dress() || this.drink() || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : Math.max(this.still, 500);
     else if (Math.random() < 0.2 && this.askSomeone(tile, neighbours)) this.pause(500, 1_000);
     else if (this.at === 'home') this.liveAtHome(tile);
@@ -488,6 +499,7 @@ export class Life {
         break;
       case 'items':
         for (const item of message.items) {
+          if (item.kind === 'treasurechest') this.wait = Math.min(this.wait, 200);
           if (this.looter && item.place.in === 'pack' && !['pack', 'worn'].includes(this.items.get(item.id)?.place.in ?? 'pack')) this.looter.taken++;
           if (this.keeper) this.count(this.keeper, this.items.get(item.id), item);
           if (this.digging && item.place.in === 'pack' && (item.kind === 'ore' || item.kind === 'log')) tally[item.material ? 'foundBetter' : 'gathered']++;
@@ -540,6 +552,20 @@ export class Life {
       case 'picked':
         if (message.success) tally.locksPicked++;
         else if (message.left !== undefined) tally.lockpicksBroken++;
+        break;
+      case 'charted':
+        if (message.success) tally[message.how === 'drawn' ? 'mapsDrawn' : 'mapsRead']++;
+        break;
+      case 'chart':
+        if (message.chart.cross) this.crosses.set(message.id, message.chart.cross);
+        this.wait = Math.min(this.wait, 200);
+        break;
+      case 'dug':
+        if (message.result === 'chest') tally.chestsDugUp++;
+        break;
+      case 'chest':
+        if (this.seeker === 'digs') tally.treasuresOpened++;
+        this.wait = Math.min(this.wait, 200);
         break;
       case 'repaired':
         tally.repaired++;
@@ -927,6 +953,48 @@ export class Life {
     this.wait = 3 * WORK_MS;
     this.send({ type: 'pick', id: pick.id, lock: lock.id });
     return true;
+  }
+
+  private seek(tile: Point): void {
+    this.pause(100, 300);
+    if (distance(tile, this.home.tile) > 2 * HUNT_RANGE) {
+      this.goal = this.home;
+      return;
+    }
+    if (this.dress() || this.fight(tile)) return;
+    if (this.health < this.maximum && this.bindUp()) return;
+    const chest = [...this.items.values()].find(({ kind }) => kind === 'treasurechest');
+    const at = chest?.place.in === 'ground' ? chest.place : null;
+    if (this.seeker === 'opens') {
+      const lockpick = this.pack.find(({ kind }) => kind === 'lockpick');
+      const pen = this.pack.find(({ kind }) => kind === 'pen');
+      const maps = this.pack.filter(({ kind }) => kind === 'map');
+      // Over an old one now and then, or it could soon carry no more.
+      const sheet = maps.length > 5 ? pick(maps) : this.pack.find(({ kind }) => kind === 'paper');
+      if (chest && at && !canReach(this.map, tile, at)) this.chase = at;
+      else if (chest && lockpick) {
+        this.send({ type: 'pick', id: lockpick.id, lock: chest.id });
+        this.wait = CHEST_PICK_MS + 500;
+      } else if (pen && sheet) {
+        this.send({ type: 'draw', id: pen.id, on: sheet.id, size: Math.random() < 0.5 ? 'local' : 'region' });
+        this.wait = DRAW_MS + 500;
+      }
+      return;
+    }
+    const maps = this.pack.filter(({ kind }) => isTreasureMap(kind));
+    const cross = maps.map(({ id }) => this.crosses.get(id)).find((one) => one && distance(one, this.home.tile) <= HUNT_RANGE);
+    const unseen = maps.find(({ chart }) => !chart && (cross || Math.random() < 0.2)) ?? pick(maps.filter(({ id }) => !this.crosses.has(id)));
+    const pickaxe = this.pack.find(({ kind }) => kind === 'pickaxe');
+    if (chest) return;
+    // Mostly it digs first where it can, and does not look through all its maps again after every restart.
+    if (unseen && (!cross || Math.random() < 0.1)) {
+      this.send({ type: 'look', id: unseen.id });
+      this.wait = unseen.chart ? 1_000 : 5 * DRAW_MS;
+    } else if (cross && !canReach(this.map, tile, cross)) this.chase = cross;
+    else if (cross && pickaxe) {
+      this.send({ type: 'use', id: pickaxe.id, ...cross });
+      this.wait = UNEARTH_MS + 300;
+    }
   }
 
   private stationOf(kind: Craftable): Point {

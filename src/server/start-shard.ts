@@ -7,6 +7,7 @@ import { ShardDatabase } from './database.ts';
 import { Saver } from './saver.ts';
 import { startServer, type ServerOptions } from './server.ts';
 import { Simulation } from './simulation.ts';
+import { TreasureLand } from './treasure-land.ts';
 import { openWeb, type WebOptions } from './web.ts';
 
 const FORGET_EVERY_MS = 60 * 60_000;
@@ -28,6 +29,7 @@ export async function startShard({ databaseUrl, map, snapshotMs, graceMs, heartb
   try {
     const world = database = await ShardDatabase.open(databaseUrl, () => { web.state = 'waiting'; });
     const people = accounts = new Accounts(databaseUrl);
+    TreasureLand.of(map); // now rather than while people play
     const simulation = new Simulation({ random: Math.random, map, graceMs, ...await world.load() });
     for (const id of await world.orphans()) simulation.remove(id);
     for (const id of await world.orphanedHouses()) simulation.collapse(id);

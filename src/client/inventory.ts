@@ -7,12 +7,13 @@ import {
   ACCESS, BANK_BOX, EXCEPTIONAL_DURABILITY, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, SLOTS, countLabel, effectOf, itemDetails, itemLabel, kindOf, nameOf, stacksWith, type Destination, type ItemKind, type ItemView,
   type Access, type Corpse, type Slot, type Worn,
 } from '../shared/items.ts';
+import { DRAWN, isTreasureMap, mapDetails, type DrawnSize } from '../shared/charts.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
 import { lockDetails } from '../shared/locks.ts';
 import { DOSES, POTIONS, isPotion, potionDetails, takesPoison } from '../shared/potions.ts';
 import { begunSets, progressOf, setDetails, setOf } from '../shared/sets.ts';
 import { SPELLS, herbsOf, isForPeople, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
-import type { Breakable } from '../shared/world-map.ts';
+import type { Breakable, WorldMap } from '../shared/world-map.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
 import { DEEDS, type HouseView, type Vendor } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
@@ -21,6 +22,7 @@ import {
   ATTRIBUTES, ATTRIBUTE_CAP, LESSON_MOST, LOCKS, SKILLS, SKILL_CAP, maxHealth, maxMana, maxStamina, noSkills, successChance, titleOf, total, type Attribute, type Lock, type Sheet, type Skill,
 } from '../shared/skills.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
+import { ChartWindow } from './chart-window.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
 import { HouseWindows, type HouseGround } from './house-windows.ts';
 import { FirstSteps } from './first-steps.ts';
@@ -53,6 +55,8 @@ type Goal = Destination | { in: 'offer'; person?: Person };
 /** What the windows need from the world behind them. Places on the screen are in CSS pixels. */
 export interface Ground extends HouseGround, VendorGround {
   itemAt(screen: Point): ItemView | null;
+  /** The world without players' houses. */
+  map: WorldMap;
   /** The nearest tile of the map. */
   tileAt(screen: Point): Point;
   canReach(item: ItemView): boolean;
@@ -205,6 +209,12 @@ export class Inventory {
   private readonly book: ItemWindow;
   private readonly spells = new Map<Spell, CraftRow>();
   private mana = 0;
+  /** What a map shows. */
+  private readonly chart: ChartWindow;
+  /** Where the player chooses what to draw, and on what. */
+  private readonly drawing: ItemWindow;
+  private readonly sheet = document.createElement('select');
+  private readonly sizes = new Map<DrawnSize, CraftRow>();
   /** Shown while the character is close to the shopkeeper. */
   private readonly shop: ItemWindow;
   private readonly gold = document.createElement('p');
@@ -290,6 +300,10 @@ export class Inventory {
     this.fillBook();
     this.book.element.hidden = true;
 
+    this.chart = new ChartWindow(this.addWindow('Map', () => this.chart.close()), ground.map, () => ground.ownTile(), () => this.digHere());
+    this.drawing = this.addWindow('Draw a map', () => this.toggle(this.drawing));
+    this.fillDrawing();
+
     this.shop = this.addWindow('Shopkeeper', () => this.closeShop());
     this.shop.content.className = 'craft shop';
     this.shop.moveTo(12, 12);
@@ -333,7 +347,9 @@ export class Inventory {
         }
         if ('pick' in aiming) {
           const chest = ground.breakableUnder(at(event));
-          if (chest?.locked) this.send({ type: 'pick', id: aiming.pick.id, x: chest.x, y: chest.y });
+          const treasure = ground.itemAt(at(event));
+          if (treasure?.kind === 'treasurechest') this.send({ type: 'pick', id: aiming.pick.id, lock: treasure.id });
+          else if (chest?.locked) this.send({ type: 'pick', id: aiming.pick.id, x: chest.x, y: chest.y });
           else ground.notice('A lockpick only works on a practice lock in your backpack or on a locked chest next to you.');
           return;
         }
@@ -442,6 +458,8 @@ export class Inventory {
     this.showCraft();
     this.showBook();
     this.showShop();
+    this.showDrawing();
+    if (this.chart.shown === item.id) this.send({ type: 'look', id: item.id }); // it may have been drawn over
     if (item.kind === 'ore' && place.in === 'pack') this.firstSteps.did('mine');
     if (item.kind === 'log' && place.in === 'pack') this.firstSteps.did('chop');
     if (this.shootingRange) this.firstSteps.did('holdBow');
@@ -472,6 +490,8 @@ export class Inventory {
     this.showCraft();
     this.showBook();
     this.showShop();
+    this.showDrawing();
+    if (this.chart.shown === id) this.chart.close();
   }
 
   /** Bags and corpses that had nothing in them when they were closed. */
@@ -551,6 +571,7 @@ export class Inventory {
     this.showWorn();
     this.showCraft();
     this.showBook();
+    this.showDrawing();
     if (arrived) this.firstSteps.choose(skills);
   }
 
@@ -564,6 +585,7 @@ export class Inventory {
     const { pointer } = this;
     this.houses.update();
     this.vendor.update();
+    this.chart.update();
     const item = pointer && !this.drag && pointer.target === this.canvas
       ? this.ground.itemAt(pointer.at) : null;
     if (this.station && this.station !== 'anywhere' && !this.ground.workplaceAtHand(this.station)) this.closeCraft();
@@ -630,7 +652,7 @@ export class Inventory {
   /** What the pointer looks like while the player chooses what to use something on. */
   private aimed(aiming: NonNullable<typeof this.aiming>, screen: Point): Cursor {
     if ('spell' in aiming) return this.castableUnder(aiming.spell, screen) === null ? 'aim' : 'cast';
-    if ('pick' in aiming) return this.ground.breakableUnder(screen)?.locked ? 'grab' : 'aim';
+    if ('pick' in aiming) return this.ground.breakableUnder(screen)?.locked || this.ground.itemAt(screen)?.kind === 'treasurechest' ? 'grab' : 'aim';
     if ('poison' in aiming) return 'aim';
     return this.fits(aiming.at, screen) ? USES[aiming.at] : 'aim';
   }
@@ -697,6 +719,60 @@ export class Inventory {
   private cast(spell: Spell, id: number | null): void {
     if (id === null) this.ground.notice(isForPeople(spell) ? 'There is nobody there.' : 'There is nothing to cast that at.');
     else this.send({ type: 'cast', spell, id });
+  }
+
+  private fillDrawing(): void {
+    const { content, element } = this.drawing;
+    const label = document.createElement('label');
+    const list = document.createElement('ul');
+    const note = document.createElement('p');
+    label.append('Draw on ', this.sheet);
+    note.textContent = 'It shows the land around you, but no houses of players. Drawing over a map takes no paper and goes on until you stop, which is good practice. A failure spoils the paper or map.';
+    for (const size of Object.keys(DRAWN) as DrawnSize[]) {
+      const row = new CraftRow({ kind: 'map' }, DRAWN[size].name, 'Draw', () => {
+        const pen = this.inPack('pen')[0];
+        const on = this.sheet.value ? Number(this.sheet.value) : this.inPack('paper')[0]?.id;
+        if (!pen) this.ground.notice('You have no pen in your backpack.');
+        else if (!on) this.ground.notice('You have no paper in your backpack. The shopkeeper sells it.');
+        else this.send({ type: 'draw', id: pen.id, on, size });
+      });
+      this.sizes.set(size, row);
+      list.append(row.element);
+    }
+    content.className = 'craft drawing';
+    content.append(label, list, note);
+    this.drawing.moveTo(12, 12);
+    element.hidden = true;
+  }
+
+  /** Offers paper, and every map in the backpack that can be drawn over. */
+  private showDrawing(): void {
+    if (this.drawing.element.hidden) return;
+    const paper = this.held({ kind: 'paper' });
+    const chosen = this.sheet.value;
+    const maps = this.inPack('map');
+    this.sheet.replaceChildren(new Option(`new paper (you have ${paper})`, ''), ...maps.map((map) => new Option(`the ${itemLabel(map)}`, String(map.id))));
+    this.sheet.value = maps.some(({ id }) => String(id) === chosen) ? chosen : '';
+    for (const [size, row] of this.sizes) {
+      const { task, size: tiles } = DRAWN[size];
+      const skilled = this.skillsNow.cartography >= task.from * 10;
+      row.show(`Shows ${tiles} by ${tiles} steps`, true, skilled ? `Success ${Math.round(100 * successChance(this.skillsNow.cartography, task))}%` : `Needs Cartography ${task.from}`, skilled);
+    }
+  }
+
+  private inPack(kind: ItemKind): ItemView[] {
+    return [...this.items.values()].flatMap(({ item }) => (item.kind === kind && item.place.in === 'pack' && !this.isOffered(item.id) ? [item] : []));
+  }
+
+  /** Shows what is on a map that the player looks at. */
+  showChart({ id, kind, chart }: Extract<ServerMessage, { type: 'chart' }>): void {
+    this.chart.show(id, itemLabel({ kind, amount: 1, chart: chart.cross ? undefined : chart }), chart);
+  }
+
+  private digHere(): void {
+    const [pickaxe] = [...this.items.values()].flatMap(({ item }) => (item.kind === 'pickaxe' && (item.place.in === 'pack' || item.place.in === 'worn') ? [item] : []));
+    if (pickaxe) this.work(pickaxe, this.ground.ownTile());
+    else this.ground.notice('You have no pickaxe. The shopkeeper sells them.');
   }
 
   /** Whether what is being used is good for something drawn at a point and within reach. */
@@ -1157,7 +1233,7 @@ export class Inventory {
   private tipOf(item: ItemView): string {
     const fixed = item.fixed && (kindOf(item).bag ? `Fixed here, ${{ ...FOR_WHOM, owner: 'only for the owner' }[item.fixed]}` : 'Fixed here');
     const { holds } = kindOf(item);
-    return [itemDetails(item), gearDetails(item), setDetails(item, this.wornNow()), potionDetails(item.kind), lockDetails(item.kind), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
+    return [itemDetails(item), gearDetails(item), setDetails(item, this.wornNow()), potionDetails(item.kind), lockDetails(item.kind), mapDetails(item.kind, item.chart !== undefined), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
   }
 
   /** Adds up the armour, and marks the left hand while something in the right one keeps it busy. */
@@ -1452,8 +1528,22 @@ export class Inventory {
       else this.ground.notice(`Stand next to a ${place} first.`);
     } else if (place) {
       this.aiming = { tool: item, at: place };
-      this.ground.notice(`Click a ${place} next to you. Escape cancels.`);
-    } else if (item.kind in DEEDS) {
+      const orCross = item.kind === 'pickaxe' && [...this.items.values()].some((one) => isTreasureMap(one.item.kind) && one.item.chart);
+      this.ground.notice(`Click a ${place} next to you${orCross ? ', or the ground where your map has its cross' : ''}. Escape cancels.`);
+    } else if (item.kind === 'pen') {
+      if (item.place.in !== 'pack') this.ground.notice('Take it into your backpack first.');
+      else {
+        this.drawing.element.hidden = false;
+        this.drawing.raise();
+        this.showDrawing();
+        this.sheet.focus();
+      }
+    } else if (item.kind === 'map' || isTreasureMap(item.kind)) {
+      if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
+      else this.send({ type: 'look', id: item.id });
+    } else if (item.kind === 'paper') this.ground.notice('Double-click a pen to draw on it.');
+    else if (item.kind === 'treasurechest') this.ground.notice('It is locked. Double-click a lockpick, then the chest.');
+    else if (item.kind in DEEDS) {
       if (item.place.in === 'pack') this.houses.startPlanning(item);
       else this.ground.notice('Take it into your backpack first.');
     } else if (item.kind === 'spellbook') {
@@ -1473,11 +1563,13 @@ export class Inventory {
     } else if (item.kind === 'lockpick') {
       const lock = [...this.items.values()].find((one) => one.item.kind === 'practicelock' && one.item.place.in === 'pack');
       const chest = this.ground.lockAtHand();
+      const treasure = this.ground.itemsAtHand().find(({ kind }) => kind === 'treasurechest');
       if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
       else if (!byKeyboard) {
         this.aiming = { pick: item };
         this.ground.notice('Click a practice lock in your backpack, or a locked chest next to you. Escape cancels.');
-      } else if (chest) this.send({ type: 'pick', id: item.id, x: chest.x, y: chest.y });
+      } else if (treasure) this.send({ type: 'pick', id: item.id, lock: treasure.id });
+      else if (chest) this.send({ type: 'pick', id: item.id, x: chest.x, y: chest.y });
       else if (lock) this.send({ type: 'pick', id: item.id, lock: lock.item.id });
       else this.ground.notice('You have no practice lock in your backpack, and no locked chest is next to you.');
     } else if (item.kind === 'practicelock') this.ground.notice('Double-click a lockpick, then this lock.');

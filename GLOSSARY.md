@@ -266,6 +266,26 @@ _Avoid_: Strongbox, safe
 A lock to carry along and open again and again, to learn Lockpicking. There is nothing in it.
 _Avoid_: Training dummy, padlock
 
+**Cartography**:
+The skill of drawing maps and of reading those that lead to treasure.
+_Avoid_: Mapmaking, map skill
+
+**Local Map**, **Region Map**:
+What a cartographer draws with a pen on paper: the land around the place where it stood, 48 or 112 tiles wide. It shows no people and no monsters.
+_Avoid_: World map, minimap, chart (only the code says that)
+
+**Treasure Map**:
+A map with a cross, which some monsters carry. A **faded map** is the easier kind, an **ancient map** the harder. It shows nothing until someone reads it, and then anyone can use it.
+_Avoid_: Quest item, scroll
+
+**Treasure Chest**:
+What someone digs up at the cross of a treasure map. It is locked, and what is in it goes to whoever dug.
+_Avoid_: Locked Chest (which stands in the crypt and fills again), loot box
+
+**Guardian**:
+A monster that comes up with a treasure chest. It carries nothing and does not return.
+_Avoid_: Boss, add
+
 ## Crime
 
 **Innocent**:

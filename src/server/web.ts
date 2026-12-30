@@ -10,6 +10,9 @@ const TYPES: Record<string, string> = {
   '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
 };
 const MAX_BODY_BYTES = 4096;
+/** A page asks once when it opens, so ten players in one home stay far below this. */
+const MAX_REQUESTS = 100;
+const REQUESTS_MS = 10_000;
 
 export interface WebOptions {
   host: string;
@@ -20,15 +23,18 @@ export interface WebOptions {
   folder: string | null;
   /** Whether a host such as Railway stands in front and says in X-Real-IP who is asking. */
   behindProxy?: boolean;
+  /** How many requests that may need the database one address can make in ten seconds. */
+  maxRequests?: number;
 }
 
 /** Answers a request, or returns false when there is nothing at that path. */
 export type Route = (request: IncomingMessage, response: ServerResponse, path: string) => Promise<boolean>;
 
 /** Listens at once, so that the host can ask how it is going, and serves the page. The rest follows with `route`. */
-export async function openWeb({ host, port, publicUrl, folder, behindProxy = false }: WebOptions) {
+export async function openWeb({ host, port, publicUrl, folder, behindProxy = false, maxRequests = MAX_REQUESTS }: WebOptions) {
   const { origin, protocol } = new URL(publicUrl);
   const secure = protocol === 'https:';
+  const requests = new Limit(maxRequests, REQUESTS_MS);
   // Only what was there at the start can be asked for, so no path leads out of the folder.
   const files = new Map<string, string>();
   for (const entry of folder ? await readdir(folder, { recursive: true, withFileTypes: true }) : []) {
@@ -86,6 +92,7 @@ export async function openWeb({ host, port, publicUrl, folder, behindProxy = fal
     const file = files.get(path === '/' ? '/index.html' : path);
     if (file && (request.method === 'GET' || request.method === 'HEAD')) return send(request, response, path, file);
     if (path.startsWith('/api/') && web.state !== 'running') return reply(response, 503, { error: 'restarting' });
+    if (/^\/(api\/|admin)/.test(path) && !requests.allows(web.addressOf(request))) return reply(response, 429, { error: 'tooOften' });
     if (await web.route?.(request, response, path)) return;
     notFound(response);
   }

@@ -159,6 +159,29 @@ test('asking for links is limited for each address and each network, and never s
   expect([cleanEmail('a@b'), cleanEmail('a@b.c\n'), cleanEmail('a@b.c, d@e.f'), cleanEmail('<a@b.c>'), cleanEmail({})]).toEqual([null, 'a@b.c', null, null, null]);
 });
 
+/** How many of 150 requests at once are answered with each status. */
+async function flood(path: string, options: (i: number) => Parameters<typeof call>[1]) {
+  const tally: Record<number, number> = {};
+  for (const { status } of await Promise.all(Array.from({ length: 150 }, (_, i) => call(path, options(i))))) tally[status] = (tally[status] ?? 0) + 1;
+  return tally;
+}
+
+test('a flood from one address is refused, whatever it asks for and claims, and others are not affected', async () => {
+  await start({ behindProxy: true });
+  const from = (ip: string, more = {}) => ({ headers: { 'x-real-ip': ip, ...more } });
+  expect(await flood('/api/me', (i) => from('1.1.1.1', { 'x-forwarded-for': `3.3.3.${i}` }))).toEqual({ 200: 100, 429: 50 });
+  expect((await call('/api/sign-in', { ...from('1.1.1.1'), body: { link: 'x' } })).status).toBe(429);
+  expect((await call('/admin', from('1.1.1.1'))).status).toBe(429);
+  expect((await call('/health', from('1.1.1.1'))).status).toBe(200);
+  expect((await call('/api/me', from('2.2.2.2'))).status).toBe(200);
+  expect(await flood('/api/sign-in', () => ({ ...from('4.4.4.4'), body: { link: 'x' } }))).toEqual({ 403: 100, 429: 50 });
+});
+
+test('without a proxy in front, a claimed address does not get around the limit', async () => {
+  await start();
+  expect(await flood('/api/me', (i) => ({ headers: { 'x-real-ip': `3.3.3.${i}`, 'x-forwarded-for': `3.3.3.${i}` } }))).toEqual({ 200: 100, 429: 50 });
+});
+
 test('an account has two characters, plays one at a time and enters no others', async () => {
   await start();
   await createSessions(database.url, ['Ann', 'Bob']);

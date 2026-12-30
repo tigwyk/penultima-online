@@ -133,6 +133,7 @@ const TILES: TileDefinition[] = [
   { image: art('Torch2'), type: 'torch', blocks: true },
   { image: art('FirePlace'), type: 'campfire', blocks: true },
   { image: art('Tree Shadow'), type: 'shadow' },
+  ...['Misc B12_E', 'Misc B19_N'].map((name) => ({ image: art(name), type: 'prop', blocks: true })),
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));
@@ -438,7 +439,8 @@ export function generate(seed: number) {
   });
   const props: [x: number, y: number, name: string][] = [
     [128, 128, 'Misc B42_S'], // well
-    [124, 131, 'Misc B17_E'], [124, 125, 'Misc B14_E'], [132, 124, 'Misc B18_S'], // market stalls
+    // Market stalls, on the north and west sides only: there the open front faces both the square and the player
+    [124, 125, 'Misc B14_E'], [124, 132, 'Misc B17_E'], [124, 133, 'Misc B19_N'], [130, 124, 'Misc B12_E'], [131, 124, 'Misc B18_S'],
     [126, 122, 'Misc B52_S'], [135, 126, 'Misc B26_S'],
   ];
 
@@ -496,7 +498,7 @@ export function generate(seed: number) {
 
   props.push(
     // The market
-    [126, 133, 'Misc B19_S'], [130, 133, 'Misc B12_S'], [125, 133, 'Misc B20_S'], [131, 124, 'Misc A8_S'], [133, 126, 'Misc B10_S'], [123, 132, 'Misc B11_S'], [124, 126, 'Misc A3_S'],
+    [124, 131, 'Misc B20_S'], [133, 124, 'Misc A8_S'], [133, 126, 'Misc B10_S'], [131, 133, 'Misc B11_S'], [124, 126, 'Misc A3_S'],
     [123, 123, 'Misc B45_S'], [133, 123, 'Misc B45_S'], [123, 133, 'Misc B45_S'], [133, 133, 'Misc B45_S'],
     [126, 126, 'Torch2'], [130, 126, 'Torch2'], [126, 130, 'Torch2'], [130, 130, 'Torch2'],
     // Before the doors

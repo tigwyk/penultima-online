@@ -171,7 +171,7 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
     nearest[area.monster] = Math.min(nearest[area.monster] ?? Infinity, fromSquare);
     count[area.monster] = (count[area.monster] ?? 0) + area.limit;
   }
-  expect(count).toEqual({ skeleton: 80, knight: 15, alchemist: 12, chicken: 12, sheep: 16, boar: 10, deer: 16, wolf: 20, bear: 12 });
+  expect(count).toEqual({ skeleton: 80, knight: 15, alchemist: 12, chicken: 12, sheep: 16, cow: 5, boar: 10, deer: 16, wolf: 20, bear: 12 });
   for (const strong of [nearest.knight, nearest.alchemist]) expect(strong).toBeGreaterThan(nearest.skeleton! + 20);
   for (const near of [nearest.chicken, nearest.sheep]) expect(near).toBeLessThan(20);
 });

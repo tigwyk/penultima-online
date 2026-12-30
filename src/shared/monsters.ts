@@ -46,6 +46,7 @@ export const MONSTERS = {
   },
   chicken: { name: 'a chicken', health: 5, skill: 0, dexterity: 30, strideMs: 300, ...HARMLESS },
   sheep: { name: 'a sheep', health: 20, skill: 0, dexterity: 20, strideMs: 300, ...HARMLESS },
+  cow: { name: 'a cow', health: 40, skill: 0, dexterity: 20, strideMs: 300, ...HARMLESS },
   deer: { name: 'a deer', health: 25, skill: 200, dexterity: 60, strideMs: 200, ...HARMLESS },
   boar: {
     name: 'a boar', health: 40, skill: 300, tactics: 200, strength: 30, dexterity: 30, least: 2, most: 6, armour: 0, undead: false,

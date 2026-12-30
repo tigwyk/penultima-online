@@ -86,6 +86,7 @@ if (cursors) {
 const ANIMALS = {
   chicken: ['Chicken', 'Idle', 'Walk', 'Run', 'Lying'],
   sheep: ['Sheep', 'Idle', 'Walk', 'Run', 'Lying'],
+  cow: ['Cow', 'Idle', 'Walk', 'Run', 'Die'],
   deer: ['Stag', 'Idle', 'Walk', 'Run', 'Lying'],
   boar: ['Boar', 'Idle', 'Run', 'Attack1', 'Die'],
   wolf: ['Grey Wolf', 'Idle', 'Run', 'Attack1', 'Die'],

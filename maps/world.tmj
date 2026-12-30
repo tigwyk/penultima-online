@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 57,
+ "nextobjectid": 58,
  "tilesets": [
   {
    "firstgid": 1,
@@ -2596,6 +2596,24 @@
     {
      "id": 29,
      "type": "monsters",
+     "name": "cow",
+     "rotation": 0,
+     "visible": true,
+     "x": 7936,
+     "y": 6080,
+     "width": 1152,
+     "height": 768,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 5
+      }
+     ]
+    },
+    {
+     "id": 30,
+     "type": "monsters",
      "name": "boar",
      "rotation": 0,
      "visible": true,
@@ -2612,7 +2630,7 @@
      ]
     },
     {
-     "id": 30,
+     "id": 31,
      "type": "monsters",
      "name": "boar",
      "rotation": 0,
@@ -2630,7 +2648,7 @@
      ]
     },
     {
-     "id": 31,
+     "id": 32,
      "type": "monsters",
      "name": "deer",
      "rotation": 0,
@@ -2648,7 +2666,7 @@
      ]
     },
     {
-     "id": 32,
+     "id": 33,
      "type": "monsters",
      "name": "deer",
      "rotation": 0,
@@ -2666,7 +2684,7 @@
      ]
     },
     {
-     "id": 33,
+     "id": 34,
      "type": "monsters",
      "name": "wolf",
      "rotation": 0,
@@ -2684,7 +2702,7 @@
      ]
     },
     {
-     "id": 34,
+     "id": 35,
      "type": "monsters",
      "name": "wolf",
      "rotation": 0,
@@ -2702,7 +2720,7 @@
      ]
     },
     {
-     "id": 35,
+     "id": 36,
      "type": "monsters",
      "name": "wolf",
      "rotation": 0,
@@ -2720,7 +2738,7 @@
      ]
     },
     {
-     "id": 36,
+     "id": 37,
      "type": "monsters",
      "name": "bear",
      "rotation": 0,
@@ -2738,7 +2756,7 @@
      ]
     },
     {
-     "id": 37,
+     "id": 38,
      "type": "monsters",
      "name": "bear",
      "rotation": 0,
@@ -2756,7 +2774,7 @@
      ]
     },
     {
-     "id": 38,
+     "id": 39,
      "type": "monsters",
      "name": "bear",
      "rotation": 0,
@@ -2774,7 +2792,7 @@
      ]
     },
     {
-     "id": 39,
+     "id": 40,
      "name": "hungry wolves",
      "type": "hunting-ground",
      "rotation": 0,
@@ -2787,17 +2805,17 @@
       {
        "name": "wolf",
        "type": "object",
-       "value": 33
+       "value": 34
       },
       {
        "name": "deer",
        "type": "object",
-       "value": 31
+       "value": 32
       }
      ]
     },
     {
-     "id": 40,
+     "id": 41,
      "type": "region",
      "name": "Fallowmead",
      "rotation": 0,
@@ -2808,7 +2826,7 @@
      "height": 11136
     },
     {
-     "id": 41,
+     "id": 42,
      "type": "region",
      "name": "Emberwood",
      "rotation": 0,
@@ -2819,7 +2837,7 @@
      "height": 6400
     },
     {
-     "id": 42,
+     "id": 43,
      "type": "region",
      "name": "The Hushwood",
      "rotation": 0,
@@ -2830,7 +2848,7 @@
      "height": 5376
     },
     {
-     "id": 43,
+     "id": 44,
      "type": "region",
      "name": "Greymantle Crags",
      "rotation": 0,
@@ -2841,7 +2859,7 @@
      "height": 5120
     },
     {
-     "id": 44,
+     "id": 45,
      "type": "region",
      "name": "Kingsrest",
      "rotation": 0,
@@ -2852,7 +2870,7 @@
      "height": 2560
     },
     {
-     "id": 45,
+     "id": 46,
      "type": "region",
      "name": "The Withered Wood",
      "rotation": 0,
@@ -2863,7 +2881,7 @@
      "height": 4992
     },
     {
-     "id": 46,
+     "id": 47,
      "type": "region",
      "name": "Old Varrow",
      "rotation": 0,
@@ -2874,7 +2892,7 @@
      "height": 2304
     },
     {
-     "id": 47,
+     "id": 48,
      "type": "region",
      "name": "Hollow Mere",
      "rotation": 0,
@@ -2885,7 +2903,7 @@
      "height": 4864
     },
     {
-     "id": 48,
+     "id": 49,
      "name": "town",
      "type": "town",
      "rotation": 0,
@@ -2896,7 +2914,7 @@
      "height": 3136
     },
     {
-     "id": 49,
+     "id": 50,
      "type": "herbs",
      "name": "garlic",
      "rotation": 0,
@@ -2914,7 +2932,7 @@
      ]
     },
     {
-     "id": 50,
+     "id": 51,
      "type": "herbs",
      "name": "garlic",
      "rotation": 0,
@@ -2932,7 +2950,7 @@
      ]
     },
     {
-     "id": 51,
+     "id": 52,
      "type": "herbs",
      "name": "ginseng",
      "rotation": 0,
@@ -2950,7 +2968,7 @@
      ]
     },
     {
-     "id": 52,
+     "id": 53,
      "type": "herbs",
      "name": "ginseng",
      "rotation": 0,
@@ -2968,7 +2986,7 @@
      ]
     },
     {
-     "id": 53,
+     "id": 54,
      "type": "herbs",
      "name": "nightshade",
      "rotation": 0,
@@ -2986,7 +3004,7 @@
      ]
     },
     {
-     "id": 54,
+     "id": 55,
      "type": "herbs",
      "name": "nightshade",
      "rotation": 0,
@@ -3004,7 +3022,7 @@
      ]
     },
     {
-     "id": 55,
+     "id": 56,
      "type": "herbs",
      "name": "mandrake",
      "rotation": 0,
@@ -3022,7 +3040,7 @@
      ]
     },
     {
-     "id": 56,
+     "id": 57,
      "type": "herbs",
      "name": "mandrake",
      "rotation": 0,

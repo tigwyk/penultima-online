@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
 import { loadMap } from '../src/server/load-map.ts';
-import { NOTICE_RANGE } from '../src/server/monsters.ts';
+import { LEASH, NOTICE_RANGE } from '../src/server/monsters.ts';
 import { WorldMap, contains, tilesIn, type Rect, type SpawnArea, type TiledMap } from '../src/shared/world-map.ts';
 import { canWorkOn } from '../src/shared/gathering.ts';
 import { MONSTERS, type MonsterKind } from '../src/shared/monsters.ts';
@@ -79,7 +79,7 @@ test('there is rock and wood to work on, with somewhere to stand', async () => {
   }
 });
 
-test.each([['smithy', 'forge', 'anvil'], ['workshop', 'workbench', 'loom']] as const)('the %s has a %s and a %s that can be worked at from one tile', async (name, ...kinds) => {
+test.each([['smithy', 'forge', 'anvil'], ['workshop', 'workbench', 'loom'], ['workshop', 'alchemytable', 'loom']] as const)('the %s has a %s and a %s that can be worked at from one tile', async (name, ...kinds) => {
   const map = await loadMap();
   const inside = tilesIn(map.areas.find((area) => area.name === name)!);
   const [one, other] = kinds.map((kind) => inside.find((tile) => map.workplaceAt(tile) === kind)!);
@@ -158,6 +158,9 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
       // New Smiths are sent straight up from the square, to the rock around (103, 103).
       expect(between(area, { x: 95, y: 95, width: 33, height: 33 })).toBeGreaterThan(15);
     }
+    if (area.monster === 'alchemist') { // or whoever hunts a deer would run into them
+      for (const wood of map.spawnAreas.filter(({ monster }) => monster === 'deer')) expect(between(area, wood)).toBeGreaterThan(LEASH + NOTICE_RANGE);
+    }
     if (area.monster === 'wolf' || area.monster === 'bear') {
       for (const place of newcomers) expect(between(area, place), `${area.monster} at ${area.x}, ${area.y}`).toBeGreaterThan(VIEW_RANGE);
     }
@@ -168,8 +171,8 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
     nearest[area.monster] = Math.min(nearest[area.monster] ?? Infinity, fromSquare);
     count[area.monster] = (count[area.monster] ?? 0) + area.limit;
   }
-  expect(count).toEqual({ skeleton: 80, knight: 15, chicken: 12, sheep: 16, boar: 10, deer: 16, wolf: 20, bear: 12 });
-  expect(nearest.knight).toBeGreaterThan(nearest.skeleton! + 20);
+  expect(count).toEqual({ skeleton: 80, knight: 15, alchemist: 12, chicken: 12, sheep: 16, boar: 10, deer: 16, wolf: 20, bear: 12 });
+  for (const strong of [nearest.knight, nearest.alchemist]) expect(strong).toBeGreaterThan(nearest.skeleton! + 20);
   for (const near of [nearest.chicken, nearest.sheep]) expect(near).toBeLessThan(20);
 });
 
@@ -280,6 +283,11 @@ test('two places for each herb can be walked to, away from all that attacks, and
   }
   for (const herb of HERBS) expect(steps[herb], herb).toHaveLength(2);
   for (const near of [...steps.garlic!, ...steps.ginseng!]) expect(near).toBeLessThan(40);
+  // Within sight of each place of nightshade live those who want it too.
+  for (const { herb, limit: _, ...area } of map.herbAreas.filter((one) => one.herb === 'nightshade')) {
+    const seen: Rect = { x: area.x - VIEW_RANGE, y: area.y - VIEW_RANGE, width: area.width + 2 * VIEW_RANGE, height: area.height + 2 * VIEW_RANGE };
+    expect(map.spawnAreas.filter((one) => one.monster === 'alchemist' && tilesIn(one).some((tile) => contains(seen, tile))), herb).toHaveLength(1);
+  }
   for (const far of [...steps.nightshade!, ...steps.mandrake!]) expect(far).toBeGreaterThan(50);
 });
 

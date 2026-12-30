@@ -6,6 +6,7 @@ import type { MonsterKind } from './monsters.ts';
 import {
   ACCESS, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
 } from './items.ts';
+import type { Potion } from './potions.ts';
 import { isWare, type Ware } from './shop.ts';
 import { isSpell, type Spell } from './spells.ts';
 import { ATTRIBUTES, LESSON_MOST, LOCKS, SKILLS, type Attribute, type Lock, type Sheet, type Skill } from './skills.ts';
@@ -73,6 +74,10 @@ export type ClientMessage =
   | { type: 'bandage'; id: number }
   /** Casts a spell from the spellbook at a monster or on a character, which may be the sender's own. */
   | { type: 'cast'; spell: Spell; id: number }
+  /** Drinks a potion directly in the backpack. */
+  | { type: 'drink'; id: number }
+  /** Puts a potion of poison directly in the backpack on a blade in the backpack or in hand. */
+  | { type: 'envenom'; id: number; weapon: number }
   /** Whether a ghost lets the one who asked bring it back. */
   | { type: 'answer'; yes: boolean }
   /** Asks the healer for life. */
@@ -128,6 +133,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'vendorsFull' | 'occupied' | 'stocked' | 'vendors' | 'filled' | 'vendorFull' | 'sold' | 'repriced' | 'idle'
   | 'novice' | 'cloth'
   | 'spellbook' | 'noHerbs' | 'mana' | 'unlearned' | 'casting' | 'unseen' | 'inhuman' | 'lifeless'
+  | 'unpoisoned' | 'immune' | 'useless' | 'sated' | 'blunt' | 'coated'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
   | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle;
 
@@ -171,7 +177,7 @@ export type ServerMessage =
     tool?: Worn[number];
     /** What it is casting, if it is. */
     casting?: Spell;
-    monster?: MonsterKind; ghost?: boolean;
+    monster?: MonsterKind; ghost?: boolean; poisoned?: boolean;
     /** What its highest skill makes it, if that is high enough. */
     title?: string;
   } & Position)
@@ -215,8 +221,14 @@ export type ServerMessage =
   | { type: 'wolves'; are: 'hungry' | 'calm' | 'near' }
   /** Someone puts a bandage on someone, perhaps itself. */
   | { type: 'healing'; id: number; patient: number }
-  /** That worked, and gave back so much health, or failed when it is 0. */
-  | { type: 'healed'; id: number; patient: number; amount: number }
+  /** That worked, and gave back so much health or ended poison, or failed when it did neither. */
+  | { type: 'healed'; id: number; patient: number; amount: number; cured?: true }
+  /** Someone in view, or the receiver, was poisoned, or no longer is. Death ends it without a word. */
+  | { type: 'poisoned'; id: number; poisoned: boolean }
+  /** Someone in view, or the receiver, drank this. It gave back so much health or mana. */
+  | { type: 'drank'; id: number; kind: Potion; amount: number }
+  /** So many doses are now on a blade of the receiver, or none any more. */
+  | { type: 'coated'; kind: ItemKind; doses: number }
   /** The receiver's bandage came to nothing. */
   | { type: 'healingEnded'; reason: HealingEnd }
   /** The mana of the receiver. */
@@ -383,7 +395,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
     return isWhole(id, 1, MAX_ID) && isWhole(amount, 1, MAX_STACK) && to
       ? { type: 'move', id, amount, to } : null;
   }
-  if (message.type === 'open' || message.type === 'close' || message.type === 'takeAll' || message.type === 'bandage') {
+  if (message.type === 'open' || message.type === 'close' || message.type === 'takeAll' || message.type === 'bandage' || message.type === 'drink') {
     const least = message.type === 'open' || message.type === 'close' ? -MAX_ID : 1;
     return isWhole(message.id, least, MAX_ID) ? { type: message.type, id: message.id } : null;
   }
@@ -433,6 +445,10 @@ export function parseClientMessage(text: string): ClientMessage | null {
   if (message.type === 'cast') {
     const { spell, id } = message;
     return isSpell(spell) && isWhole(id, -MAX_ID, MAX_ID) ? { type: 'cast', spell, id } : null;
+  }
+  if (message.type === 'envenom') {
+    const { id, weapon } = message;
+    return isWhole(id, 1, MAX_ID) && isWhole(weapon, 1, MAX_ID) ? { type: 'envenom', id, weapon } : null;
   }
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
   if (message.type === 'healer' || message.type === 'forester') return { type: message.type };

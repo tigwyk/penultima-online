@@ -3,12 +3,13 @@ import { RECIPES, choicesFor, isCraftable, meeting, needsOf, recycled, repairCos
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { ACCESS, BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
 import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
-import type { MonsterKind } from '../shared/monsters.ts';
+import { kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
+import { DOSES, DRINK_MS, POTIONS, isPotion, takesPoison, type Potion } from '../shared/potions.ts';
 import { DEEDS, areaOf, type HouseView, type Site, type VendorView } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
-import { HERBS, SPELL_RANGE, SPELLS, isHerb, kindOfSpell, type Spell } from '../shared/spells.ts';
+import { HERBS, SPELL_RANGE, SPELLS, isForPeople, isHerb, type Spell } from '../shared/spells.ts';
 import { LESSON_MOST, noSkills, type Skill } from '../shared/skills.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, sightOf, type WorldMap } from '../shared/world-map.ts';
@@ -25,9 +26,11 @@ const TRADE_MS = 8_000;
 const MOVES_OUT_MS = 3_600_000;
 /** Longest wait for an answer that should come after one attempt. */
 const WORK_MS = 3_000;
-const TOOLS = ['pickaxe', 'axe', 'hammer', 'tinkertools', 'saw', 'sewingkit'] as const satisfies Ware[];
+const TOOLS = ['pickaxe', 'axe', 'hammer', 'tinkertools', 'saw', 'sewingkit', 'mortar'] as const satisfies Ware[];
 /** What fighters keep for themselves. */
-const GEAR: ItemKind[] = ['buckler', 'woodenshield', 'shield', 'heater', 'bow', 'bandage', 'arrow', 'spellbook', ...HERBS];
+const GEAR: ItemKind[] = ['buckler', 'woodenshield', 'shield', 'heater', 'bow', 'bandage', 'arrow', 'spellbook', ...HERBS, ...Object.keys(POTIONS) as Potion[], 'poisonpotion'];
+/** What an alchemist keeps so much of. */
+const BREWING: [Ware, number][] = [['bottle', 10], ...HERBS.map((herb): [Ware, number] => [herb, 15])];
 /** What fighters fight with. Each has a favourite, which it looks for on the ground. */
 export const ARMS = Object.keys(WEAPONS) as ItemKind[];
 export const MELEE = ARMS.filter((kind) => WEAPONS[kind]!.range === 1);
@@ -35,7 +38,7 @@ export const RANGED = ARMS.filter((kind) => !MELEE.includes(kind));
 /** How far a fighter goes for a monster or a corpse. */
 const HUNT_RANGE = 10;
 const CRAFTS = ['dagger', 'mace', 'sword', 'waraxe', 'warhammer', 'rapier', 'katana', 'spear', 'buckler', 'shield', 'heater', 'ringgloves', 'ringsleeves', 'ringleggings', 'ringtunic', 'chaincoif', 'chainleggings', 'chaintunic', 'tinkertools', 'sewingkit', 'saw', 'pickaxe', 'axe', 'arrow', 'staff', 'bow', 'crossbow', 'woodenshield',
-  'cloth', 'bandage', 'bag', 'leathercap', 'leathergloves', 'leathergorget', 'leathersleeves', 'leatherleggings', 'leathertunic', 'studdedgorget', 'studdedgloves', 'studdedsleeves', 'studdedleggings', 'studdedtunic'] as const satisfies Craftable[];
+  'cloth', 'bandage', 'bag', 'leathercap', 'leathergloves', 'leathergorget', 'leathersleeves', 'leatherleggings', 'leathertunic', 'studdedgorget', 'studdedgloves', 'studdedsleeves', 'studdedleggings', 'studdedtunic', 'curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const satisfies Craftable[];
 
 /** Only animals have these. */
 const SPOILS: ItemKind[] = ['hide', 'wool', 'feather'];
@@ -44,7 +47,8 @@ const SPOILS: ItemKind[] = ['hide', 'wool', 'feather'];
 export type Tally = Record<
   'taken' | 'dropped' | 'stowed' | 'banked' | 'withdrawn' | 'gathered' | 'smelted' | 'crafted' | 'tinkered' | 'carved' | 'arrowsMade' | 'sewn' | 'repaired' | 'recycled' | 'bought' | 'sold' | 'traded'
   | 'taught' | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered' | 'deerKilled' | 'toldOfHungryWolves'
-  | 'spellsHit' | 'spellsHealed' | 'spellsLost' | 'herbsPicked', number
+  | 'spellsHit' | 'spellsHealed' | 'spellsLost' | 'herbsPicked'
+  | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
@@ -52,6 +56,7 @@ export function newTally(): Tally {
     taken: 0, dropped: 0, stowed: 0, banked: 0, withdrawn: 0, gathered: 0, smelted: 0, crafted: 0, tinkered: 0, carved: 0, arrowsMade: 0, sewn: 0, repaired: 0, recycled: 0, bought: 0, sold: 0, traded: 0, taught: 0, skinned: 0, foundBetter: 0, workedBetter: 0, dressed: 0, blocked: 0, parryingRose: 0,
     struck: 0, shot: 0, killed: 0, looted: 0, healed: 0, died: 0, returned: 0, recovered: 0, deerKilled: 0, toldOfHungryWolves: 0,
     spellsHit: 0, spellsHealed: 0, spellsLost: 0, herbsPicked: 0,
+    brewed: 0, drunk: 0, coated: 0, poisoned: 0, cured: 0, foesPoisoned: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
 }
@@ -139,10 +144,11 @@ export function findTown(map: WorldMap): Town {
   const anvil = tiles.find((tile) => map.workplaceAt(tile) === 'anvil')!;
   const bench = tiles.find((tile) => map.workplaceAt(tile) === 'workbench')!;
   const loom = tiles.find((tile) => map.workplaceAt(tile) === 'loom')!;
+  const table = tiles.find((tile) => map.workplaceAt(tile) === 'alchemytable')!;
   const open = tiles.filter((tile) => map.isOpen(tile));
   return {
-    forge, stations: new Map([['anvil', anvil], ['workbench', bench], ['loom', loom]]),
-    workshop: placeAt(map, open.find((tile) => canWorkOn(map, tile, bench) && canWorkOn(map, tile, loom))!),
+    forge, stations: new Map([['anvil', anvil], ['workbench', bench], ['loom', loom], ['alchemytable', table]]),
+    workshop: placeAt(map, open.find((tile) => canWorkOn(map, tile, bench) && canWorkOn(map, tile, loom) && canWorkOn(map, tile, table))!),
     smithy: placeAt(map, open.find((tile) => canWorkOn(map, tile, forge) && canWorkOn(map, tile, anvil))!),
     shop: placeAt(map, open.find((tile) => canReach(map, tile, map.shopkeeper!, SHOP_REACH))!),
     bank: placeAt(map, open.find((tile) => canReach(map, tile, map.banker!, SHOP_REACH))!),
@@ -164,6 +170,9 @@ export class Life {
   private maximum = 1;
   private healing = false;
   private mana = 0;
+  private poisoned = false;
+  /** Until it can drink again. */
+  private thirst = 0;
   /** Where its belongings lie. */
   private remains: Point | null = null;
   private triesLeft = 0;
@@ -276,6 +285,7 @@ export class Life {
     this.tradeLeft -= delta;
     this.untilTown -= delta;
     this.angry -= delta;
+    this.thirst -= delta;
     if (this.wait > 0) return;
     this.chase = null;
     if (this.health === 0) this.seekLife(tile);
@@ -300,13 +310,13 @@ export class Life {
       this.wait = 200;
       if (this.partner.asks && neighbours.has(this.partnerId)) this.send({ type: 'trade', id: this.partnerId });
     } else if (this.remains) this.recover(tile, this.remains);
-    else if (this.dress() || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : Math.max(this.still, 500);
+    else if (this.dress() || this.drink() || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : Math.max(this.still, 500);
     else if (Math.random() < 0.2 && this.askSomeone(tile, neighbours)) this.pause(500, 1_000);
     else if (this.at === 'home') this.liveAtHome(tile);
     else if (this.at === 'smithy') {
       if (!this.smelt() && !this.craft('anvil')) this.travel('workshop', this.town.workshop);
     } else if (this.at === 'workshop') {
-      if (!this.craft('workbench') && !this.craft('loom')) this.travel('shop', this.town.shop);
+      if (!this.craft('workbench') && !this.craft('loom') && !this.craft('alchemytable')) this.travel('shop', this.town.shop);
     } else if (this.at === 'shop') {
       if (!this.shop()) this.travel('bank', this.town.bank);
     } else if (!this.bank()) {
@@ -330,7 +340,7 @@ export class Life {
         this.digging = this.toDig = false;
         this.still = 0;
         this.health = this.maximum = 1;
-        this.healing = false;
+        this.healing = this.poisoned = false;
         this.remains = this.chase = this.target = null;
         this.foes.clear();
         break;
@@ -395,6 +405,7 @@ export class Life {
       case 'ghost':
         if (message.id !== this.id) break;
         tally[message.ghost ? 'died' : 'returned']++;
+        if (message.ghost) this.poisoned = false;
         this.everReturned ||= !message.ghost;
         this.urgent = true;
         this.wait = this.still = 0;
@@ -409,12 +420,28 @@ export class Life {
         this.wait = this.still = message.name ? 11_000 : 0;
         if (message.name) this.send({ type: 'answer', yes: true });
         break;
+      case 'poisoned':
+        if (message.id === this.id) {
+          this.poisoned = message.poisoned;
+          if (message.poisoned) tally.poisoned++;
+        } else if (message.poisoned && message.id === this.lastTarget) tally.foesPoisoned++;
+        break;
+      case 'drank':
+        if (message.id !== this.id) break;
+        this.thirst = DRINK_MS;
+        tally.drunk++;
+        if (message.kind === 'curepotion') tally.cured++;
+        break;
+      case 'coated':
+        if (message.doses === DOSES) tally.coated++;
+        break;
       case 'mana':
         this.mana = message.mana;
         break;
       case 'spell':
         if (message.id !== this.id) break;
-        if (message.result === 'works') tally[kindOfSpell(message.spell).heals ? 'spellsHealed' : 'spellsHit']++;
+        if (message.result === 'works') tally[isForPeople(message.spell) ? 'spellsHealed' : 'spellsHit']++;
+        if (message.result === 'works' && message.spell === 'cure') tally.cured++;
         this.wait = this.still = 0;
         break;
       case 'castingEnded':
@@ -423,6 +450,7 @@ export class Life {
         break;
       case 'healed':
         if (message.id === this.id && message.amount > 0) tally.healed++;
+        if (message.id === this.id && message.cured) tally.cured++;
         if (message.id === this.id) this.healing = false;
         break;
       case 'healing':
@@ -498,7 +526,7 @@ export class Life {
         if (message.material && message.kind !== 'ingot') tally.workedBetter++; // or tried to: at first that mostly fails
         if (message.result === 'failed') break;
         tally[message.kind === 'ingot' ? 'smelted' : message.kind === 'arrow' ? 'arrowsMade'
-          : ({ tinkering: 'tinkered', carpentry: 'carved', tailoring: 'sewn', blacksmithing: 'crafted' } as const)[RECIPES[message.kind as Craftable].skill]]++;
+          : ({ tinkering: 'tinkered', carpentry: 'carved', tailoring: 'sewn', blacksmithing: 'crafted', alchemy: 'brewed' } as const)[RECIPES[message.kind as Craftable].skill]]++;
         break;
       case 'repaired':
         tally.repaired++;
@@ -650,7 +678,8 @@ export class Life {
   private get goods(): ItemView[] {
     if (this.role !== 'worker') return this.pack.filter(({ kind }) => !GEAR.includes(kind) && kind !== this.favourite && !this.isNew(kind));
     const kept = new Set<ItemKind>();
-    return this.pack.filter(({ kind, material }) => !(material && !isCraftable(kind)) && (!(TOOLS as readonly ItemKind[]).includes(kind) || kept.size === kept.add(kind).size));
+    const brews = this.skills.alchemy >= 300;
+    return this.pack.filter(({ kind, material }) => !(brews && BREWING.some(([one]) => one === kind)) && !(material && !isCraftable(kind)) && (!(TOOLS as readonly ItemKind[]).includes(kind) || kept.size === kept.add(kind).size));
   }
 
   private seekLife(tile: Point): void {
@@ -673,6 +702,18 @@ export class Life {
       if (--this.triesLeft === 0) this.remains = null;
     } else this.goal = { tile: remains, route: distancesTo(this.map, this.map.size, remains) };
     this.untilTown = Math.max(this.untilTown, 30_000);
+  }
+
+  /** Drinks what helps, and puts poison on its blade. */
+  private drink(): boolean {
+    this.wait = 300;
+    const wanted: Potion | null = this.poisoned ? 'curepotion' : this.health < this.maximum * 0.7 ? 'healingpotion' : this.role === 'mage' && this.mana < 10 ? 'manapotion' : null;
+    const potion = this.thirst <= 0 && this.pack.find(({ kind }) => kind === wanted);
+    if (potion) this.send({ type: 'drink', id: potion.id });
+    const blade = this.role !== 'worker' && this.worn.find(({ kind, doses }) => takesPoison(kind) && !doses);
+    const poison = blade && this.pack.find(({ kind }) => kind === 'poisonpotion');
+    if (poison) this.send({ type: 'envenom', id: poison.id, weapon: blade.id });
+    return Boolean(potion || poison);
   }
 
   private dress(): boolean {
@@ -705,7 +746,7 @@ export class Life {
     const armed = [...this.worn, ...this.pack].some(({ kind }) => kind === this.favourite);
     for (const { id, kind, amount, place, fixed } of this.items.values()) {
       if (fixed) continue; // in somebody's house
-      const herb = this.role === 'mage' && isHerb(kind);
+      const herb = (this.role === 'mage' && isHerb(kind)) || isPotion(kind) || kind === 'poisonpotion';
       if (!herb && !this.isNew(kind) && (armed || kind !== this.favourite)) continue;
       if (place.in !== 'ground' || distance(tile, place) > HUNT_RANGE || !hasLine(this.sight, tile, place)) continue;
       if (canReach(this.map, tile, place)) this.send({ type: 'move', id, amount: herb ? amount : 1, to: { in: 'pack', at: null } });
@@ -722,7 +763,8 @@ export class Life {
     const [foe] = [...this.foes].filter(near).sort((a, b) => distance(tile, a[1]) - distance(tile, b[1]));
     if (!foe) return false;
     const [id, at] = foe;
-    const spell = pick((['lightning', 'fireball', 'chill', 'firedart'] as const).filter((one) => this.canCast(one)));
+    const { monster } = this.foes.get(id)!;
+    const spell = pick((['lightning', 'fireball', 'chill', 'firedart', 'poison'] as const).filter((one) => this.canCast(one) && !(one === 'poison' && monster && kindOfMonster(monster).immune)));
     if (spell && distance(tile, at) <= SPELL_RANGE && hasLine(this.sight, tile, at)) return this.cast(spell, id);
     if (this.target !== id) this.send({ type: 'attack', id });
     this.bindUp();
@@ -750,6 +792,7 @@ export class Life {
   /** Itself, or now and then whoever is close, who may be well. */
   private heal(tile: Point, neighbours: ReadonlyMap<number, Point>): boolean {
     if (this.role === 'worker') return false;
+    if (this.poisoned && this.canCast('cure')) return this.cast('cure', this.id);
     if (this.health < this.maximum && !this.healing && this.canCast('heal')) return this.cast('heal', this.id);
     if (this.healing || this.bindUp()) return true;
     const near = Math.random() < 0.05 && pick([...neighbours].filter(([, other]) => canReach(this.map, tile, other)));
@@ -870,7 +913,7 @@ export class Life {
   private shop(): boolean {
     this.pause(300, 800);
     const gold = this.pack.find(({ kind }) => kind === 'gold')?.amount ?? 0;
-    if (this.role !== 'worker' && this.supply(gold)) return true;
+    if ((this.role !== 'worker' || this.skills.alchemy >= 300) && this.supply(gold)) return true;
     const missing = this.role === 'worker' && TOOLS.find((tool) => !this.pack.some(({ kind }) => kind === tool));
     if (missing && gold >= SELLS[missing]) {
       this.send({ type: 'buy', kind: missing, amount: 1 });
@@ -912,7 +955,7 @@ export class Life {
   private supply(gold: number): boolean {
     const have = (wanted: ItemKind) => [...this.items.values()]
       .filter(({ kind, place }) => kind === wanted && place.in !== 'ground' && place.in !== 'bag').reduce((sum, { amount }) => sum + amount, 0);
-    const wanted: [Ware, number][] = [['bandage', 20], ...(this.role === 'archer' ? [['bow', 1], ['arrow', 40]] as [Ware, number][] : this.role === 'mage' ? [['spellbook', 1], ...HERBS.map((herb) => [herb, 20])] as [Ware, number][] : [])];
+    const wanted: [Ware, number][] = this.role === 'worker' ? BREWING : [['bandage', 20], ...(this.role === 'archer' ? [['bow', 1], ['arrow', 40]] as [Ware, number][] : this.role === 'mage' ? [['spellbook', 1], ...HERBS.map((herb) => [herb, 20])] as [Ware, number][] : [])];
     for (const [kind, enough] of wanted) {
       const amount = Math.min(enough - have(kind), Math.floor(gold / SELLS[kind]) * (LOTS[kind] ?? 1));
       if (amount <= 0) continue;

@@ -17,7 +17,7 @@ test('one piece of metal is enough, and a metal shield or weapon is none', () =>
 
 test('each spell needs so much Magery, and never fails from somewhere on', () => {
   const windows = Object.fromEntries(Object.entries(SPELLS).map(([spell, { task }]) => [spell, [task.from, task.sure]]));
-  expect(windows).toEqual({ heal: [0, 40], firedart: [0, 40], chill: [10, 60], fireball: [20, 70], greaterheal: [30, 100], lightning: [40, 100] });
+  expect(windows).toEqual({ heal: [0, 40], firedart: [0, 40], chill: [10, 60], fireball: [20, 70], greaterheal: [30, 100], lightning: [40, 100], cure: [10, 60], poison: [20, 70] });
   expect(successChance(399, SPELLS.lightning.task)).toBe(0);
 });
 

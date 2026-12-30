@@ -8,7 +8,8 @@ import {
   type Access, type Corpse, type Slot, type Worn,
 } from '../shared/items.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
-import { SPELLS, herbsOf, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
+import { DOSES, POTIONS, isPotion, potionDetails, takesPoison } from '../shared/potions.ts';
+import { SPELLS, herbsOf, isForPeople, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
 import type { Breakable } from '../shared/world-map.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
 import { DEEDS, type HouseView, type Vendor } from '../shared/houses.ts';
@@ -38,6 +39,7 @@ export interface Person {
   name: string;
   title: string | null;
   ghost: boolean;
+  poisoned: boolean;
 }
 
 /** Those who are always there and answer a click. */
@@ -105,7 +107,7 @@ export interface Ground extends HouseGround, VendorGround {
 
 /** What the pointer shows on something that a tool in use, or a bandage, is good for. */
 const BREAKABLE_NAMES: Record<Breakable, string> = { barrel: 'Barrels', crate: 'Crates', pot: 'Pots', hay: 'Hay' };
-const USES: Record<Workplace | 'person', Cursor> = { rock: 'mine', tree: 'chop', forge: 'smelt', anvil: 'smith', workbench: 'smith', loom: 'smith', person: 'heal' };
+const USES: Record<Workplace | 'person', Cursor> = { rock: 'mine', tree: 'chop', forge: 'smelt', anvil: 'smith', workbench: 'smith', loom: 'smith', alchemytable: 'smith', person: 'heal' };
 
 /** Where things are made. */
 const STATIONS = [...new Set(Object.values(RECIPES).map(({ station }) => station))].filter((station) => station !== null);
@@ -183,6 +185,8 @@ export class Inventory {
   private readonly recipeList = document.createElement('ul');
   private readonly recipes = new Map<Craftable, CraftRow>();
   private readonly repairs = document.createElement('ul');
+  /** Repairs, contracts and recycling, which potions have none of. */
+  private readonly upkeep = document.createElement('div');
   private readonly noRepairs = document.createElement('p');
   /** For each craft of the station, a contract that the player could write. */
   private readonly contracts = document.createElement('ul');
@@ -237,8 +241,10 @@ export class Inventory {
   private gift: { item: number; amount: number; person: number } | null = null;
   /** What can be done with a person who was clicked with the right button. */
   private readonly menu = document.createElement('div');
-  /** A tool, bandage or spell waiting for the player to click what to use it on. */
-  private aiming: { tool: ItemView; at: Workplace | 'person' } | { spell: Spell } | null = null;
+  /** A tool, bandage, spell or potion of poison waiting for the player to click what to use it on. */
+  private aiming: { tool: ItemView; at: Workplace | 'person' } | { spell: Spell } | { poison: ItemView } | null = null;
+  /** Whether the character is, which the scene is told. */
+  poisoned = false;
   private pointer: { at: Point; target: EventTarget | null } | null = null;
 
   constructor(canvas: HTMLCanvasElement, ground: Ground, send: (message: ClientMessage) => void) {
@@ -313,6 +319,10 @@ export class Inventory {
         if (event.button !== 0) return;
         if ('spell' in aiming) {
           this.cast(aiming.spell, this.castableUnder(aiming.spell, at(event)));
+          return;
+        }
+        if ('poison' in aiming) {
+          ground.notice('Poison only goes on a dagger or rapier that you carry or hold.');
           return;
         }
         const { tool, at: kind } = aiming;
@@ -571,9 +581,9 @@ export class Inventory {
       this.showText(`${monster.name}. ${monster.away > (this.shootingRange ?? Infinity) ? 'You cannot hit it from here.' : 'Double-click to attack.'}`, pointer!.at);
     }
     else if (item) this.showTip(item, pointer!.at);
-    else if (seen) this.showText(`${seen.ghost ? 'The ghost of ' : ''}${nameWithTitle(seen)}${person && !person.ghost ? '. Right-click to trade.' : ''}`, pointer!.at);
+    else if (seen) this.showText(`${seen.ghost ? 'The ghost of ' : ''}${nameWithTitle(seen)}${seen.poisoned ? ', poisoned' : ''}${person && !person.ghost ? '. Right-click to trade.' : ''}`, pointer!.at);
     else if (breakable && !this.ground.isGhost()) this.showText(`${BREAKABLE_NAMES[breakable.kind]}. Double-click to smash.`, pointer!.at);
-    else if (resident === 'healer') this.showText('The healer. Click to be brought back to life.', pointer!.at);
+    else if (resident === 'healer') this.showText(this.ground.isGhost() ? 'The healer. Click to be brought back to life.' : 'The healer. Click to be cured of poison.', pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);
     else if (vendor) this.showText(`${vendor.name}, a vendor. ${vendor.idle ? 'It does not sell at the moment.' : 'Click to see what it sells.'}`, pointer!.at);
@@ -608,6 +618,7 @@ export class Inventory {
   /** What the pointer looks like while the player chooses what to use something on. */
   private aimed(aiming: NonNullable<typeof this.aiming>, screen: Point): Cursor {
     if ('spell' in aiming) return this.castableUnder(aiming.spell, screen) === null ? 'aim' : 'cast';
+    if ('poison' in aiming) return 'aim';
     return this.fits(aiming.at, screen) ? USES[aiming.at] : 'aim';
   }
 
@@ -628,7 +639,7 @@ export class Inventory {
   private fillBook(): void {
     const note = document.createElement('p');
     const list = document.createElement('ul');
-    note.textContent = 'Stand still while you cast: a step or a wound ends the spell. The numbers are keys that cast without the mouse, healing yourself.';
+    note.textContent = 'Stand still while you cast: a step or a wound ends the spell. The numbers are keys that cast without the mouse, healing and curing yourself.';
     note.style.marginBottom = '12px';
     for (const [i, spell] of (Object.keys(SPELLS) as Spell[]).entries()) {
       const { name, herbs } = SPELLS[spell];
@@ -661,17 +672,17 @@ export class Inventory {
 
   private aimSpell(spell: Spell): void {
     this.aiming = { spell };
-    this.ground.notice(`Click ${kindOfSpell(spell).heals ? 'whom to heal: yourself or someone in sight' : 'a monster in sight'}. Escape cancels.`);
+    this.ground.notice(`Click ${isForPeople(spell) ? `whom to ${kindOfSpell(spell).cures ? 'cure' : 'heal'}: yourself or someone in sight` : 'a monster in sight'}. Escape cancels.`);
   }
 
   /** Whoever a spell could be for, drawn at a point. */
   private castableUnder(spell: Spell, screen: Point): number | null {
-    if (!kindOfSpell(spell).heals) return this.ground.monsterUnder(screen)?.id ?? null;
+    if (!isForPeople(spell)) return this.ground.monsterUnder(screen)?.id ?? null;
     return this.ground.personInView(screen)?.id ?? (this.ground.isOwn(screen) ? this.ground.ownId() : null);
   }
 
   private cast(spell: Spell, id: number | null): void {
-    if (id === null) this.ground.notice(kindOfSpell(spell).heals ? 'There is nobody to heal there.' : 'There is nothing to cast that at.');
+    if (id === null) this.ground.notice(isForPeople(spell) ? 'There is nobody there.' : 'There is nothing to cast that at.');
     else this.send({ type: 'cast', spell, id });
   }
 
@@ -791,7 +802,9 @@ export class Inventory {
     const heading = document.createElement('h3');
     const note = document.createElement('p');
     const percent = (share: number) => `${Math.round(share * 100)}%`;
-    note.textContent = `Every attempt wears your tool a little. Exceptional things last ${percent(EXCEPTIONAL_DURABILITY - 1)} longer. Weapons then also do `
+    note.textContent = 'Every attempt wears your tool a little.';
+    const exceptional = document.createElement('p');
+    exceptional.textContent = `Exceptional things last ${percent(EXCEPTIONAL_DURABILITY - 1)} longer. Weapons then also do `
       + `${percent(EXCEPTIONAL.damage)} more damage, and armour protects ${percent(EXCEPTIONAL.protection)} more.`;
     heading.textContent = 'Repair';
     const recycleHeading = document.createElement('h3');
@@ -805,8 +818,9 @@ export class Inventory {
     const contractNote = document.createElement('p');
     contractHeading.textContent = 'Repair contracts';
     contractNote.textContent = 'Whoever holds one can have one thing repaired as well as you could when you wrote it, without a tool, but brings the material.';
-    this.craft.content.append(this.choices, this.recipeList, note, heading, this.noRepairs, this.repairs, contractHeading, contractNote, this.contracts,
+    this.upkeep.append(exceptional, heading, this.noRepairs, this.repairs, contractHeading, contractNote, this.contracts,
       recycleHeading, recycleNote, this.noRecyclables, this.recyclables);
+    this.craft.content.append(this.choices, this.recipeList, note, this.upkeep);
   }
 
   /** Compares every recipe, repair and recycling with the skill and with what is directly in the backpack, as the server does. */
@@ -852,7 +866,7 @@ export class Inventory {
       const thing = { kind, material: this.chosenFor(kind) };
       const { success, exceptional } = craftChances(this.skillsNow[recipeOf(kind).skill], kind, thing.material);
       row.look(thing);
-      show(row, thing, needsOf(kind, thing.material), `Success ${percent(success)}, exceptional ${percent(exceptional)}`);
+      show(row, thing, needsOf(kind, thing.material), `Success ${percent(success)}${kindOf({ kind }).durability ? `, exceptional ${percent(exceptional)}` : ''}${potionDetails(kind) ? `. ${potionDetails(kind)}` : ''}`);
     }
 
     const focused = [this.repairs, this.recyclables].find((list) => list.contains(document.activeElement));
@@ -976,6 +990,7 @@ export class Inventory {
     const kinds = (Object.keys(RECIPES) as Craftable[]).filter((kind) => isMadeAt(kind, station));
     this.station = station;
     this.craft.rename([...new Set(kinds.map((kind) => SKILLS[recipeOf(kind).skill].name))].join(' and '));
+    this.upkeep.hidden = kinds.every((kind) => recipeOf(kind).skill === 'alchemy');
     this.offerMaterials(kinds);
     this.recipes.clear();
     for (const kind of kinds) {
@@ -1149,6 +1164,12 @@ export class Inventory {
     const current = () => this.items.get(item.id)!.item;
     button.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
+      if (this.aiming && 'poison' in this.aiming) {
+        const { poison } = this.aiming;
+        this.aiming = null;
+        this.send({ type: 'envenom', id: poison.id, weapon: item.id });
+        return;
+      }
       const box = button.getBoundingClientRect();
       this.begin(current(), event, { x: event.clientX - box.left, y: event.clientY - box.top });
     });
@@ -1405,6 +1426,17 @@ export class Inventory {
     } else if (item.kind === 'spellbook') {
       if (item.place.in !== 'pack') this.ground.notice('Take it into your backpack first.');
       else this.openBook();
+    } else if ((isPotion(item.kind) || item.kind === 'poisonpotion') && item.place.in !== 'pack') this.ground.notice('Take it into your backpack first.');
+    else if (isPotion(item.kind)) this.send({ type: 'drink', id: item.id });
+    else if (item.kind === 'poisonpotion' && byKeyboard) {
+      const blades = [...this.items.values()].map((one) => one.item).filter(({ kind, place: { in: where } }) => takesPoison(kind) && (where === 'worn' || where === 'pack'))
+        .sort((a, b) => Number(a.doses === DOSES) - Number(b.doses === DOSES) || Number(b.place.in === 'worn') - Number(a.place.in === 'worn'));
+      const blade = blades[0];
+      if (blade) this.send({ type: 'envenom', id: item.id, weapon: blade.id });
+      else this.ground.notice('You have no dagger or rapier to put it on.');
+    } else if (item.kind === 'poisonpotion') {
+      this.aiming = { poison: item };
+      this.ground.notice('Click a dagger or rapier in your backpack or in your hand. Escape cancels.');
     } else if (isHerb(item.kind) && item.place.in === 'ground') this.move(item, item.amount, { in: 'pack', at: null });
     else if (item.kind === 'sewingkit') {
       if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
@@ -1424,6 +1456,14 @@ export class Inventory {
     else if (item.place.in === 'worn') this.move(item, 1, { in: 'pack', at: null });
     else if (kindOf(item).slot) this.move(item, 1, { in: 'worn' });
     else this.ground.notice(`Nothing happens. A ${itemLabel({ ...item, amount: 1 })} cannot be opened, worn or used.`);
+  }
+
+  /** Drinks what helps most: against poison, or else for health. */
+  private drinkBest(): void {
+    const kind = this.poisoned ? 'curepotion' : 'healingpotion';
+    const potion = [...this.items.values()].find(({ item }) => item.kind === kind && item.place.in === 'pack' && !this.isOffered(item.id));
+    if (potion) this.send({ type: 'drink', id: potion.item.id });
+    else this.ground.notice(`You have no ${ITEM_KINDS[kind].one} in your backpack.`);
   }
 
   private smash({ x, y }: Point): void {
@@ -1456,10 +1496,10 @@ export class Inventory {
     if (isSpell(spell)) {
       event.preventDefault();
       this.aiming = null;
-      this.cast(spell, kindOfSpell(spell).heals ? this.ground.ownId() : this.ground.monsterToCastAt());
+      this.cast(spell, isForPeople(spell) ? this.ground.ownId() : this.ground.monsterToCastAt());
       return;
     }
-    if (!'ickefqtrhxb?'.includes(key)) return;
+    if (!'ickefqtrhxbg?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -1523,6 +1563,9 @@ export class Inventory {
       case 'h':
         this.bandage(this.ground.ownId());
         break;
+      case 'g':
+        this.drinkBest();
+        break;
       case 't':
         this.pressTrade(chosen, event.shiftKey);
         break;
@@ -1569,14 +1612,14 @@ class SheetRow {
 /** Under which heading a recipe stands. */
 function groupOf(kind: ItemKind): string {
   const { suit, slot } = kindOf({ kind });
-  return suit ? SUITS[suit].name : WEAPONS[kind] ? 'Weapons' : slot ? 'Shields' : kind === 'arrow' ? 'Arrows' : ['cloth', 'bandage', 'bag'].includes(kind) ? 'Cloth' : kindOf({ kind }).furniture ? 'Furniture' : 'Tools';
+  return kind in POTIONS || kind === 'poisonpotion' ? 'Potions' : suit ? SUITS[suit].name : WEAPONS[kind] ? 'Weapons' : slot ? 'Shields' : kind === 'arrow' ? 'Arrows' : ['cloth', 'bandage', 'bag'].includes(kind) ? 'Cloth' : kindOf({ kind }).furniture ? 'Furniture' : 'Tools';
 }
 
 /** All about an item, with lines of their own for what it does when worn. */
 function tipOf(item: ItemView): string {
   const fixed = item.fixed && (kindOf(item).bag ? `Fixed here, ${{ ...FOR_WHOM, owner: 'only for the owner' }[item.fixed]}` : 'Fixed here');
   const { holds } = kindOf(item);
-  return [itemDetails(item), gearDetails(item), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
+  return [itemDetails(item), gearDetails(item), potionDetails(item.kind), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
 }
 
 /** One thing to make or repair, with what it takes. */
@@ -1599,7 +1642,7 @@ class CraftRow {
     this.button.ariaLabel = `${verb} ${name}`;
     this.button.addEventListener('click', onClick);
     text.append(this.title, this.effect, this.materials, this.odds);
-    this.element.title = gearDetails(thing) ?? '';
+    this.element.title = gearDetails(thing) ?? potionDetails(thing.kind) ?? '';
     this.element.append(drawItem(thing), text, this.button);
   }
 

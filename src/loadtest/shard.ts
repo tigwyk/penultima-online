@@ -64,6 +64,8 @@ const items = Array.from({ length: Number(process.argv[4]) }, (_, i): ItemRecord
 }));
 // Worn things for tinkers and tailors, because few wear down while a test lasts, and repairs should be seen in every one.
 for (let i = 5; i < items.length; i += 10) Object.assign(items[i]!, { kind: i % 20 === 5 ? 'pickaxe' : 'leathertunic', amount: 1, durability: 10, maximum: 100 });
+// Potions for the fighters, none of whom brews.
+for (let i = 6; i < items.length; i += 10) Object.assign(items[i]!, { kind: (['curepotion', 'healingpotion', 'manapotion', 'poisonpotion'] as const)[(i - 6) / 10 % 4]!, amount: 1 });
 // Weapons for the fighters, who only begin with the simplest of each skill, and armour that they are strong enough for.
 const lairs = map.spawnAreas.filter(({ monster }) => monster === 'skeleton').map((area) => tilesIn(area).filter((tile) => map.isOpen(tile)));
 if (items.length > 0) {

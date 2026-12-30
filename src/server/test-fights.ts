@@ -16,7 +16,7 @@ export const FOE = -1;
 
 export const item = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {}): ItemRecord => ({
   id, kind, amount: 1, owner: ANN, bag: null, slot: null, x: 0, y: 0, z: 0, expires: null,
-  maker: null, durability: null, maximum: null, material: null, corpse: null, banked: false, fixed: null, vendor: null, price: null, each: false, turned: 0, repairs: null, ...change,
+  maker: null, durability: null, maximum: null, material: null, corpse: null, banked: false, fixed: null, vendor: null, price: null, each: false, turned: 0, repairs: null, doses: 0, ...change,
 });
 
 /** A map where one monster lives on one tile. */
@@ -60,7 +60,7 @@ export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random
   const count = (kind: ItemKind, owner?: number) => [...known.values()]
     .filter((record) => record.kind === kind && (owner === undefined || record.owner === owner))
     .reduce((sum, { amount }) => sum + amount, 0);
-  type Order = ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'answer' | 'healer' | 'forester' };
+  type Order = ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'answer' | 'healer' | 'forester' };
   return {
     sim, run, known, saved, count, first,
     do: (id: number, command: Order) => sim.command(id, command),

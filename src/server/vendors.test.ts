@@ -61,6 +61,17 @@ test('a repair contract that is sold by a vendor stays what it was, and the buye
   expect(w.known.get(210)).toMatchObject({ owner: SAM, vendor: null, ...written });
 });
 
+test('a vendor sells a poisoned blade with its poison', () => {
+  const w = home({ items: [...GOODS, item(210, 'dagger', { owner: ANN, doses: 3 })] });
+  expect(w.ask(ANN, { type: 'hire' })).toBeNull();
+  for (const who of [ANN, SAM]) expect(w.open(who, -V)).toBeNull();
+  w.sim.command(ANN, { type: 'stock', id: V, item: 210, amount: 1, price: 25, each: false });
+  const shown = said(w.run(), SAM, 'items').flatMap((message) => (message.type === 'items' ? message.items : []));
+  expect(shown).toMatchObject([{ id: 210, doses: 3 }]);
+  expect(w.ask(SAM, { type: 'purchase', item: 210, amount: 1, price: 25, each: false })).toBeNull();
+  expect(w.known.get(210)).toMatchObject({ owner: SAM, vendor: null, doses: 3 });
+});
+
 test('for another price than the buyer saw, nothing is sold', () => {
   const w = shop();
   w.sim.command(ANN, { type: 'stock', id: V, item: MACE, amount: 1, price: 61, each: false });

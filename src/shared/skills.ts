@@ -18,6 +18,7 @@ export const SKILLS = {
   tinkering: { name: 'Tinkering', title: 'Tinker', raises: 'dexterity' },
   carpentry: { name: 'Carpentry', title: 'Carpenter', raises: 'strength' },
   tailoring: { name: 'Tailoring', title: 'Tailor', raises: 'dexterity' },
+  alchemy: { name: 'Alchemy', title: 'Alchemist', raises: 'intelligence' },
 } as const satisfies Record<string, { name: string; title: string; raises: Attribute }>;
 export type Skill = keyof typeof SKILLS;
 

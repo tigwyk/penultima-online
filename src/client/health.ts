@@ -2,7 +2,7 @@ import type { Point } from '../shared/tiles.ts';
 import { ItemWindow } from './item-window.ts';
 
 /** Words that rise from a spot and fade: the damage of a blow, or health given back. */
-export type FloatKind = 'hurt' | 'miss' | 'block' | 'heal' | 'cast';
+export type FloatKind = 'hurt' | 'miss' | 'block' | 'heal' | 'cast' | 'poison';
 /** As long as the animation in the page's styles. */
 const FLOAT_MS = 1_100;
 
@@ -11,6 +11,8 @@ export class HealthBars {
   private readonly own = new Bar();
   private readonly mana = new Bar();
   private readonly foe = new Bar();
+  private readonly sated = document.createElement('p');
+  private thirst = 0;
   private readonly panel = document.createElement('section');
   private readonly window: ItemWindow;
   private readonly overhead = document.querySelector<HTMLElement>('#overhead')!;
@@ -23,7 +25,9 @@ export class HealthBars {
     this.own.element.classList.add('own');
     this.mana.element.classList.add('mana');
     this.mana.element.hidden = true;
-    this.panel.append(this.own.element, this.mana.element);
+    this.sated.className = 'sated';
+    this.sated.hidden = true;
+    this.panel.append(this.own.element, this.mana.element, this.sated);
     this.window = new ItemWindow(root, 'Target', onStop, signal);
     this.window.element.classList.add('foe');
     this.window.close.ariaLabel = 'Stop fighting';
@@ -33,8 +37,9 @@ export class HealthBars {
     this.window.moveTo(window.innerWidth / 2 - 110, 184);
   }
 
-  showOwn(health: number, maximum: number, low: boolean): void {
-    this.own.show('Your health', health, maximum, low ? 'Badly hurt: ' : 'You: ');
+  showOwn(health: number, maximum: number, low: boolean, poisoned: boolean): void {
+    this.own.show('Your health', health, maximum, poisoned ? 'Poisoned: ' : low ? 'Badly hurt: ' : 'You: ');
+    this.own.element.classList.toggle('poisoned', poisoned);
     this.own.element.classList.toggle('low', low);
   }
 
@@ -48,10 +53,25 @@ export class HealthBars {
   }
 
   /** `name` is what the player fights. */
-  showFoe(name: string, health: number, maximum: number): void {
+  showFoe(name: string, health: number, maximum: number, poisoned: boolean): void {
     this.window.element.hidden = false;
     this.window.heading.textContent = name;
-    this.foe.show(name, health, maximum);
+    this.foe.show(name, health, maximum, poisoned ? 'Poisoned: ' : '');
+    this.foe.element.classList.toggle('poisoned', poisoned);
+  }
+
+  /** Counts down to when the player can drink the next potion. */
+  showThirst(ms: number): void {
+    clearInterval(this.thirst);
+    const until = performance.now() + ms;
+    const tell = () => {
+      const seconds = Math.ceil((until - performance.now()) / 1_000);
+      this.sated.hidden = seconds <= 0;
+      this.sated.textContent = `Next potion in ${seconds} s`;
+      if (seconds <= 0) clearInterval(this.thirst);
+    };
+    tell();
+    this.thirst = window.setInterval(tell, 250);
   }
 
   hideFoe(): void {
@@ -86,6 +106,7 @@ export class HealthBars {
   }
 
   destroy(): void {
+    clearInterval(this.thirst);
     for (const timer of this.timers) clearTimeout(timer);
     for (const element of this.floats.keys()) element.remove();
   }

@@ -46,6 +46,7 @@ export const ITEM_KINDS = {
   tinkertools: { one: 'set of tinker\'s tools', many: 'sets of tinker\'s tools', weight: 200, durability: 150 },
   saw: { one: 'saw', many: 'saws', weight: 200, durability: 150 },
   sewingkit: { one: 'sewing kit', many: 'sewing kits', weight: 200, durability: 150 },
+  mortar: { one: 'mortar and pestle', many: 'mortars and pestles', weight: 300, durability: 150 },
   ingot: { one: 'iron ingot', many: 'iron ingots', weight: 100, stacks: true },
   arrow: { one: 'arrow', many: 'arrows', weight: 10, stacks: true },
   hide: { one: 'hide', many: 'hides', weight: 100, stacks: true },
@@ -58,6 +59,11 @@ export const ITEM_KINDS = {
   ginseng: { one: 'ginseng root', many: 'ginseng roots', weight: 10, stacks: true },
   nightshade: { one: 'sprig of nightshade', many: 'sprigs of nightshade', weight: 10, stacks: true },
   mandrake: { one: 'mandrake root', many: 'mandrake roots', weight: 10, stacks: true },
+  bottle: { one: 'empty bottle', many: 'empty bottles', weight: 20, stacks: true },
+  curepotion: { one: 'potion of cure', many: 'potions of cure', weight: 50, stacks: true },
+  healingpotion: { one: 'potion of healing', many: 'potions of healing', weight: 50, stacks: true },
+  manapotion: { one: 'potion of mana', many: 'potions of mana', weight: 50, stacks: true },
+  poisonpotion: { one: 'potion of poison', many: 'potions of poison', weight: 50, stacks: true },
   sword: { one: 'sword', many: 'swords', weight: 600, durability: 150, slot: 'right' },
   dagger: { one: 'dagger', many: 'daggers', weight: 100, durability: 150, slot: 'right' },
   rapier: { one: 'rapier', many: 'rapiers', weight: 300, durability: 150, slot: 'right' },
@@ -197,6 +203,8 @@ export interface ItemView {
   turned?: number;
   /** Only for repair contracts. */
   repairs?: Repairs;
+  /** How many hits the poison on a blade still lasts for. Missing when there is none. */
+  doses?: number;
 }
 
 /** Where a player wants an item. A container without a spot means wherever there is room in it. */
@@ -261,8 +269,9 @@ export interface Offer extends Omit<ItemView, 'place'> {
 
 /** The label, how worn it is and what its material does. */
 export function itemDetails(item: Omit<ItemView, 'place'>): string {
-  const { durability, maximum, corpse } = item;
+  const { durability, maximum, corpse, doses } = item;
   if (corpse) return `corpse of ${corpse.name}${corpse.of === 'person' ? '' : `, killed by ${corpse.heir}`}`;
   const effect = effectOf(item);
-  return itemLabel(item) + (durability === undefined ? '' : `, durability ${durability} of ${maximum}`) + (effect ? `, ${effect}` : '');
+  return itemLabel(item) + (durability === undefined ? '' : `, durability ${durability} of ${maximum}`) + (effect ? `, ${effect}` : '')
+    + (doses ? `, poisoned for ${doses} more ${doses === 1 ? 'hit' : 'hits'}` : '');
 }

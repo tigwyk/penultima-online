@@ -11,15 +11,17 @@ interface Suit {
   strength: number;
   /** What six pieces would take from the Dexterity that sets the pace of blows. */
   dexterity: number;
+  /** Nobody can meditate in it. */
+  metal: boolean;
 }
 
 /** What armour comes as, the lightest first. */
 export const SUITS = {
-  leather: { name: 'Leather', protection: 0.14, strength: 0, dexterity: 0 },
-  studded: { name: 'Studded leather', protection: 0.18, strength: 25, dexterity: 0 },
-  ringmail: { name: 'Ringmail', protection: 0.21, strength: 40, dexterity: 3 },
-  chainmail: { name: 'Chainmail', protection: 0.25, strength: 50, dexterity: 5 },
-  plate: { name: 'Plate', protection: 0.3, strength: 60, dexterity: 8 },
+  leather: { name: 'Leather', protection: 0.14, strength: 0, dexterity: 0, metal: false },
+  studded: { name: 'Studded leather', protection: 0.18, strength: 25, dexterity: 0, metal: false },
+  ringmail: { name: 'Ringmail', protection: 0.21, strength: 40, dexterity: 3, metal: true },
+  chainmail: { name: 'Chainmail', protection: 0.25, strength: 50, dexterity: 5, metal: true },
+  plate: { name: 'Plate', protection: 0.3, strength: 60, dexterity: 8, metal: true },
 } as const satisfies Record<string, Suit>;
 export type SuitKind = keyof typeof SUITS;
 

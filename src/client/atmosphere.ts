@@ -2,7 +2,7 @@ import type Phaser from 'phaser';
 import type { Point } from '../shared/tiles.ts';
 
 /** A soft round spot, for the light of fires and for mist. */
-const SPOT = 'spot';
+export const SPOT = 'spot';
 const SPOT_SIZE = 128;
 /** What burns, by the kind of its tile: where in its picture the foot of the flame is, how far above the ground it burns, and how wide its light is. */
 const FIRES = {

@@ -66,10 +66,13 @@ test('fighting and healing need little, but that must be right', () => {
   for (const good of [
     { type: 'attack', id: -1 }, { type: 'attack', id: 2 }, { type: 'takeAll', id: 3 }, { type: 'bandage', id: 1 },
     { type: 'answer', yes: false }, { type: 'healer' }, { type: 'forester' },
+    { type: 'cast', spell: 'fireball', id: -4 }, { type: 'cast', spell: 'heal', id: 1 },
   ]) expect(parse({ ...good, extra: 1 })).toEqual(good);
   for (const bad of [
     { type: 'attack' }, { type: 'attack', id: 0.5 }, { type: 'attack', id: '1' }, { type: 'attack', id: -(2 ** 40) },
     { type: 'takeAll', id: -1 }, { type: 'bandage', id: 0 }, { type: 'answer' }, { type: 'answer', yes: 1 },
+    { type: 'cast', spell: 'fireball' }, { type: 'cast', id: 1 }, { type: 'cast', spell: 'toString', id: 1 }, { type: 'cast', spell: ['heal'], id: 1 },
+    { type: 'cast', spell: 'heal', id: 0.5 }, { type: 'cast', spell: 'heal', id: 2 ** 60 },
   ]) expect(parse(bad)).toBeNull();
 });
 
@@ -92,7 +95,7 @@ test('only what exists can be set, and only to what is known', () => {
   const lock = { type: 'lock', what: 'mining', lock: 'fall' };
   expect(parseClientMessage(JSON.stringify({ ...lock, extra: 1 }))).toEqual(lock);
   expect(parseClientMessage(JSON.stringify({ ...lock, what: 'strength' }))).toEqual({ ...lock, what: 'strength' });
-  for (const bad of [{ what: 'magery' }, { what: 'toString' }, { what: '__proto__' }, { what: ['mining'] }, { what: null }, { lock: 'up' }, { lock: 1 }, { lock: ['fall'] }, { lock: null }]) {
+  for (const bad of [{ what: 'wizardry' }, { what: 'toString' }, { what: '__proto__' }, { what: ['mining'] }, { what: null }, { lock: 'up' }, { lock: 1 }, { lock: ['fall'] }, { lock: null }]) {
     expect(parseClientMessage(JSON.stringify({ ...lock, ...bad })), JSON.stringify(bad)).toBeNull();
   }
 });

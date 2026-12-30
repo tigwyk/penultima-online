@@ -16,7 +16,8 @@ import { looksFrom, randomLooks, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, strideOf } from '../shared/monsters.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
-import { attempt, learn, lesson, maxHealth, noLocks, noSkills, successChance, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { attempt, learn, lesson, maxHealth, maxMana, noLocks, noSkills, successChance, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
+import { SPELL_RANGE, damageOfSpell, healingOf, kindOfSpell, manaMs, wearsMetal, type Spell } from '../shared/spells.ts';
 import { SHOP_REACH, offerFor, priceOf, type Ware } from '../shared/shop.ts';
 import { gearOf, startOf, type Choice, type StartChoice } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point, type Position } from '../shared/tiles.ts';
@@ -27,6 +28,7 @@ import {
 import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
+import { Herbs } from './herbs.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
 import { Monsters, lootOf, refillOf, type Monster } from './monsters.ts';
 import { Resources, stateOf, type ResourceRecord } from './resources.ts';
@@ -86,6 +88,7 @@ export interface CharacterRecord extends Omit<CharacterView, 'looks'>, Sheet {
   template: StartChoice['template'] | null;
   /** 0 for a ghost. */
   health: number;
+  mana: number;
   /** Null for characters older than accounts, whom nobody can enter. */
   account: number | null;
 }
@@ -188,7 +191,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
+  | (ClientMessage & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -203,6 +206,13 @@ interface Healing {
   due: number | null;
   /** When the ghost has thought long enough. */
   until: number;
+}
+
+/** A spell being cast, and when it is done. */
+interface Casting {
+  spell: Spell;
+  target: Fighter;
+  due: number;
 }
 
 /** A backpack, bank box or bag, as the first part of a place inside it. */
@@ -242,6 +252,9 @@ export interface Character extends Sheet {
   health: number;
   /** When the next point of health returns. */
   regainAt: number;
+  mana: number;
+  /** When the next point of mana returns. */
+  manaAt: number;
   /** What it fights. */
   target: Monster | null;
   /** The earliest moment of its next swing or shot, whatever happens until then. */
@@ -255,6 +268,7 @@ export interface Character extends Sheet {
   /** Where its player knows of something better than it can take, with what that is. */
   toldBetter: Set<string>;
   healing: Healing | null;
+  casting: Casting | null;
   /** Who is putting a bandage on it. */
   healer: Character | null;
   /** At most one, also while nobody has answered. */
@@ -319,6 +333,7 @@ export class Simulation {
   private readonly rebuilt = new Set<number>();
   private readonly items: Items;
   private readonly resources: Resources;
+  private readonly herbs: Herbs;
   /** Rocks and trees that are empty and things that were smashed, by `placeOf`, and until when. */
   private readonly broken = new Map<string, Point & { until: number }>();
   private readonly monsters: Monsters;
@@ -353,6 +368,7 @@ export class Simulation {
     }
     for (const id of this.items.vendors) if (!this.vendor(id)) throw new Error(`Items are with vendor ${id}, who does not exist`);
     this.sight = sightOf(this.map);
+    this.herbs = new Herbs(map.herbAreas, this.items, (tile) => this.map.isOpen(tile) && !this.map.houseAt(tile), random);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.roster.set(rest.name.toLowerCase(), {
         ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
@@ -1043,7 +1059,7 @@ export class Simulation {
       character = {
         id: ++this.lastCharacter, name, account, looks: null, tint: 0, template: null, skills: noSkills(),
         attributes: { strength: 0, dexterity: 0, intelligence: 0 }, locks: noLocks(),
-        tile: this.spawnTile(), direction: 2, health: 0, ...atRest(),
+        tile: this.spawnTile(), direction: 2, health: 0, mana: 0, ...atRest(),
       };
       this.roster.set(key, character);
     }
@@ -1075,6 +1091,7 @@ export class Simulation {
       this.changed.add(character);
     }
     character.regainAt = this.now + REGAIN_MS;
+    character.manaAt = this.now + this.manaPace(character);
     this.present.set(character.id, character);
     this.grid.add(character);
     this.send(character, { type: 'welcome', ...describe(character), worn: this.wornOn(character) });
@@ -1089,6 +1106,7 @@ export class Simulation {
     character.attributes = { ...attributes };
     for (const [skill, points] of Object.entries(skills)) character.skills[skill as Skill] = points * 10;
     character.health = maxHealth(attributes);
+    character.mana = maxMana(attributes);
     this.changed.add(character);
     for (const [kind, amount] of gearOf(skills)) {
       this.items.create(kind, amount, this.spotIn({ in: 'pack', owner: character.id }), this.time, {}, { who: character.id, reason: 'start' });
@@ -1197,7 +1215,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'takeAll' | 'bandage' | 'cast' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1316,6 +1334,7 @@ export class Simulation {
       this.changed.add(character);
       const value = { ...character.skills, ...character.attributes }[what];
       this.send(character, { type: 'learned', what, value });
+      if (what === 'intelligence') this.setMana(character, character.mana); // the most it can have changed
       if (what !== 'strength') continue;
       character.health = Math.min(character.health, maxHealth(character.attributes)); // it may have fallen
       this.sendLoad(character);
@@ -1353,14 +1372,17 @@ export class Simulation {
     this.now = now;
     this.items.removeExpired(this.time);
     this.restore();
+    this.herbs.tick(this.time);
     for (const character of this.present.values()) {
       if (character.lingerUntil !== null && now >= character.lingerUntil) this.vanish(character);
       else {
         this.act(character, now);
         this.labour(character);
         this.tend(character);
+        this.finishSpell(character);
         this.fight(character);
         this.regain(character);
+        this.meditate(character);
       }
     }
     this.collapseNeglected();
@@ -1468,6 +1490,7 @@ export class Simulation {
         } else if (command.type === 'attack') this.attack(character, command.id);
         else if (command.type === 'takeAll') this.takeAll(character, command.id);
         else if (command.type === 'bandage') this.bandage(character, command.id);
+        else if (command.type === 'cast') this.cast(character, command);
         else if (command.type === 'answer') this.answer(character, command.yes);
         else if (command.type === 'healer') this.askHealer(character);
         else if (command.type === 'forester') this.askForester(character);
@@ -1542,7 +1565,7 @@ export class Simulation {
   /** Strikes or shoots at the target as soon as that is possible. The same rules hold for monsters. */
   private fight(fighter: Fighter): void {
     const { target } = fighter;
-    if (!target || !this.isDue(fighter.swingAt) || target.health === 0) return;
+    if (!target || !this.isDue(fighter.swingAt) || target.health === 0 || (!isMonster(fighter) && fighter.casting)) return;
     const stance = this.stanceOf(fighter, target);
     const { weapon } = stance;
     const pace = swingMs(weapon, stance.dexterity, stance.item?.material ?? undefined);
@@ -1576,9 +1599,7 @@ export class Simulation {
     const message: ServerMessage = {
       type: 'swing', id: fighter.id, direction: fighter.direction, target: target.id, damage, shot, blocked,
     };
-    const witnesses = new Set([...fighter.known, ...target.known]);
-    for (const one of [fighter, target]) if (!isMonster(one)) witnesses.add(one);
-    for (const witness of witnesses) this.send(witness, message);
+    this.tellWitnesses([fighter, target], message);
 
     if (!isMonster(fighter)) {
       this.changed.add(fighter);
@@ -1602,11 +1623,18 @@ export class Simulation {
 
   private canStrike(fighter: Fighter, target: Fighter, range: number): boolean {
     if (isMonster(target) && target.goingHome) return false;
-    // Or a doorway would be the safest place to hunt.
-    if (this.map.houseAt(fighter.tile) !== this.map.houseAt(target.tile)) return false;
-    if (range === 1) return canReach(this.map, fighter.tile, target.tile, 1);
-    return distance(fighter.tile, target.tile) <= range && this.isDue(fighter.busyUntil + STEADY_MS)
-      && hasLine(this.sight, fighter.tile, target.tile);
+    if (range === 1) return this.sharesRoof(fighter, target) && canReach(this.map, fighter.tile, target.tile, 1);
+    return this.isDue(fighter.busyUntil + STEADY_MS) && this.isInRange(fighter, target, range);
+  }
+
+  /** Whether an arrow or a spell would get there. */
+  private isInRange(from: Fighter, to: Fighter, range: number): boolean {
+    return this.sharesRoof(from, to) && distance(from.tile, to.tile) <= range && hasLine(this.sight, from.tile, to.tile);
+  }
+
+  /** Nothing goes into or out of a house, or a doorway would be the safest place to hunt. */
+  private sharesRoof(one: Fighter, other: Fighter): boolean {
+    return this.map.houseAt(one.tile) === this.map.houseAt(other.tile);
   }
 
   /** How well it fights, against a certain target where the blow is what matters. */
@@ -1665,6 +1693,7 @@ export class Simulation {
     const struck = this.wornBy(character).find((item) => kindOf(item).slot === place);
     if (struck) this.wearDown(character, struck, 1);
     this.endHealing(character, 'hurt');
+    this.endCasting(character, 'hurt');
     this.setHealth(character, character.health - damage);
     if (character.health === 0) this.die(character);
   }
@@ -1681,6 +1710,105 @@ export class Simulation {
     if (character.health === 0 || !this.isDue(character.regainAt)) return;
     character.regainAt = this.now + REGAIN_MS;
     if (character.health < maxHealth(character.attributes)) this.setHealth(character, character.health + 1);
+  }
+
+  /** How long the next point of mana takes. */
+  private manaPace(character: Character): number {
+    return manaMs({ meditation: character.skills.meditation, intelligence: character.attributes.intelligence }, wearsMetal(this.wornBy(character)));
+  }
+
+  private setMana(character: Character, mana: number): void {
+    const maximum = maxMana(character.attributes);
+    if (character.mana >= maximum) character.manaAt = this.now + this.manaPace(character);
+    character.mana = Math.min(maximum, mana);
+    this.changed.add(character);
+    this.send(character, { type: 'mana', mana: character.mana, maximum });
+  }
+
+  /** Each point that returns may raise Meditation. */
+  private meditate(character: Character): void {
+    if (character.health === 0 || character.mana >= maxMana(character.attributes) || !this.isDue(character.manaAt)) return;
+    character.manaAt = this.now + this.manaPace(character);
+    this.setMana(character, character.mana + 1);
+    if (!wearsMetal(this.wornBy(character))) this.tellLearned(character, learn(character, 'meditation', this.random));
+  }
+
+  /** Begins a spell. It must still be possible when it is done, and costs nothing before that. */
+  private cast(character: Character, { spell, id }: Command & { type: 'cast' }): void {
+    const target = id > 0 ? this.present.get(id) : this.monsters.get(id);
+    const reason = character.casting ? 'casting' : this.whyNotCast(character, spell, target);
+    if (reason) {
+      this.refuse(character, reason);
+      return;
+    }
+    this.rest(character);
+    if (isMonster(target!) && character.target !== target) {
+      this.setTarget(character, target);
+      this.tellHealth(target);
+    }
+    character.casting = { spell, target: target!, due: Math.max(this.now, character.busyUntil) + kindOfSpell(spell).ms };
+    this.tellWitnesses([character], { type: 'casting', id: character.id, spell });
+  }
+
+  private whyNotCast(character: Character, spell: Spell, target: Fighter | undefined): Refusal | null {
+    const { heals, mana, herbs, task } = kindOfSpell(spell);
+    if (!target || !(target === character || (isMonster(target) ? character.monsters.has(target) : character.known.has(target)))) return 'gone';
+    if (isMonster(target) ? heals : !heals) return heals ? 'inhuman' : 'peaceful';
+    if (!isMonster(target) && target.health === 0) return 'lifeless';
+    if (this.stacksOf(character, 'spellbook').length === 0) return 'spellbook';
+    if (character.skills.magery < task.from * 10) return 'unlearned';
+    if (character.mana < mana) return 'mana';
+    if (herbs.some((herb) => this.stacksOf(character, herb).length === 0)) return 'noHerbs';
+    if (!isMonster(target) && target.health >= maxHealth(target.attributes)) return 'healthy';
+    return (isMonster(target) && target.goingHome) || !this.isInRange(character, target, SPELL_RANGE) ? 'unseen' : null;
+  }
+
+  /** Finishes the spell under way, if there is one and it is time. */
+  private finishSpell(character: Character): void {
+    if (!character.casting || !this.isDue(character.casting.due)) return;
+    const { spell, target } = character.casting;
+    const reason = this.whyNotCast(character, spell, target);
+    if (reason) {
+      this.refuse(character, reason);
+      this.endCasting(character);
+      return;
+    }
+    character.casting = null;
+    const { mana, herbs, task, harms } = kindOfSpell(spell);
+    for (const herb of herbs) this.spend(character, { kind: herb, amount: 1 });
+    this.sendLoad(character);
+    this.setMana(character, character.mana - mana);
+    const { x, y } = character.tile;
+    character.direction = directionToward(tileToScreen({ x: target.tile.x - x, y: target.tile.y - y })) ?? character.direction;
+    const { magery } = character.skills; // before this spell teaches any
+    const { intelligence } = character.attributes;
+    const other = this.stanceOf(target);
+    const works = this.useSkill(character.id, 'magery', task);
+    const hits = works && (!harms || harms.sure || this.random() < hitChance(magery, other.skill));
+    const amount = !hits ? 0 : harms
+      ? Math.min(target.health, damageOfSpell(spell, { intelligence, magery }, other.armour, distance(character.tile, target.tile), this.random()))
+      : Math.min(maxHealth((target as Character).attributes) - target.health, healingOf(spell, magery, this.random()));
+    this.tellWitnesses([character, target], {
+      type: 'spell', id: character.id, spell, target: target.id, direction: character.direction, result: !works ? 'fails' : hits ? 'works' : 'misses', amount,
+    });
+    if (isMonster(target)) {
+      character.foughtAt = this.now;
+      if (hits) this.wound(target, character, amount);
+    } else if (hits) this.setHealth(target, target.health + amount);
+  }
+
+  /** Ends a spell before it is done. */
+  private endCasting(character: Character, reason?: 'hurt'): void {
+    if (!character.casting) return;
+    character.casting = null;
+    for (const other of character.known) this.send(other, { type: 'castingEnded', id: character.id });
+    this.send(character, { type: 'castingEnded', id: character.id, ...(reason && { reason }) });
+  }
+
+  /** Tells these and everyone who sees one of them, each once. */
+  private tellWitnesses(who: Fighter[], message: ServerMessage): void {
+    const witnesses = new Set(who.flatMap((one) => [...one.known, ...(isMonster(one) ? [] : [one])]));
+    for (const witness of witnesses) this.send(witness, message);
   }
 
   /** Tells whoever is told how healthy someone is: a character itself, and those who fight a monster. */
@@ -1730,6 +1858,7 @@ export class Simulation {
   private resurrect(character: Character, share: number): void {
     this.setHealth(character, Math.ceil(maxHealth(character.attributes) * share));
     character.regainAt = this.now + REGAIN_MS;
+    character.manaAt = this.now + this.manaPace(character);
     this.tellGhost(character);
   }
 
@@ -2078,7 +2207,9 @@ export class Simulation {
     return this.contentsOf({ in: 'pack', owner: character.id }).filter((item) => item.kind === kind && !this.isLocked(character, item));
   }
 
+  /** Ends work or a spell under way. */
   private rest(character: Character, why: { reason?: Hindrance; tool?: ItemKind } = {}): void {
+    this.endCasting(character);
     if (!character.work) return;
     character.work = null;
     this.announceWork(character, { type: 'rest', id: character.id }, { type: 'rest', id: character.id, ...why });
@@ -2666,6 +2797,7 @@ export class Simulation {
     this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } });
     this.sendLoad(character);
     this.tellHealth(character);
+    this.send(character, { type: 'mana', mana: character.mana, maximum: maxMana(attributes) });
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
     if (items.length > 0) this.send(character, { type: 'items', items: items.map(viewItem) });
     this.tellDeparted(character);
@@ -2777,7 +2909,7 @@ export class Simulation {
       return { type: 'enter', id, name: MONSTERS[kind].name, direction, working: false, monster: kind, ...tile };
     }
     return {
-      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.health === 0 && { ghost: true }), ...(who.title && { title: who.title }),
+      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.casting && { casting: who.casting.spell }), ...(who.health === 0 && { ghost: true }), ...(who.title && { title: who.title }),
     };
   }
 
@@ -2826,7 +2958,7 @@ function hasRoomFor(stack: Item, thing: Pick<ItemView, 'kind' | 'material'>, amo
   return stacksWith(stack, thing) && stack.amount + amount <= MAX_STACK;
 }
 
-function viewItem({ expires: _, corpse, ...view }: Item): ItemView {
+function viewItem({ expires: _, wild: ___, corpse, ...view }: Item): ItemView {
   if (!corpse) return view;
   const { until: __, ...who } = corpse;
   return { ...view, corpse: who };
@@ -2851,7 +2983,7 @@ function atRest() {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
     open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0, prey: null, warnedAt: -Infinity,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
-    healing: null, healer: null, title: null, muted: new Set<number>(),
+    healing: null, healer: null, casting: null, manaAt: 0, title: null, muted: new Set<number>(),
   };
 }
 
@@ -2865,6 +2997,6 @@ function describe(character: Character): CharacterView {
 }
 
 function record(character: Character): CharacterRecord {
-  const { looks, tint, template, skills, attributes, locks, health, account } = character;
-  return { ...describe(character), looks, tint, account, template, health, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
+  const { looks, tint, template, skills, attributes, locks, health, mana, account } = character;
+  return { ...describe(character), looks, tint, account, template, health, mana, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
 }

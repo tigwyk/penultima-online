@@ -66,7 +66,7 @@ async function play(port: number, name: string) {
 }
 
 const saved = async () => (await other.query<CharacterRecord>(
-  'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health FROM characters ORDER BY id',
+  'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana FROM characters ORDER BY id',
 )).rows;
 
 test('metals, what areas hold and what is in the bank are saved, and what is older than all these still loads', async () => {
@@ -85,6 +85,16 @@ test('metals, what areas hold and what is in the bank are saved, and what is old
   new Simulation({ random: Math.random, map: testMap(), ...loaded });
   await shard.save({ ...world, characters: [], items: [], resources: [{ ...resources[0]!, holds: null }] });
   expect((await shard.load()).resources).toContainEqual({ ...resources[0], holds: null });
+  await shard.close();
+});
+
+test('mana is saved with its character', async () => {
+  const shard = await ShardDatabase.open(database.url);
+  const world = { time: 0, ...people(['Ann']), removedItems: [], resources: [], gold: [] };
+  for (const mana of [17, 4]) {
+    await shard.save({ ...world, characters: [{ ...world.characters[0]!, mana }] });
+    expect((await shard.load()).characters.find(({ id }) => id === world.characters[0]!.id)).toMatchObject({ mana });
+  }
   await shard.close();
 });
 

@@ -2,13 +2,14 @@ import type { Point } from '../shared/tiles.ts';
 import { ItemWindow } from './item-window.ts';
 
 /** Words that rise from a spot and fade: the damage of a blow, or health given back. */
-export type FloatKind = 'hurt' | 'miss' | 'block' | 'heal';
+export type FloatKind = 'hurt' | 'miss' | 'block' | 'heal' | 'cast';
 /** As long as the animation in the page's styles. */
 const FLOAT_MS = 1_100;
 
-/** The player's own health, which always shows, the health of what it fights, and numbers over heads. */
+/** The player's own health, which always shows, its mana if it knows magic, the health of what it fights, and numbers over heads. */
 export class HealthBars {
   private readonly own = new Bar();
+  private readonly mana = new Bar();
   private readonly foe = new Bar();
   private readonly panel = document.createElement('section');
   private readonly window: ItemWindow;
@@ -20,7 +21,9 @@ export class HealthBars {
     this.panel.className = 'health';
     this.panel.ariaLabel = 'Your health';
     this.own.element.classList.add('own');
-    this.panel.append(this.own.element);
+    this.mana.element.classList.add('mana');
+    this.mana.element.hidden = true;
+    this.panel.append(this.own.element, this.mana.element);
     this.window = new ItemWindow(root, 'Target', onStop, signal);
     this.window.element.classList.add('foe');
     this.window.close.ariaLabel = 'Stop fighting';
@@ -33,6 +36,15 @@ export class HealthBars {
   showOwn(health: number, maximum: number, low: boolean): void {
     this.own.show('Your health', health, maximum, low ? 'Badly hurt: ' : 'You: ');
     this.own.element.classList.toggle('low', low);
+  }
+
+  showMana(mana: number, maximum: number): void {
+    this.mana.show('Your mana', mana, maximum, 'Mana: ');
+  }
+
+  /** Whether the player has any use for mana. */
+  setMage(mage: boolean): void {
+    this.mana.element.hidden = !mage;
   }
 
   /** `name` is what the player fights. */

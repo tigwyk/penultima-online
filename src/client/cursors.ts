@@ -17,6 +17,7 @@ const CURSORS = {
   chop: [4, 4, 'crosshair'],
   smelt: [16, 16, 'crosshair'],
   heal: [16, 16, 'crosshair'],
+  cast: [2, 2, 'crosshair'],
   smith: [4, 4, 'pointer'],
   shop: [16, 16, 'pointer'],
   trade: [16, 16, 'default'],

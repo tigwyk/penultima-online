@@ -115,7 +115,7 @@ test('at the cap a gain is taken from the highest that is set to fall and can, o
   expect(values).toEqual({ a: 100, b: 59, c: 56, d: 10 });
 });
 
-test('with thirteen skills, lessons and changing locks, no limit is ever passed', () => {
+test('with fifteen skills, lessons and changing locks, no limit is ever passed', () => {
   for (const luck of [() => 0, seeded()]) {
     const random = seeded(77);
     const pick = <T>(all: readonly T[]) => all[Math.floor(random() * all.length)]!;
@@ -124,7 +124,7 @@ test('with thirteen skills, lessons and changing locks, no limit is ever passed'
     const skills: Record<string, number> = Object.assign(now.skills, Object.fromEntries(made.map((name) => [name, 0])));
     const locks: Record<string, Lock> = Object.assign(now.locks, Object.fromEntries(made.map((name) => [name, 'rise' as Lock])));
     const names = Object.keys(skills);
-    expect(names).toHaveLength(13);
+    expect(names).toHaveLength(15);
     let falls = 0;
     let most = 0;
     let lessons = 0;
@@ -165,7 +165,6 @@ test('with thirteen skills, lessons and changing locks, no limit is ever passed'
 test('every template is one that a player could put together', () => {
   for (const template of Object.values(TEMPLATES)) {
     expect(isAllowedStart(template), template.name).toBe(true);
-    expect(template.attributes.intelligence).toBe(START_ATTRIBUTES.least); // which the player is not asked for
   }
 });
 

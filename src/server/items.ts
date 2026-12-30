@@ -48,6 +48,8 @@ export interface CorpseRecord extends Corpse {
 export interface Item extends ItemView {
   expires: number | null;
   corpse?: CorpseRecord;
+  /** It grew where it lies and nobody has touched it: it neither vanishes nor is saved. */
+  wild?: true;
 }
 
 /** What sets a new item apart from others of its kind. */
@@ -213,10 +215,15 @@ export class Items {
     return this.add('corpse', 1, place, time, {}, corpse);
   }
 
+  /** Something that grows on the ground. */
+  sprout(kind: ItemKind, amount: number, place: Place, time: number): Item {
+    return this.add(kind, amount, place, time, {}, undefined, true);
+  }
+
   /** Without counting it as new, because it may be split off from something. */
-  private add(kind: ItemKind, amount: number, place: Place, time: number, make: Make, corpse?: CorpseRecord): Item {
+  private add(kind: ItemKind, amount: number, place: Place, time: number, make: Make, corpse?: CorpseRecord, wild = false): Item {
     const item: Item = {
-      id: ++this.lastId, kind, amount, place, expires: null, ...quality(kind, make), ...(corpse && { corpse }),
+      id: ++this.lastId, kind, amount, place, expires: null, ...quality(kind, make), ...(corpse && { corpse }), ...(wild && { wild }),
     };
     this.byId.set(item.id, item);
     this.arrive(item, null, place, time);
@@ -336,6 +343,7 @@ export class Items {
     const removed: number[] = [];
     for (const id of this.changed) {
       const item = this.byId.get(id);
+      if (item?.wild) continue;
       if (item) items.push(record(item));
       else removed.push(id);
     }
@@ -353,7 +361,8 @@ export class Items {
 
   private arrive(item: Item, from: Place | null, to: Place, time: number): void {
     item.place = to;
-    item.expires = to.in === 'ground' && !item.fixed ? time + lifetimeOf(item) : null;
+    if (from) delete item.wild;
+    item.expires = to.in === 'ground' && ages(item) ? time + lifetimeOf(item) : null;
     this.index(item);
     this.changed.add(item.id);
     this.listener(item, from, to);
@@ -385,7 +394,7 @@ export class Items {
       const there = this.byTile.get(key);
       if (there) there.add(item);
       else this.byTile.set(key, new Set([item]));
-      if (item.fixed) return;
+      if (!ages(item)) return;
       const lifetime = lifetimeOf(item);
       const aging = this.aging.get(lifetime);
       if (aging) aging.add(item);
@@ -406,7 +415,7 @@ export class Items {
       const there = this.byTile.get(key)!;
       there.delete(item);
       if (there.size === 0) this.byTile.delete(key);
-      if (!item.fixed) this.aging.get(lifetimeOf(item))!.delete(item);
+      if (ages(item)) this.aging.get(lifetimeOf(item))!.delete(item);
       return;
     }
     this.addWeight(place, -this.weigh(item));
@@ -435,6 +444,11 @@ export class Items {
       at = at.in === 'bag' ? this.byId.get(at.bag)?.place : undefined;
     }
   }
+}
+
+/** Whether an item on the ground vanishes some day. */
+function ages({ fixed, wild }: Item): boolean {
+  return !fixed && !wild;
 }
 
 function lifetimeOf({ corpse }: Item): number {

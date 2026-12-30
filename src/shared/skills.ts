@@ -10,6 +10,8 @@ export const SKILLS = {
   parrying: { name: 'Parrying', title: 'Shieldbearer', raises: 'dexterity' },
   tactics: { name: 'Tactics', title: 'Tactician', raises: 'dexterity' },
   healing: { name: 'Healing', title: 'Healer', raises: 'dexterity' },
+  magery: { name: 'Magery', title: 'Mage', raises: 'intelligence' },
+  meditation: { name: 'Meditation', title: 'Mystic', raises: 'intelligence' },
   mining: { name: 'Mining', title: 'Miner', raises: 'strength' },
   lumberjacking: { name: 'Lumberjacking', title: 'Lumberjack', raises: 'strength' },
   blacksmithing: { name: 'Blacksmithing', title: 'Smith', raises: 'strength' },
@@ -146,6 +148,10 @@ export function maxHealth({ strength }: Sheet['attributes']): number {
 
 export function maxStamina({ dexterity }: Sheet['attributes']): number {
   return dexterity;
+}
+
+export function maxMana({ intelligence }: Sheet['attributes']): number {
+  return intelligence;
 }
 
 export function total(values: Record<string, number>): number {

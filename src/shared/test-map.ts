@@ -1,9 +1,10 @@
 import type { Workplace } from './gathering.ts';
+import type { HerbArea } from './spells.ts';
 import type { Point } from './tiles.ts';
 import { contains, type Breakable, type Ground, type Rect, type SpawnArea } from './world-map.ts';
 
 /** An empty square map for tests, with obstacles where asked. Everyone starts around `spawn`. */
-export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], breakables = [], shopkeeper = null, healer = null, banker = null, forester = null, spawnAreas = [] }: {
+export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], breakables = [], shopkeeper = null, healer = null, banker = null, forester = null, spawnAreas = [], herbAreas = [] }: {
   size?: number;
   blocked?: [x: number, y: number][];
   walls?: [x: number, y: number, edges: number][];
@@ -14,6 +15,7 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
   banker?: Point | null;
   forester?: Point | null;
   spawnAreas?: SpawnArea[];
+  herbAreas?: HerbArea[];
   /** These block their tiles. */
   sources?: [x: number, y: number, source: Workplace][];
   /** So do these. */
@@ -25,7 +27,7 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
   return {
     size,
     spawn: { ...spawn, width: 1, height: 1 },
-    shopkeeper, healer, banker, forester, spawnAreas,
+    shopkeeper, healer, banker, forester, spawnAreas, herbAreas,
     buildings: inn ? [inn] : [],
     isGrass: () => true,
     isOpen: ({ x, y }) => x >= 0 && y >= 0 && x < size && y < size && !closed.has(y * size + x),

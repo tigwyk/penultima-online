@@ -290,6 +290,12 @@ const LAIRS = ([
   ['bear', 4, 224, 66, 20, 20], ['bear', 4, 12, 212, 20, 20], ['bear', 4, 192, 230, 20, 18],
 ] as const).map(([name, limit, x, y, width, height]) => ({ name, limit, x, y, width, height }));
 
+/** Where herbs grow: what heals just outside the town, and the rest further out, but nowhere that something attacks. */
+const HERB_PLACES = ([
+  ['garlic', 108, 90], ['garlic', 153, 132], ['ginseng', 76, 92], ['ginseng', 124, 153],
+  ['nightshade', 212, 148], ['nightshade', 132, 12], ['mandrake', 84, 60], ['mandrake', 164, 212],
+] as const).map(([name, x, y]) => ({ name, limit: 8, x, y, width: 14, height: 14 }));
+
 /** Where hungry wolves roam, down to where the deer are. Too thick a wood would keep them from it. */
 const HUNTING_GROUND = { x: 161, y: 40, width: 28, height: 55 };
 
@@ -675,6 +681,8 @@ export function generate(seed: number) {
 
   for (const region of REGIONS) areas.push({ type: 'region', ...region });
   areas.push({ name: 'town', type: 'town', x: SIZE / 2 - TOWN_RADIUS, y: SIZE / 2 - TOWN_RADIUS, width: 2 * TOWN_RADIUS + 1, height: 2 * TOWN_RADIUS + 1 });
+
+  areas.push(...HERB_PLACES.map((place) => ({ type: 'herbs', ...place })));
 
   const tileLayers = [...layers].map(([name, data], i) => ({
     type: 'tilelayer' as const,

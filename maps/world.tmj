@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 47,
+ "nextobjectid": 55,
  "tilesets": [
   {
    "firstgid": 1,
@@ -2858,6 +2858,150 @@
      "y": 6656,
      "width": 3136,
      "height": 3136
+    },
+    {
+     "id": 47,
+     "type": "herbs",
+     "name": "garlic",
+     "rotation": 0,
+     "visible": true,
+     "x": 6912,
+     "y": 5760,
+     "width": 896,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "id": 48,
+     "type": "herbs",
+     "name": "garlic",
+     "rotation": 0,
+     "visible": true,
+     "x": 9792,
+     "y": 8448,
+     "width": 896,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "id": 49,
+     "type": "herbs",
+     "name": "ginseng",
+     "rotation": 0,
+     "visible": true,
+     "x": 4864,
+     "y": 5888,
+     "width": 896,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "id": 50,
+     "type": "herbs",
+     "name": "ginseng",
+     "rotation": 0,
+     "visible": true,
+     "x": 7936,
+     "y": 9792,
+     "width": 896,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "id": 51,
+     "type": "herbs",
+     "name": "nightshade",
+     "rotation": 0,
+     "visible": true,
+     "x": 13568,
+     "y": 9472,
+     "width": 896,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "id": 52,
+     "type": "herbs",
+     "name": "nightshade",
+     "rotation": 0,
+     "visible": true,
+     "x": 8448,
+     "y": 768,
+     "width": 896,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "id": 53,
+     "type": "herbs",
+     "name": "mandrake",
+     "rotation": 0,
+     "visible": true,
+     "x": 5376,
+     "y": 3840,
+     "width": 896,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 8
+      }
+     ]
+    },
+    {
+     "id": 54,
+     "type": "herbs",
+     "name": "mandrake",
+     "rotation": 0,
+     "visible": true,
+     "x": 10496,
+     "y": 13568,
+     "width": 896,
+     "height": 896,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 8
+      }
+     ]
     }
    ]
   }

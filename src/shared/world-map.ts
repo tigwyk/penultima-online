@@ -1,5 +1,6 @@
 import { WORKPLACES, type Workplace } from './gathering.ts';
 import { isMonsterKind, type MonsterKind } from './monsters.ts';
+import { isHerb, type HerbArea } from './spells.ts';
 import type { Point } from './tiles.ts';
 import { EDGE, type Terrain } from './world.ts';
 
@@ -56,9 +57,9 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `hunting-ground`, `region` or `town`, where nothing breaks. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region` or `town`, where nothing breaks. */
   kind: string;
-  /** How many live there. Only for `monsters`, whose name is what lives there. */
+  /** How many live or grow there. Only for `monsters` and `herbs`, whose name is what does. */
   limit?: number;
 }
 
@@ -80,6 +81,7 @@ export interface Ground extends Terrain {
   readonly banker: Point | null;
   readonly forester: Point | null;
   readonly spawnAreas: readonly SpawnArea[];
+  readonly herbAreas: readonly HerbArea[];
   /** Those of the map itself. */
   readonly buildings: readonly Rect[];
   isGrass(tile: Point): boolean;
@@ -114,6 +116,7 @@ export class WorldMap implements Ground {
   readonly banker: Point | null;
   readonly forester: Point | null;
   readonly spawnAreas: readonly SpawnArea[];
+  readonly herbAreas: readonly HerbArea[];
   readonly buildings: readonly Area[];
   readonly areas: readonly Area[];
   readonly layers: readonly Layer[];
@@ -202,6 +205,11 @@ export class WorldMap implements Ground {
       byId.set(objects[i]!.id, { monster: name, limit, x, y, width, height });
     });
     this.spawnAreas = [...byId.values()];
+    this.herbAreas = areas.filter(({ kind }) => kind === 'herbs').map(({ name, limit, x, y, width, height }) => {
+      if (!isHerb(name)) throw new Error(`Unknown herb "${name}"`);
+      if (!limit) throw new Error(`The area of "${name}" at (${x}, ${y}) needs a property "limit" above 0`);
+      return { herb: name, limit, x, y, width, height };
+    });
     areas.forEach(({ kind, x, y, width, height }, i) => {
       if (kind !== 'hunting-ground') return;
       const [wolves, deer] = (['wolf', 'deer'] as const).map((monster) => {

@@ -10,7 +10,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 
 1. The pictures are purchased and not in Git. On a new machine, copy them in once:
    `node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" "<folder of the projectiles pack>" "<folder of the cursors>" "<folder of the animals pack>" "<.unitypackage of Character Creator 2D - Fantasy>"`
-   The last four are optional: without them, arrows, animals and people are plain shapes and the mouse has the browser's own pointers.
+   The last four are optional: without them, arrows, spells, animals and people are plain shapes and the mouse has the browser's own pointers.
 2. Open `maps/world.tmj` in Tiled, change it and save it in the same format.
 3. Run `npm test`. It explains common mistakes, such as a building nobody can reach.
 4. Restart the server and reload the page. Both must have the same map, or players get pulled back.
@@ -25,13 +25,14 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 | `things` | Trees, rocks, furniture, and tall wheat, which does not block. |
 | `walls-front` | Walls on the south and east edges, and their corner. |
 | `roof-1`, `roof-2`, `roof-3` | Rings of roof, from the eaves up. |
-| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `hunting-ground`, `region` or `town`. |
+| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region` or `town`. |
 
 - A picture's ending, `_N`, `_E`, `_S` or `_W`, is the edge a wall stands on. North is the upper right of the screen, east the lower right. For the corner `Wall D10`, `_N` covers north and east, `_E` south and east, `_S` south and west, `_W` north and west.
 - Every building needs an area of class `building` over all its tiles. The game uses it to hide the roof and, for `inn`, to know who is resting there.
 - New characters appear on the open tiles of the `spawn` area.
 - The shopkeeper stands on the first tile of the `shopkeeper` area, the healer on that of the `healer` area, the banker on that of the `banker` area, and the forester on that of the `forester` area.
 - An area of class `monsters` is named after what lives there, such as `skeleton`, `wolf` or `sheep` (the names in `src/shared/monsters.ts`), and has a number property `limit`: how many.
+- An area of class `herbs` is named after what grows there: `garlic`, `ginseng`, `nightshade` or `mandrake`. Its number property `limit` says how many plants.
 - An area of class `hunting-ground` is where wolves roam while they are hungry. Its object properties `wolf` and `deer` name the `monsters` area those wolves live in, and that of the deer they live off. It covers all of the wolves' own area.
 - An area of class `region` has the name that players read when they enter it. Where several overlap, the last one counts.
 - A tile with a property `breaks` (`barrel`, `crate`, `pot` or `hay`) can be smashed, except in an area of class `town`. Rocks and trees break by themselves when they are empty.

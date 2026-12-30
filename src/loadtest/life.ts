@@ -8,6 +8,7 @@ import { DEEDS, areaOf, type HouseView, type Site, type VendorView } from '../sh
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { SHIELDS, WEAPONS } from '../shared/combat.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
+import { HERBS, SPELL_RANGE, SPELLS, isHerb, kindOfSpell, type Spell } from '../shared/spells.ts';
 import { LESSON_MOST, noSkills, type Skill } from '../shared/skills.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, sightOf, type WorldMap } from '../shared/world-map.ts';
@@ -26,7 +27,7 @@ const MOVES_OUT_MS = 3_600_000;
 const WORK_MS = 3_000;
 const TOOLS = ['pickaxe', 'axe', 'hammer', 'tinkertools', 'saw', 'sewingkit'] as const satisfies Ware[];
 /** What fighters keep for themselves. */
-const GEAR: ItemKind[] = ['buckler', 'woodenshield', 'shield', 'heater', 'bow', 'bandage', 'arrow'];
+const GEAR: ItemKind[] = ['buckler', 'woodenshield', 'shield', 'heater', 'bow', 'bandage', 'arrow', 'spellbook', ...HERBS];
 /** What fighters fight with. Each has a favourite, which it looks for on the ground. */
 export const ARMS = Object.keys(WEAPONS) as ItemKind[];
 export const MELEE = ARMS.filter((kind) => WEAPONS[kind]!.range === 1);
@@ -42,13 +43,15 @@ const SPOILS: ItemKind[] = ['hide', 'wool', 'feather'];
 /** How often each thing was really done, by all bots together. */
 export type Tally = Record<
   'taken' | 'dropped' | 'stowed' | 'banked' | 'withdrawn' | 'gathered' | 'smelted' | 'crafted' | 'tinkered' | 'carved' | 'arrowsMade' | 'sewn' | 'repaired' | 'recycled' | 'bought' | 'sold' | 'traded'
-  | 'taught' | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered' | 'deerKilled' | 'toldOfHungryWolves', number
+  | 'taught' | 'skinned' | 'foundBetter' | 'workedBetter' | 'dressed' | 'blocked' | 'parryingRose' | 'struck' | 'shot' | 'killed' | 'looted' | 'healed' | 'died' | 'returned' | 'recovered' | 'deerKilled' | 'toldOfHungryWolves'
+  | 'spellsHit' | 'spellsHealed' | 'spellsLost' | 'herbsPicked', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
   return {
     taken: 0, dropped: 0, stowed: 0, banked: 0, withdrawn: 0, gathered: 0, smelted: 0, crafted: 0, tinkered: 0, carved: 0, arrowsMade: 0, sewn: 0, repaired: 0, recycled: 0, bought: 0, sold: 0, traded: 0, taught: 0, skinned: 0, foundBetter: 0, workedBetter: 0, dressed: 0, blocked: 0, parryingRose: 0,
     struck: 0, shot: 0, killed: 0, looted: 0, healed: 0, died: 0, returned: 0, recovered: 0, deerKilled: 0, toldOfHungryWolves: 0,
+    spellsHit: 0, spellsHealed: 0, spellsLost: 0, herbsPicked: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
   };
 }
@@ -58,7 +61,7 @@ export interface Work {
   town: Town;
   tally: Tally;
   /** Fighters hunt around their home. Workers, which is the default, only strike back. */
-  role?: 'worker' | 'warrior' | 'archer';
+  role?: 'worker' | 'warrior' | 'archer' | 'mage';
   /** What a fighter likes best. */
   favourite?: ItemKind;
   /** With a partner, it does nothing but exchange plate tunics, over and over. */
@@ -160,6 +163,7 @@ export class Life {
   private health = 1;
   private maximum = 1;
   private healing = false;
+  private mana = 0;
   /** Where its belongings lie. */
   private remains: Point | null = null;
   private triesLeft = 0;
@@ -296,7 +300,7 @@ export class Life {
       this.wait = 200;
       if (this.partner.asks && neighbours.has(this.partnerId)) this.send({ type: 'trade', id: this.partnerId });
     } else if (this.remains) this.recover(tile, this.remains);
-    else if (this.dress() || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : 500;
+    else if (this.dress() || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : Math.max(this.still, 500);
     else if (Math.random() < 0.2 && this.askSomeone(tile, neighbours)) this.pause(500, 1_000);
     else if (this.at === 'home') this.liveAtHome(tile);
     else if (this.at === 'smithy') {
@@ -405,6 +409,18 @@ export class Life {
         this.wait = this.still = message.name ? 11_000 : 0;
         if (message.name) this.send({ type: 'answer', yes: true });
         break;
+      case 'mana':
+        this.mana = message.mana;
+        break;
+      case 'spell':
+        if (message.id !== this.id) break;
+        if (message.result === 'works') tally[kindOfSpell(message.spell).heals ? 'spellsHealed' : 'spellsHit']++;
+        this.wait = this.still = 0;
+        break;
+      case 'castingEnded':
+        if (message.reason && message.id === this.id) tally.spellsLost++;
+        if (message.id === this.id) this.wait = this.still = 0;
+        break;
       case 'healed':
         if (message.id === this.id && message.amount > 0) tally.healed++;
         if (message.id === this.id) this.healing = false;
@@ -440,6 +456,11 @@ export class Life {
           if (this.digging && item.place.in === 'pack' && (item.kind === 'ore' || item.kind === 'log')) tally[item.material ? 'foundBetter' : 'gathered']++;
           if (item.place.in === 'worn' && pieceOf(item.kind) && this.items.get(item.id)?.place.in === 'pack') tally.dressed++;
           if (item.place.in === 'pack' && SPOILS.includes(item.kind) && !['pack', 'bank'].includes(this.items.get(item.id)?.place.in ?? '')) tally.skinned++;
+          if (item.place.in === 'pack' && isHerb(item.kind) && this.at === 'home') {
+            // Most join a stack that it has, which then grows.
+            const before = this.items.get(item.id);
+            if (before && (before.place.in === 'ground' || before.amount < item.amount)) tally.herbsPicked++;
+          }
           this.items.set(item.id, item);
         }
         break;
@@ -671,8 +692,9 @@ export class Life {
     return item !== undefined;
   }
 
-  /** Whether it is armour that it could put on where it wears none. */
+  /** Whether it is armour that it could put on where it wears none. Mages want none, because metal keeps their mana from returning. */
   private isNew(kind: ItemKind): boolean {
+    if (this.role === 'mage') return false;
     const piece = pieceOf(kind);
     return piece !== null && piece.strength <= this.strength && !this.worn.some((other) => kindOf(other).slot === kindOf({ kind }).slot);
   }
@@ -681,10 +703,12 @@ export class Life {
   private fetch(tile: Point): boolean {
     if (this.role === 'worker' || this.at !== 'home') return false;
     const armed = [...this.worn, ...this.pack].some(({ kind }) => kind === this.favourite);
-    for (const { id, kind, place } of this.items.values()) {
-      if (!this.isNew(kind) && (armed || kind !== this.favourite)) continue;
+    for (const { id, kind, amount, place, fixed } of this.items.values()) {
+      if (fixed) continue; // in somebody's house
+      const herb = this.role === 'mage' && isHerb(kind);
+      if (!herb && !this.isNew(kind) && (armed || kind !== this.favourite)) continue;
       if (place.in !== 'ground' || distance(tile, place) > HUNT_RANGE || !hasLine(this.sight, tile, place)) continue;
-      if (canReach(this.map, tile, place)) this.send({ type: 'move', id, amount: 1, to: { in: 'pack', at: null } });
+      if (canReach(this.map, tile, place)) this.send({ type: 'move', id, amount: herb ? amount : 1, to: { in: 'pack', at: null } });
       else this.chase = place;
       return true;
     }
@@ -698,6 +722,8 @@ export class Life {
     const [foe] = [...this.foes].filter(near).sort((a, b) => distance(tile, a[1]) - distance(tile, b[1]));
     if (!foe) return false;
     const [id, at] = foe;
+    const spell = pick((['lightning', 'fireball', 'chill', 'firedart'] as const).filter((one) => this.canCast(one)));
+    if (spell && distance(tile, at) <= SPELL_RANGE && hasLine(this.sight, tile, at)) return this.cast(spell, id);
     if (this.target !== id) this.send({ type: 'attack', id });
     this.bindUp();
     const range = Math.max(1, ...this.worn.map(({ kind }) => WEAPONS[kind]?.range ?? 1));
@@ -724,10 +750,25 @@ export class Life {
   /** Itself, or now and then whoever is close, who may be well. */
   private heal(tile: Point, neighbours: ReadonlyMap<number, Point>): boolean {
     if (this.role === 'worker') return false;
+    if (this.health < this.maximum && !this.healing && this.canCast('heal')) return this.cast('heal', this.id);
     if (this.healing || this.bindUp()) return true;
     const near = Math.random() < 0.05 && pick([...neighbours].filter(([, other]) => canReach(this.map, tile, other)));
+    if (near && this.canCast('heal')) return this.cast('heal', near[0]);
     if (near && this.pack.some(({ kind }) => kind === 'bandage')) this.send({ type: 'bandage', id: near[0] });
     return Boolean(near);
+  }
+
+  private canCast(spell: Spell): boolean {
+    const { mana, herbs, task } = SPELLS[spell];
+    return this.role === 'mage' && this.mana >= mana && this.skills.magery >= task.from * 10
+      && [...herbs, 'spellbook'].every((wanted) => this.pack.some(({ kind }) => kind === wanted));
+  }
+
+  /** Stands still until the server says how it went. */
+  private cast(spell: Spell, id: number): true {
+    this.send({ type: 'cast', spell, id });
+    this.wait = this.still = SPELLS[spell].ms + 500;
+    return true;
   }
 
   private bindUp(): boolean {
@@ -871,7 +912,7 @@ export class Life {
   private supply(gold: number): boolean {
     const have = (wanted: ItemKind) => [...this.items.values()]
       .filter(({ kind, place }) => kind === wanted && place.in !== 'ground' && place.in !== 'bag').reduce((sum, { amount }) => sum + amount, 0);
-    const wanted: [Ware, number][] = [['bandage', 20], ...(this.role === 'archer' ? [['bow', 1], ['arrow', 40]] as [Ware, number][] : [])];
+    const wanted: [Ware, number][] = [['bandage', 20], ...(this.role === 'archer' ? [['bow', 1], ['arrow', 40]] as [Ware, number][] : this.role === 'mage' ? [['spellbook', 1], ...HERBS.map((herb) => [herb, 20])] as [Ware, number][] : [])];
     for (const [kind, enough] of wanted) {
       const amount = Math.min(enough - have(kind), Math.floor(gold / SELLS[kind]) * (LOTS[kind] ?? 1));
       if (amount <= 0) continue;

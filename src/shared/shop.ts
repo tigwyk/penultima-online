@@ -3,16 +3,17 @@ import { newDurability, type ItemKind, type ItemView } from './items.ts';
 /** What the shopkeeper sells, in gold for one lot, which is one unless `LOTS` says more. The supply never ends. */
 export const SELLS = {
   pickaxe: 30, axe: 44, hammer: 30, tinkertools: 20, saw: 30, sewingkit: 20, dagger: 25, mace: 45, bow: 60, arrow: 1, bandage: 2, bag: 20,
+  spellbook: 40, garlic: 2, ginseng: 2, nightshade: 2, mandrake: 2,
   smalldeed: 2_000, mediumdeed: 5_000,
 } as const satisfies Partial<Record<ItemKind, number>>;
 export type Ware = keyof typeof SELLS;
 
-/** How many the price in `SELLS` is for. An archer shoots hundreds of arrows an hour. */
-export const LOTS: Partial<Record<Ware, number>> = { arrow: 5 };
+/** How many the price in `SELLS` is for. An archer shoots hundreds of arrows an hour, and a mage uses as many herbs. */
+export const LOTS: Partial<Record<Ware, number>> = { arrow: 5, garlic: 5, ginseng: 5, nightshade: 5, mandrake: 5 };
 
 /** What the shopkeeper pays for one, new and ordinary. Far below what the same would cost here, or gold could be made from nothing. */
 const BUYS: Partial<Record<ItemKind, number>> = {
-  ore: 1, log: 1, ingot: 3, hide: 2, wool: 1, cloth: 1, pickaxe: 15, axe: 22, hammer: 14, tinkertools: 7, saw: 14, sewingkit: 7, buckler: 27, shield: 40, heater: 60,
+  ore: 1, log: 1, ingot: 3, hide: 2, wool: 1, cloth: 1, spellbook: 15, pickaxe: 15, axe: 22, hammer: 14, tinkertools: 7, saw: 14, sewingkit: 7, buckler: 27, shield: 40, heater: 60,
   dagger: 10, rapier: 27, spear: 42, katana: 27, sword: 33, waraxe: 46, mace: 20, warhammer: 53,
   staff: 7, woodenshield: 10, bow: 8, crossbow: 15,
   leathercap: 5, leathergloves: 7, leathergorget: 9, leathersleeves: 9, leatherleggings: 22, leathertunic: 27,

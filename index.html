@@ -223,6 +223,7 @@
         .health, .ghost { left: auto; right: 12px; translate: none; }
         #bar { bottom: 60px; }
         .ghost { bottom: 104px; }
+        body:has(.mana:not([hidden])) #bar { bottom: 86px; }
       }
       .ghost p, .life p { margin: 0; }
       .foe { width: 200px; }
@@ -236,6 +237,8 @@
       .own span { font-size: 15px; line-height: 26px; }
       .own.low { border-color: #ffd98a; outline: 2px solid #ffd98a; }
       .own.low div { background: #c03a2b; }
+      .mana { margin-top: 3px; }
+      .mana div { background: #7a4fc0; }
       .life { width: 296px; }
       .life button { margin-right: 8px; }
       .life button:focus, .all:focus { outline: 2px solid #ffe28a; }
@@ -246,6 +249,8 @@
       .block { color: #9cc4ff; }
       .miss p, .block p { font-size: 15px; }
       .heal { color: #9dea8c; }
+      .cast { color: #cdb8ff; }
+      .cast p { font-size: 16px; }
       @keyframes rise { 60% { opacity: 1; } to { opacity: 0; transform: translateY(-34px); } }
       @media (prefers-reduced-motion: reduce) { @keyframes rise { to { opacity: 1; } } }
       /* The figure faces the player, so that its right hand is on the left. */
@@ -348,6 +353,7 @@
         #bar { gap: 8px; }
         #bar kbd { display: none; }
         #chat { bottom: 150px; }
+        body:has(.mana:not([hidden])) #chat { bottom: 176px; }
         #log { max-height: 6em; }
         .ghost { bottom: 250px; }
         .house, .vendor { max-height: calc(100vh - 230px); }
@@ -460,6 +466,13 @@
         <dt>Smash</dt><dd>Double-click a barrel, crate, pot or hay bale outside the town, or <kbd>F</kbd> next to it</dd>
         <dt>Stop</dt><dd><kbd>Esc</kbd></dd>
         <dt>Bandage yourself</dt><dd><kbd>H</kbd></dd>
+      </dl>
+      <h3>Magic</h3>
+      <dl>
+        <dt>Cast a spell</dt><dd>Double-click your spellbook, or <kbd>B</kbd>, choose a spell and click whom it is for. Or press <kbd>1</kbd> to <kbd>6</kbd>: healing is then for you, the rest for what you fight or the nearest monster</dd>
+        <dt>Finish it</dt><dd>Stand still. A step or a wound ends the spell, but costs nothing. Spells reach 10 steps</dd>
+        <dt>Mana</dt><dd>As much as your Intelligence. It returns with time, faster with Meditation, which does not work in ringmail, chainmail or plate</dd>
+        <dt>Herbs</dt><dd>Each spell uses some up. Double-click those that grow wild: garlic and ginseng near the town, nightshade and mandrake further out. The shopkeeper sells them too</dd>
       </dl>
       <h3>Good to know</h3>
       <p>If you die, click the healer, right of the square. Then fetch your belongings from your corpse. What is in your bank box, up and right of the square, stays there.</p>

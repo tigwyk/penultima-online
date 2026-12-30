@@ -336,8 +336,9 @@ const RESERVED = new Set([
   'penultima', 'healer', 'shopkeeper', 'banker', 'forester',
 ]);
 
-/** Whether a name could pass for the game itself. */
+/** Whether a name could pass for the game itself, or for that of another player, because two spaces look like one. */
 export function isReservedName(name: string): boolean {
+  if (name.includes('  ')) return true;
   const words = name.toLowerCase().split(/[' -]+/);
   return [...words, words.join('')].some((word) => RESERVED.has(word));
 }

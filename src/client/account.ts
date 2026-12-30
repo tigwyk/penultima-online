@@ -20,7 +20,7 @@ interface Account {
 
 export const DENIALS: Record<Denial, string> = {
   taken: 'Somebody else has that name. Choose another.',
-  reserved: 'That name could pass for the game itself. Choose another.',
+  reserved: 'That name could pass for the game itself or for another player. Choose another.',
   full: 'You already have two characters.',
   playing: 'Your other character is still in the world.',
   agree: 'Agree to the rules first.',

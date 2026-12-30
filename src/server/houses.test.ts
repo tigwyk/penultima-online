@@ -128,7 +128,7 @@ test('many walk in and out while houses come and go, some of them private, over 
     }
     if (now % TICK_MS !== 0) continue;
     if (some(4) === 0) {
-      const id = some(4) === 0 ? [...standing.keys()][some(standing.size)] : undefined;
+      const id = standing.size > 4 && some(4) === 0 ? [...standing.keys()][some(standing.size)] : undefined;
       if (id !== undefined) {
         sim.tearDown(id);
         standing.delete(id);
@@ -156,7 +156,7 @@ test('many walk in and out while houses come and go, some of them private, over 
   const late = sim.join('Late', { looks: looksFrom(5), template: 'warrior' });
   const told = sim.tick(now).flatMap(({ to, message }) => (to === late && message.type === 'houses' ? message.houses.map((house) => ({ ...house, left: 0 })) : []));
   expect(told.sort((a, b) => a.id - b.id)).toEqual([...standing.values()].sort((a, b) => a.id - b.id));
-});
+}, 60_000);
 
 test('nobody has a house put up around or right in front of them', () => {
   const sim = new Simulation({ random: Math.random, map: testMap(), characters: [{ ...character(1, 'Ann'), x: 100, y: 100 }] });

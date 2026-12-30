@@ -14,6 +14,7 @@ import { LESSON_MOST, noSkills, type Skill } from '../shared/skills.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, sightOf, type WorldMap } from '../shared/world-map.ts';
 import { canReach, distance, distancesTo, hasLine, type Terrain } from '../shared/world.ts';
+import type { Talk } from './talk.ts';
 
 /** How far from home a bot looks for a rock or tree of its own. */
 const DIG_RANGE = 12;
@@ -81,6 +82,8 @@ export interface Work {
   mender?: boolean;
   /** With a house that will collapse, it waits for that and then takes what it can from there. */
   looter?: { site: Site; taken: number };
+  /** Whether it also writes to others alone, mutes and reports them, and may be kicked. */
+  talk?: { bots: number; talk: Talk };
   /** Where it begins, as if it had just come there. */
   start?: 'home' | 'smithy' | 'shop' | 'bank';
 }

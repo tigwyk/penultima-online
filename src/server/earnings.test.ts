@@ -166,9 +166,9 @@ function mine() {
   return { gold: ore * offerFor({ kind: 'ore' })!, kills: 0, deaths: 0, bandages: 0, arrows: 0, potions: 0, herbs: 0 };
 }
 
-function perHour(session: () => Record<string, number>) {
-  const all = Array.from({ length: SESSIONS }, session);
-  const hours = SESSIONS * SESSION_MS / 3_600_000;
+function perHour(session: () => Record<string, number>, sessions = SESSIONS) {
+  const all = Array.from({ length: sessions }, session);
+  const hours = sessions * SESSION_MS / 3_600_000;
   return Object.fromEntries(Object.keys(all[0]!).map((key) => [key, Math.round(all.reduce((sum, one) => sum + one[key]!, 0) / hours)]));
 }
 
@@ -260,7 +260,7 @@ test('what potions cost to brew, and what they change for those who use them', (
 }, 120_000);
 
 test('skeletons and rocks earn a newcomer about the same', () => {
-  const report = { 'Warrior on skeletons': perHour(() => hunt('warrior')), 'Archer on skeletons': perHour(() => hunt('archer')), 'Mage on skeletons': perHour(() => hunt('mage')), 'Smith selling ore': perHour(mine),
+  const report = { 'Warrior on skeletons': perHour(() => hunt('warrior')), 'Archer on skeletons': perHour(() => hunt('archer')), 'Mage on skeletons': perHour(() => hunt('mage'), 9 * SESSIONS), /* whose luck varies most */ 'Smith selling ore': perHour(mine),
     'Archer on deer': perHour(() => hunt('archer', 'deer')), 'Warrior on boars': perHour(() => hunt('warrior', 'boar')),
     'Grown warrior on knights': perHour(() => hunt('warrior', 'knight', true)), 'Grown archer on knights': perHour(() => hunt('archer', 'knight', true)),
     'Grown warrior on skeletons': perHour(() => hunt('warrior', 'skeleton', true)),

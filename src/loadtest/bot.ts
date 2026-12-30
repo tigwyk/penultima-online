@@ -5,11 +5,12 @@ import { WEAPONS } from '../shared/combat.ts';
 import { testCookie } from '../server/test-sessions.ts';
 import { Land, isOpenTo, landFor, type HouseView } from '../shared/houses.ts';
 import { randomLooks } from '../shared/looks.ts';
-import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
+import { CLOSE, type ClientMessage, type ServerMessage } from '../shared/protocol.ts';
 import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
 import type { WorldMap } from '../shared/world-map.ts';
 import { distancesTo, canStep, neighbour } from '../shared/world.ts';
+import { Talker, type Talk } from './talk.ts';
 
 const SPEECH_EVERY_MS = 10_000;
 const STAY_MS = 120_000;
@@ -26,6 +27,8 @@ export interface Sighting extends Point {
 export class Bot {
   /** Only for a bot that also works, shops and trades. */
   private readonly life: Life | null;
+  private readonly talker: Talker | null;
+  private readonly talk: Talk | undefined;
   /** Has reached its home once. */
   isHome = false;
   /** Everyone in view except monsters, as the server last reported them. */
@@ -83,6 +86,8 @@ export class Bot {
       this.goal = { tile: home, route: distancesTo(known, map.size, home) };
     }
     this.life = work ? new Life({ ...work, map, name, home, send: (message) => this.send(message) }) : null;
+    this.talk = work?.talk?.talk;
+    this.talker = work?.talk ? new Talker(name, work.talk) : null;
     this.target = home;
     this.socket = this.connect();
   }
@@ -94,6 +99,11 @@ export class Bot {
     socket.on('error', (error) => { problem = ` after ${error.message}`; }); // a close always follows
     socket.on('close', (code, reason) => {
       if (socket !== this.socket || this.away) return;
+      if (code === CLOSE.kicked && this.talk) {
+        this.talk.kicked++;
+        this.comeBackLater();
+        return;
+      }
       this.disconnected = true;
       this.ending = `closed with ${code} ${reason}${problem}`;
     });
@@ -108,10 +118,14 @@ export class Bot {
 
   /** Half of the bots say goodbye properly; the others vanish like a crashed browser. */
   private leaveForAWhile(): void {
-    this.away = true;
-    this.welcomed = false;
     if (Math.random() < 0.5) this.socket.close();
     else this.socket.terminate();
+    this.comeBackLater();
+  }
+
+  private comeBackLater(): void {
+    this.away = true;
+    this.welcomed = false;
     setTimeout(() => {
       if (this.closed) return;
       this.away = false;
@@ -159,7 +173,7 @@ export class Bot {
     this.untilSpeech -= delta;
     if (this.untilSpeech > 0) return;
     this.untilSpeech += SPEECH_EVERY_MS;
-    this.send({ type: 'say', text: 'Hail, traveller! Have you any iron ore to sell today?' });
+    this.send(this.talker?.next() ?? { type: 'say', text: 'Hail, traveller! Have you any iron ore to sell today?' });
   }
 
   /** Reports every move this bot sees one neighbour make. */
@@ -174,6 +188,7 @@ export class Bot {
 
   private receive(message: ServerMessage): void {
     this.life?.receive(message);
+    this.talker?.receive(message);
     switch (message.type) {
       case 'welcome':
         if (this.walker && distance(this.walker.tile, message) > MAX_UNTAKEN_STEPS) this.misplaced++;

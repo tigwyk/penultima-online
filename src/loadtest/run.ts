@@ -2,9 +2,10 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 import { loadMap } from '../server/load-map.ts';
 import { createTestDatabase } from '../server/test-database.ts';
-import { createSessions } from '../server/test-sessions.ts';
+import { createSessions, testEmail } from '../server/test-sessions.ts';
 import { TICK_MS } from '../server/simulation.ts';
 import { MONSTERS } from '../shared/monsters.ts';
 import type { Point } from '../shared/tiles.ts';
@@ -14,12 +15,14 @@ import { Bot } from './bot.ts';
 import { MELEE, RANGED, findTown, newKept, newTally, type Work } from './life.ts';
 import { botName } from './names.ts';
 import type { ShardReport } from './shard.ts';
+import { ADMIN, kickSomeone, newTalk, type Talk } from './talk.ts';
 import { homeIn, isTaken, mapWith, planVillage, workIn } from './village.ts';
 
 export { botName };
 
 export const TICK_LIMIT_MS = 50;
 const BOT_UPDATE_MS = 20;
+const KICK_EVERY_MS = 5_000;
 const ROAM = 7;
 const ARRIVAL_TIMEOUT_MS = 120_000;
 
@@ -53,13 +56,19 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     execArgv: ['--expose-gc'],
   });
   let players: Players | undefined;
+  let kicking: NodeJS.Timeout | undefined;
   try {
-    const [port] = await once(shard, 'message');
-    await createSessions(database.url, homes.map((_, i) => botName(i)));
+    const [port] = await once(shard, 'message') as [number];
+    await createSessions(database.url, [...homes.map((_, i) => botName(i)), ADMIN]);
+    const client = new pg.Client(database.url);
+    await client.connect();
+    await client.query('UPDATE accounts SET admin = true WHERE email = $1', [testEmail(ADMIN)]);
+    await client.end();
 
     players = new Players();
     const town = findTown(map);
-    const work = busy ? { town, tally: newTally() } : undefined;
+    const talk: Talk = newTalk();
+    const work = busy ? { town, tally: newTally(), talk: { bots: count, talk } } : undefined;
     const roles = homes.map((_, i) => (busy && i >= crowd && i % 3 === 0 ? (['warrior', 'archer'] as const)[i % 2]! : busy && i >= crowd && i % 12 === 1 ? 'mage' : 'worker'));
     const grounds = huntingGrounds(map, square, count, ({ monster }) => monster === 'skeleton' || monster === 'alchemist');
     const pastures = huntingGrounds(map, square, count, ({ monster }) => !MONSTERS[monster].undead);
@@ -84,11 +93,16 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     // The wolves mostly become hungry while bots still arrive, and may stay so to the end, with no other warning.
     if (work) Object.assign(work.tally, newTally(), { toldOfHungryWolves: work.tally.toldOfHungryWolves });
     Object.assign(kept, newKept());
+    Object.assign(talk, newTalk());
+    let failedKicks = 0;
+    if (busy) kicking = setInterval(() => void kickSomeone(port, count).catch((error: unknown) => { failedKicks++; console.error(error); }), KICK_EVERY_MS);
     const before = bots.map(({ steps, corrections, heard, returns, misplaced }) =>
       ({ steps, corrections, heard, returns, misplaced }));
     shard.send('measure');
     await sleep(seconds * 1000);
+    clearInterval(kicking);
     const tally = work && structuredClone(work.tally);
+    const talked = work && { ...talk };
     const botDelay = percentile(players.lateMs, 0.95);
     const lost = bots.filter((bot) => bot.disconnected);
     for (const bot of lost) console.error(`A bot was disconnected: ${bot.state}`);
@@ -135,6 +149,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
         report.ticks.reduce((sum, tick) => sum + tick.bytesSent, 0) / seconds / count,
       heapMb: report.heapMb,
       tally,
+      talk: talked,
       kept: village && { ...kept },
       gold: report.gold,
       /** When large, this machine could not run the bots properly and the result means little. */
@@ -147,10 +162,12 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
         && disconnected === 0 && result.misplaced === 0
         // A server is not tested by bots that fail to do what they should.
         && (!village || result.corrections === 0 && result.tickP95AfterCollapseMs! < TICK_LIMIT_MS && report.gold!.logged === report.gold!.existing && Object.values(result.kept!).every((times) => times > 0))
+        && (!talked || !talk.leaked && failedKicks === 0 && Object.values(talked).every((times) => times > 0))
         && (!looter || looter.taken > 0 && result.inWalls === 0)
         && (!tally || collapse || Object.values(tally).every((count) => typeof count !== 'number' || count > 0) && Object.values(tally.foughtWith).every((blows) => blows > 0)),
     };
   } finally {
+    clearInterval(kicking);
     players?.close();
     shard.kill();
     await database.drop();

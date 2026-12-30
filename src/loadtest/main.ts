@@ -20,7 +20,7 @@ if (scenarios.length === 0) throw new Error(`Unknown scenario ${process.argv[3]}
 let passed = true;
 for (const { name, crowd, collapse } of scenarios) {
   console.log(`\n${name}: 300 bots, 20,000 items on the ground, 120 houses full of things and 100 vendors for ${minutes} minutes...`);
-  const { heapMb, tally, kept, gold, ...result } = await runScenario({
+  const { heapMb, tally, talk, kept, gold, ...result } = await runScenario({
     name, crowd, collapse, bots: 300, items: 20_000, busy: true, seconds: minutes * 60,
   });
   console.table(Object.fromEntries(Object.entries(result).map(
@@ -28,6 +28,7 @@ for (const { name, crowd, collapse } of scenarios) {
   )));
   console.log(`Memory in use, MB: ${heapMb.map((mb) => mb.toFixed(2)).join(' ')}`);
   console.log('Done by the bots:', tally);
+  console.log('With accounts:', talk);
   console.log('In houses:', kept);
   console.table(gold!.reasons);
   console.log(`The log says ${gold!.logged} gold and ${gold!.existing} exist`);

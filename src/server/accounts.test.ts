@@ -171,6 +171,7 @@ test('an account has two characters, plays one at a time and enters no others', 
   await (await enter('Bob')).close();
   expect(await denied('BOB')).toMatchObject({ reason: 'taken' });
   expect(await denied('Healer Ann')).toMatchObject({ reason: 'reserved' });
+  expect(await denied('Ann  Lee')).toMatchObject({ reason: 'reserved' }); // looks like Ann Lee
   const ann = await enter('Ann');
   expect(await denied('Annie')).toEqual({ type: 'denied', reason: 'playing', name: 'Ann' });
   ann.close();

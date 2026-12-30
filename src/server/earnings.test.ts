@@ -5,6 +5,7 @@ import { GATHER_MS, useOf } from '../shared/gathering.ts';
 import { EXCEPTIONAL_DURABILITY, carryLimit, kindOf, newDurability, type ItemKind, type Slot } from '../shared/items.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
 import type { Material } from '../shared/materials.ts';
+import { MOVE_MANA } from '../shared/moves.ts';
 import { DRINK_MS, type Potion } from '../shared/potions.ts';
 import { HERBS, SPELLS, type Spell } from '../shared/spells.ts';
 import { successChance } from '../shared/skills.ts';
@@ -33,7 +34,7 @@ const GROWN = {
 const PLATE: ItemKind[] = ['platetunic', 'plateleggings', 'platesleeves', 'platehelm', 'plategloves', 'plategorget'];
 interface Piece { kind: ItemKind; material?: Material }
 
-function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 'skeleton', grown = false, { fences = false, potion, strong = false, worn = PLATE.map((kind) => ({ kind })) }: { fences?: boolean; potion?: Potion | 'poisonpotion'; strong?: boolean; worn?: Piece[] } = {}) {
+function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 'skeleton', grown = false, { fences = false, potion, strong = false, moves, worn = PLATE.map((kind) => ({ kind })) }: { fences?: boolean; potion?: Potion | 'poisonpotion'; strong?: boolean; /** Uses special moves, with so much Intelligence. */ moves?: number; worn?: Piece[] } = {}) {
   const { record, items } = dressed(template);
   const w = fightWorld({
     people: ['Ann'],
@@ -43,12 +44,13 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
       ...(potion ? [item(950, potion, { amount: POTIONS_EACH })] : []),
       ...(grown ? worn.map(({ kind, material }, i) => item(2_000 + i, kind, { slot: kindOf({ kind }).slot as Slot, ...(material && { material, maker: 'Ann' }) })) : []),
     ],
-    change: ([ann]) => { Object.assign(ann!, record); ann!.skills.tactics = 400; if (strong) ann!.attributes.strength = 60; if (fences) ann!.skills.fencing = ann!.skills.swordsmanship; if (grown) Object.assign(ann!, structuredClone({ ...GROWN, skills: { ...ann!.skills, ...GROWN.skills } })); },
+    change: ([ann]) => { Object.assign(ann!, record); ann!.skills.tactics = 400; if (strong) ann!.attributes.strength = 60; if (fences) ann!.skills.fencing = ann!.skills.swordsmanship; if (grown) Object.assign(ann!, structuredClone({ ...GROWN, skills: { ...ann!.skills, ...GROWN.skills } })); if (moves) ann!.attributes.intelligence = ann!.mana = moves; },
     map: { spawnAreas: [{ ...lair(140, 112, monster, monster === 'skeleton' ? 10 : monster === 'knight' ? 5 : 8), width: monster === 'knight' ? 24 : 32, height: monster === 'knight' ? 24 : 32 }], healer: HOME },
   });
   const foes = new Map<number, Point>();
   let me: Point = HOME;
-  let [epoch, deaths, kills, busy, fleeing, mana, casting] = [0, 0, 0, false, false, 0, false];
+  let [epoch, deaths, kills, busy, fleeing, mana, casting] = [0, 0, 0, false, false, moves ?? 0, false];
+  let rested = 0;
   const listen = (messages: Outgoing[]) => {
     for (const { message } of messages) {
       if (message.type === 'enter' || (message.type === 'step' && message.id < 0)) foes.set(message.id, message);
@@ -56,6 +58,7 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
       if (message.type === 'healing') busy = true;
       if (message.type === 'healed' || message.type === 'healingEnded') busy = false;
       if (message.type === 'mana') ({ mana } = message);
+      if (message.type === 'ready') rested = w.now + message.rest;
       if (message.type === 'casting') casting = true;
       if (message.type === 'spell' || message.type === 'castingEnded') casting = false;
       if (message.type === 'correct') epoch = message.epoch;
@@ -112,6 +115,7 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
       cast(mana >= SPELLS.fireball.mana ? 'fireball' : 'firedart', near[0]);
     } else if (near) {
       w.do(ANN, { type: 'attack', id: near[0] });
+      if (moves && mana >= MOVE_MANA && w.now >= rested && !w.sim['present'].get(ANN)!.readied) w.do(ANN, { type: 'ready', on: true });
       if (away > reach) walk(near[1]);
     } else {
       if (distance(me, search) < 2) search = { x: 142 + Math.floor(Math.random() * 20), y: 114 + Math.floor(Math.random() * 20) };
@@ -286,6 +290,18 @@ test('what a set changes for those who have come far', () => {
     'Warrior in plate on knights': perHour(() => hunt('warrior', 'knight', true, { worn: plate })),
     'Warrior in Gravewatch on knights': perHour(() => hunt('warrior', 'knight', true, { worn: gravewatch })),
   };
+  console.table(report);
+  for (const [name, { gold }] of Object.entries(report)) expect(gold, name).toBeGreaterThan(0);
+}, 120_000);
+
+/**
+ * Gold an hour when they came, over 24 hours each, without moves, with 10 and with 25 Intelligence:
+ * warrior on knights 2493, 3294 and 3197; archer on knights 2173, 2328 and 2425. On skeletons, over 3 hours, an archer has 2283, 2230 and 2225.
+ */
+test('what special moves change for those who have come far', () => {
+  const report = Object.fromEntries((['warrior', 'archer'] as const).flatMap((template) => [undefined, 10].map((moves) => [
+    `${template} on knights, ${moves ? 'with' : 'without'} moves`, perHour(() => hunt(template, 'knight', true, { moves })),
+  ] as const)));
   console.table(report);
   for (const [name, { gold }] of Object.entries(report)) expect(gold, name).toBeGreaterThan(0);
 }, 120_000);

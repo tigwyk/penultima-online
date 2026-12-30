@@ -221,11 +221,11 @@
       .ghost { bottom: 64px; width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
       @media (max-width: 1400px) {
         .health, .ghost { left: auto; right: 12px; translate: none; }
-        #bar { bottom: 60px; }
+        #bar { bottom: calc(60px + var(--mana, 0px) + var(--move, 0px) + var(--sated, 0px)); }
         .ghost { bottom: 104px; }
-        body:has(.mana:not([hidden])) #bar { bottom: 86px; }
-        body:has(.sated:not([hidden])) #bar { bottom: 82px; }
-        body:has(.mana:not([hidden])):has(.sated:not([hidden])) #bar { bottom: 108px; }
+        body:has(.mana:not([hidden])) { --mana: 26px; }
+        body:has(.special:not([hidden])) { --move: 40px; }
+        body:has(.sated:not([hidden])) { --sated: 22px; }
       }
       /* The buttons in two rows, or they would cover the chat. */
       @media (min-width: 601px) and (max-width: 1200px) {
@@ -247,6 +247,10 @@
       .own.low div { background: #c03a2b; }
       .bar.poisoned div { background: #3f7d27; }
       .mana { margin-top: 3px; }
+      .special { width: 100%; height: 36px; margin-top: 4px; padding: 0 4px; font-size: 15px; pointer-events: auto; }
+      .special[aria-pressed='true'] { background: var(--gold); color: #241a10; }
+      .special.waits { opacity: 0.75; }
+      .special:focus { outline: 2px solid #ffe28a; outline-offset: -4px; }
       .sated { margin: 2px 0 0; font-size: 13px; text-align: center; }
       .mana div { background: #7a4fc0; }
       .life { width: 296px; }
@@ -260,6 +264,7 @@
       .miss p, .block p { font-size: 15px; }
       .heal { color: #9dea8c; }
       .cast { color: #cdb8ff; }
+      .move { color: #ffd98a; }
       .poison { color: #a6e06a; }
       .cast p, .poison p { font-size: 16px; }
       @keyframes rise { 60% { opacity: 1; } to { opacity: 0; transform: translateY(-34px); } }
@@ -385,11 +390,10 @@
       /* A phone, which has no keys either: the log above the buttons, and those in two rows. */
       @media (max-width: 600px) {
         #bar { gap: 8px; }
-        #bar kbd { display: none; }
+        #bar kbd, .special kbd { display: none; }
         #panels { gap: 5px; }
         #panels button { padding: 6px 8px; font-size: 15px; }
-        #chat { bottom: 150px; }
-        body:has(.mana:not([hidden])) #chat { bottom: 176px; }
+        #chat { bottom: calc(150px + var(--mana, 0px) + var(--move, 0px)); }
         #log { max-height: 6em; }
         .ghost { bottom: 250px; }
         .house, .vendor { max-height: calc(100vh - 230px); }
@@ -508,6 +512,7 @@
         <dt>Bandage yourself</dt><dd><kbd>H</kbd></dd>
         <dt>Drink a potion</dt><dd>Double-click it, also while you walk or fight. <kbd>G</kbd> drinks a potion of cure when you are poisoned, or else one of healing. You can drink one every 20 seconds</dd>
         <dt>Get rid of poison</dt><dd>It lasts 30 seconds, and halves what heals you. A potion or spell of cure ends it, and so does the healer in town. A bandage may, from someone with 60 Healing</dd>
+        <dt>Use a special move</dt><dd>With 60 points in the skill of the weapon in your hand, <kbd>V</kbd> or the button at your health readies its move, and again takes it back. Your next hit is that move, and takes 10 mana; a miss costs nothing. Then wait 10 seconds for the next. The details of each weapon tell what its move does</dd>
         <dt>Poison a blade</dt><dd>Double-click a potion of poison, then a dagger or rapier. Its next 5 hits poison</dd>
       </dl>
       <h3>Magic</h3>

@@ -1,5 +1,5 @@
 import { SUITS, dexterityCost } from '../shared/armour.ts';
-import { EXCEPTIONAL, SHIELDS, WEAPONS, blockChance, gearDetails, percentOf, protectionOf } from '../shared/combat.ts';
+import { EXCEPTIONAL, SHIELDS, WEAPONS, blockChance, gearDetails, knownMove, percentOf, protectionOf } from '../shared/combat.ts';
 import {
   CONTRACT, CRAFTS, RECIPES, choicesFor, craftChances, isCraftable, makesOf, materialsOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craft, type Craftable, type Need,
 } from '../shared/crafting.ts';
@@ -12,6 +12,7 @@ import { useOf, type Workplace } from '../shared/gathering.ts';
 import { lockDetails } from '../shared/locks.ts';
 import { DOSES, POTIONS, isPotion, potionDetails, takesPoison } from '../shared/potions.ts';
 import { begunSets, progressOf, setDetails, setOf } from '../shared/sets.ts';
+import type { Move } from '../shared/moves.ts';
 import { SPELLS, herbsOf, isForPeople, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
 import type { Breakable, WorldMap } from '../shared/world-map.ts';
 import { PLAIN, materialsFor, propertiesOf, type Material } from '../shared/materials.ts';
@@ -267,6 +268,8 @@ export class Inventory {
   private aiming: { tool: ItemView; at: Workplace | 'person' } | { spell: Spell } | { poison: ItemView } | { pick: ItemView } | null = null;
   /** Whether the character is, which the scene is told. */
   poisoned = false;
+  /** Whether its next hit is a special move. */
+  readied = false;
   private pointer: { at: Point; target: EventTarget | null } | null = null;
 
   constructor(canvas: HTMLCanvasElement, ground: Ground, send: (message: ClientMessage) => void) {
@@ -655,6 +658,17 @@ export class Inventory {
     return held ? WEAPONS[held.item.kind]!.range : null;
   }
 
+  /** The special move of the weapon in hand, if the player is good enough for it. */
+  get special(): Move | null {
+    const held = [...this.items.values()].find(({ item }) => item.place.in === 'worn' && WEAPONS[item.kind]);
+    return held ? knownMove(held.item.kind, this.skillsNow) : null;
+  }
+
+  /** Readies that move, or takes it back. The server says why not. */
+  toggleMove(): void {
+    this.send({ type: 'ready', on: !this.readied });
+  }
+
   private holds(kind: ItemKind): boolean {
     return [...this.items.values()].some(({ item }) => item.kind === kind && item.place.in === 'worn');
   }
@@ -669,7 +683,7 @@ export class Inventory {
 
   /** Whether the player has any use for mana. */
   get isMage(): boolean {
-    return this.skillsNow.magery > 0 || this.hasSpellbook;
+    return this.skillsNow.magery > 0 || this.hasSpellbook || this.special !== null;
   }
 
   private get hasSpellbook(): boolean {
@@ -1645,7 +1659,7 @@ export class Inventory {
       this.cast(spell, isForPeople(spell) ? this.ground.ownId() : this.ground.monsterToCastAt());
       return;
     }
-    if (!'ickefqtrhxbgm?'.includes(key)) return;
+    if (!'ickefqtrhxbgmv?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -1714,6 +1728,9 @@ export class Inventory {
         break;
       case 'g':
         this.drinkBest();
+        break;
+      case 'v':
+        this.toggleMove();
         break;
       case 't':
         this.pressTrade(chosen, event.shiftKey);

@@ -65,12 +65,12 @@ test('fighting and healing need little, but that must be right', () => {
   const parse = (message: object) => parseClientMessage(JSON.stringify(message));
   for (const good of [
     { type: 'attack', id: -1 }, { type: 'attack', id: 2 }, { type: 'takeAll', id: 3 }, { type: 'bandage', id: 1 }, { type: 'drink', id: 1 }, { type: 'envenom', id: 1, weapon: 2 },
-    { type: 'answer', yes: false }, { type: 'healer' }, { type: 'forester' },
+    { type: 'answer', yes: false }, { type: 'healer' }, { type: 'forester' }, { type: 'ready', on: true }, { type: 'ready', on: false },
     { type: 'cast', spell: 'fireball', id: -4 }, { type: 'cast', spell: 'heal', id: 1 },
   ]) expect(parse({ ...good, extra: 1 })).toEqual(good);
   for (const bad of [
     { type: 'attack' }, { type: 'attack', id: 0.5 }, { type: 'attack', id: '1' }, { type: 'attack', id: -(2 ** 40) },
-    { type: 'takeAll', id: -1 }, { type: 'bandage', id: 0 }, { type: 'drink', id: 0 }, { type: 'envenom', id: 1 }, { type: 'answer' }, { type: 'answer', yes: 1 },
+    { type: 'takeAll', id: -1 }, { type: 'bandage', id: 0 }, { type: 'drink', id: 0 }, { type: 'envenom', id: 1 }, { type: 'answer' }, { type: 'answer', yes: 1 }, { type: 'ready' }, { type: 'ready', on: 1 },
     { type: 'cast', spell: 'fireball' }, { type: 'cast', id: 1 }, { type: 'cast', spell: 'toString', id: 1 }, { type: 'cast', spell: ['heal'], id: 1 },
     { type: 'cast', spell: 'heal', id: 0.5 }, { type: 'cast', spell: 'heal', id: 2 ** 60 },
   ]) expect(parse(bad)).toBeNull();

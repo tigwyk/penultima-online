@@ -1,6 +1,7 @@
 import { pieceOf } from './armour.ts';
 import { kindOf, type ItemKind } from './items.ts';
 import { propertiesOf, type Material } from './materials.ts';
+import { MOVES, MOVE_SKILL, effectOf, type Move } from './moves.ts';
 import { MAX_SKILL, SKILLS, type Sheet, type Skill, type Task } from './skills.ts';
 
 export interface Weapon {
@@ -17,29 +18,37 @@ export interface Weapon {
   pierces?: number;
   /** Another skill that adds to the damage, evenly up to this share at 100. */
   helped?: { by: Skill; most: number };
+  /** What it can do besides ordinary blows. */
+  move?: Move;
 }
 
 export const FISTS: Weapon = { skill: null, least: 1, most: 3, range: 1, seconds: 3 };
 /** Whatever else is held in the right hand counts as nothing. */
 export const WEAPONS: Partial<Record<ItemKind, Weapon>> = {
-  dagger: { skill: 'fencing', least: 4, most: 7, range: 1, seconds: 2 },
-  rapier: { skill: 'fencing', least: 5, most: 8, range: 1, seconds: 2.25 },
-  spear: { skill: 'fencing', least: 6, most: 12, range: 1, seconds: 2.75 },
-  katana: { skill: 'swordsmanship', least: 5, most: 9, range: 1, seconds: 2.5 },
-  sword: { skill: 'swordsmanship', least: 5, most: 12, range: 1, seconds: 3 },
-  waraxe: { skill: 'swordsmanship', least: 7, most: 15, range: 1, seconds: 3.5, helped: { by: 'lumberjacking', most: 0.2 } },
-  mace: { skill: 'macefighting', least: 5, most: 10, range: 1, seconds: 2.75, pierces: 0.5 },
-  warhammer: { skill: 'macefighting', least: 8, most: 16, range: 1, seconds: 3.75, pierces: 0.5 },
-  staff: { skill: 'macefighting', least: 5, most: 9, range: 1, seconds: 2.25, pierces: 0.5 },
-  bow: { skill: 'archery', least: 5, most: 10, range: 10, seconds: 3 },
-  crossbow: { skill: 'archery', least: 7, most: 13, range: 8, seconds: 4 },
+  dagger: { skill: 'fencing', move: 'doublestrike', least: 4, most: 7, range: 1, seconds: 2 },
+  rapier: { skill: 'fencing', move: 'doublestrike', least: 5, most: 8, range: 1, seconds: 2.25 },
+  spear: { skill: 'fencing', move: 'stunningblow', least: 6, most: 12, range: 1, seconds: 2.75 },
+  katana: { skill: 'swordsmanship', move: 'doublestrike', least: 5, most: 9, range: 1, seconds: 2.5 },
+  sword: { skill: 'swordsmanship', move: 'rend', least: 5, most: 12, range: 1, seconds: 3 },
+  waraxe: { skill: 'swordsmanship', move: 'rend', least: 7, most: 15, range: 1, seconds: 3.5, helped: { by: 'lumberjacking', most: 0.2 } },
+  mace: { skill: 'macefighting', move: 'crushingblow', least: 5, most: 10, range: 1, seconds: 2.75, pierces: 0.5 },
+  warhammer: { skill: 'macefighting', move: 'crushingblow', least: 8, most: 16, range: 1, seconds: 3.75, pierces: 0.5 },
+  staff: { skill: 'macefighting', move: 'stunningblow', least: 5, most: 9, range: 1, seconds: 2.25, pierces: 0.5 },
+  bow: { skill: 'archery', move: 'aimedshot', least: 5, most: 10, range: 10, seconds: 3 },
+  crossbow: { skill: 'archery', move: 'aimedshot', least: 7, most: 13, range: 8, seconds: 4 },
 };
+
+/** The special move of what is held, if someone is good enough with it. */
+export function knownMove(kind: ItemKind, skills: Sheet['skills']): Move | null {
+  const { skill, move } = WEAPONS[kind] ?? FISTS;
+  return skill && move && skills[skill] >= MOVE_SKILL ? move : null;
+}
 
 /** What a player should know about a weapon before choosing it, in lines, or null for anything else. */
 export function weaponDetails(kind: ItemKind): string | null {
   const weapon = WEAPONS[kind];
   if (!weapon) return null;
-  const { skill, least, most, range, seconds, pierces, helped } = weapon;
+  const { skill, least, most, range, seconds, pierces, helped, move } = weapon;
   return [
     `${SKILLS[skill!].name}, ${least} to ${most} damage`,
     `A ${range > 1 ? 'shot' : 'blow'} every ${seconds} seconds, or half that at 100 Dexterity`,
@@ -47,6 +56,7 @@ export function weaponDetails(kind: ItemKind): string | null {
     kindOf({ kind }).bothHands && 'Needs both hands',
     pierces && `Ignores ${pierces * 100}% of armour`,
     helped && `Up to ${helped.most * 100}% more damage from ${SKILLS[helped.by].name}`,
+    move && `${MOVES[move].name}, from ${MOVE_SKILL / 10} ${SKILLS[skill!].name}: ${effectOf(move)}`,
   ].filter(Boolean).join('\n');
 }
 

@@ -164,7 +164,7 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
         && (!village || result.corrections === 0 && result.tickP95AfterCollapseMs! < TICK_LIMIT_MS && report.gold!.logged === report.gold!.existing && Object.values(result.kept!).every((times) => times > 0))
         && (!talked || !talk.leaked && failedKicks === 0 && Object.values(talked).every((times) => times > 0))
         && (!looter || looter.taken > 0 && result.inWalls === 0)
-        && (!tally || collapse || Object.values(tally).every((count) => typeof count !== 'number' || count > 0) && Object.values(tally.foughtWith).every((blows) => blows > 0)),
+        && (!tally || collapse || Object.values(tally).every((count) => typeof count !== 'number' || count > 0) && [tally.foughtWith, tally.moves].every((counts) => Object.values(counts).every((times) => times > 0))),
     };
   } finally {
     clearInterval(kicking);

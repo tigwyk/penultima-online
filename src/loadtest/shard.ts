@@ -18,6 +18,7 @@ import { openWeb } from '../server/web.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, tilesIn } from '../shared/world-map.ts';
 import { reportGold, type GoldReport } from '../server/gold.ts';
+import { WEAPONS } from '../shared/combat.ts';
 import { kindOfSet } from '../shared/sets.ts';
 import { ARMS, findTown } from './life.ts';
 import { botName } from './names.ts';
@@ -40,6 +41,14 @@ const FALLS_AFTER_MS = 8_000;
 const slowMs = Number(process.argv[3]);
 
 class SlowSimulation extends Simulation {
+  /** Fighters come good enough for the special move of their weapon, which would take them hours to learn. */
+  override join(...all: Parameters<Simulation['join']>): number {
+    const id = super.join(...all);
+    const { skills } = this['present'].get(id)!;
+    for (const { skill } of Object.values(WEAPONS)) if (skill && skills[skill] >= 400) skills[skill] = Math.max(skills[skill], 650);
+    return id;
+  }
+
   override tick(now: number): Outgoing[] {
     const until = performance.now() + slowMs;
     while (performance.now() < until);

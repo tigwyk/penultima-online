@@ -9,7 +9,8 @@ import { CHEST_PICK_MS } from '../shared/locks.ts';
 import { DOSES, DRINK_MS, POTIONS, isPotion, takesPoison, type Potion } from '../shared/potions.ts';
 import { DEEDS, areaOf, type HouseView, type Site, type VendorView } from '../shared/houses.ts';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
-import { SHIELDS, WEAPONS } from '../shared/combat.ts';
+import { SHIELDS, WEAPONS, knownMove } from '../shared/combat.ts';
+import { MOVES, MOVE_MANA } from '../shared/moves.ts';
 import { wornSet } from '../shared/sets.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
 import { HERBS, SPELL_RANGE, SPELLS, isForPeople, isHerb, type Spell } from '../shared/spells.ts';
@@ -56,7 +57,7 @@ export type Tally = Record<
   | 'locksPicked' | 'lockpicksBroken'
   | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
   | 'struckInSet', number
-> & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
+> & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; moves: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
   return {
@@ -67,7 +68,7 @@ export function newTally(): Tally {
     locksPicked: 0, lockpicksBroken: 0,
     mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
     struckInSet: 0,
-    foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), refused: {}, tradesEnded: {},
+    foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), moves: Object.fromEntries(Object.keys(MOVES).map((move) => [move, 0])), refused: {}, tradesEnded: {},
   };
 }
 
@@ -184,6 +185,9 @@ export class Life {
   private maximum = 1;
   private healing = false;
   private mana = 0;
+  private readied = false;
+  /** When it can ready the next special move. */
+  private restsUntil = 0;
   private poisoned = false;
   /** Until it can drink again. */
   private thirst = 0;
@@ -403,6 +407,7 @@ export class Life {
           const held = this.worn.find(({ kind }) => WEAPONS[kind]);
           if (held) tally.foughtWith[held.kind]!++;
           if (wornSet(this.worn)) tally.struckInSet++;
+          if (message.move) tally.moves[message.move]!++;
         }
         if (message.target !== this.id) break;
         if (message.blocked) tally.blocked++;
@@ -457,6 +462,10 @@ export class Life {
         break;
       case 'mana':
         this.mana = message.mana;
+        break;
+      case 'ready':
+        this.readied = message.on;
+        this.restsUntil = performance.now() + message.rest;
         break;
       case 'spell':
         if (message.id !== this.id) break;
@@ -806,6 +815,10 @@ export class Life {
     const spell = pick((['lightning', 'fireball', 'chill', 'firedart', 'poison'] as const).filter((one) => this.canCast(one) && !(one === 'poison' && monster && kindOfMonster(monster).immune)));
     if (spell && distance(tile, at) <= SPELL_RANGE && hasLine(this.sight, tile, at)) return this.cast(spell, id);
     if (this.target !== id) this.send({ type: 'attack', id });
+    if (!this.readied && this.mana >= MOVE_MANA && performance.now() >= this.restsUntil && this.worn.some(({ kind }) => knownMove(kind, this.skills))) {
+      this.readied = true;
+      this.send({ type: 'ready', on: true });
+    }
     this.bindUp();
     const range = Math.max(1, ...this.worn.map(({ kind }) => WEAPONS[kind]?.range ?? 1));
     // A little closer than a shot can go, because the target moves.

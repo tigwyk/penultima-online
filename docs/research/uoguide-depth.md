@@ -182,6 +182,8 @@ The balance is deliberate: one-handed weapons are about equal, and two-handed on
 
 **Special moves.** UO has [31](https://www.uoguide.com/Special_move). [Bleed](https://www.uoguide.com/Bleed_Attack) and [armour ignore](https://www.uoguide.com/Armor_Ignore) cost 30 mana. The first move needs [70 weapon skill and 30 Tactics, the second 90 and 60](https://www.uoguide.com/Special_move). Take at most one per weapon, starting with these six: [armour ignore](https://www.uoguide.com/Armor_Ignore) (90% damage, ignores armour), [bleed](https://www.uoguide.com/Bleed_Attack), [crushing blow](https://www.uoguide.com/Crushing_Blow) (150% damage), [paralysing blow](https://www.uoguide.com/Paralyzing_Blow), [mortal strike](https://www.uoguide.com/Mortal_Strike) (no healing for some seconds) and double strike. They give warriors a decision in a fight that is otherwise automatic, and a reason to have Intelligence.
 
+*Taken so far*, one per weapon, from 60 points in its skill, for 10 mana and with 10 seconds from one to the next: bleed as **Rend** (sword, war axe), **Double Strike** (dagger, rapier, katana), **Crushing Blow** (mace, war hammer), paralysing blow as **Stunning Blow** (spear, staff), and **Aimed Shot** (bow, crossbow), which is our own, because UO's moves for bows need groups of enemies or running. *Not taken*: armour ignore, because our maces already ignore half of all armour and would lose what sets them apart, and mortal strike, because our monsters do not heal themselves, so it would do nothing outside fights between players.
+
 ### Armour
 
 UO has [seven armour places](https://www.uoguide.com/Armor), with the shield one of them. *Proposed*: six pieces and a shield.

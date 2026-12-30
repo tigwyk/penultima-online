@@ -2,6 +2,7 @@ import type { SuitKind } from './armour.ts';
 import { DRAWN, type Cover } from './charts.ts';
 import type { Looks } from './looks.ts';
 import { propertiesOf, type Material } from './materials.ts';
+import { added, propertyLines, type Properties } from './properties.ts';
 import { SKILLS, type Skill } from './skills.ts';
 import type { MonsterKind } from './monsters.ts';
 import type { Direction, Point, Position } from './tiles.ts';
@@ -130,9 +131,9 @@ export function kindOf({ kind }: { kind: ItemKind }): KindOfItem {
 /** How much longer an exceptional item lasts. */
 export const EXCEPTIONAL_DURABILITY = 1.5;
 
-export function newDurability(kind: ItemKind, exceptional: boolean, material?: Material): number | undefined {
+export function newDurability(kind: ItemKind, exceptional: boolean, material?: Material, properties?: Properties): number | undefined {
   const { durability } = kindOf({ kind });
-  return durability && Math.round(durability * ((exceptional ? EXCEPTIONAL_DURABILITY : 1) + (propertiesOf(material).durability ?? 0)));
+  return durability && Math.round(durability * ((exceptional ? EXCEPTIONAL_DURABILITY : 1) + (propertiesOf(material).durability ?? 0) + added('durability', properties)));
 }
 
 export const MAX_STACK = 60_000;
@@ -199,6 +200,8 @@ export interface ItemView {
   place: Place;
   /** Missing on what is of iron, plain wood and the like, and on what is of no material in particular. */
   material?: Material;
+  /** Only on magic items. */
+  properties?: Properties;
   /** The name on an exceptional item, and of who wrote a contract. Any other has none. */
   maker?: string;
   /** What is left, and what a repair would restore. Only for what can wear out. */
@@ -259,12 +262,13 @@ export function effectOf({ kind, material }: Pick<ItemView, 'kind' | 'material'>
   ].filter(Boolean).join(', ') || null;
 }
 
-export function itemLabel({ kind, amount, maker, material, repairs, chart }: Pick<ItemView, 'kind' | 'amount' | 'maker' | 'material' | 'repairs' | 'chart'>): string {
+export function itemLabel({ kind, amount, maker, material, properties, repairs, chart }: Pick<ItemView, 'kind' | 'amount' | 'maker' | 'material' | 'properties' | 'repairs' | 'chart'>): string {
   if (chart?.of) return `${Object.values(DRAWN).find(({ size }) => size === chart.size)!.name} of ${chart.of}`;
   if (chart) return `${ITEM_KINDS[kind].one}, read`;
   if (repairs) return `repair contract for ${SKILLS[repairs.skill].name} ${(repairs.level / 10).toFixed(1)}, by ${maker}`;
   const one = nameOf({ kind, material });
   const many = madeOf(ITEM_KINDS[kind].many, material);
+  if (properties) return one.replace(/^(\w+ of )?/, '$1magic ');
   if (maker) return `exceptional ${one}, made by ${maker}`;
   return amount === 1 ? one : `${amount.toLocaleString('en')} ${many}`;
 }
@@ -277,14 +281,15 @@ export function countLabel(item: Pick<ItemView, 'kind' | 'amount' | 'material'>)
 /** An item, or part of a stack, that is offered in a trade. */
 export interface Offer extends Omit<ItemView, 'place'> {
   /** All that a bag holds, added up. Only for bags. */
-  inside?: Pick<ItemView, 'kind' | 'amount' | 'material'>[];
+  inside?: Pick<ItemView, 'kind' | 'amount' | 'material' | 'properties'>[];
 }
 
-/** The label, how worn it is and what its material does. */
+/** The label, how worn it is and what its material and properties do, the latter in lines of their own where lines show. */
 export function itemDetails(item: Omit<ItemView, 'place'>): string {
   const { durability, maximum, corpse, doses } = item;
   if (corpse) return `corpse of ${corpse.name}${corpse.of === 'person' ? '' : `, killed by ${corpse.heir}`}`;
   const effect = effectOf(item);
   return itemLabel(item) + (durability === undefined ? '' : `, durability ${durability} of ${maximum}`) + (effect ? `, ${effect}` : '')
+    + propertyLines(item.properties).map((line) => `,\n${line}`).join('')
     + (doses ? `, poisoned for ${doses} more ${doses === 1 ? 'hit' : 'hits'}` : '');
 }

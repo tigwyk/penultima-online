@@ -329,6 +329,7 @@ class PriceRow {
     const { place } = item;
     const name = itemDetails(item);
     this.title.textContent = name;
+    this.title.classList.toggle('magic', item.properties !== undefined);
     this.price.ariaLabel = `Price in gold: ${name}`;
     this.amount.ariaLabel = `How many: ${name}`;
     this.each.ariaLabel = `What the price is for: ${name}`;

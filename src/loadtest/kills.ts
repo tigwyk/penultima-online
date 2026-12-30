@@ -158,7 +158,7 @@ for (let i = TRADERS; i < BOTS; i++) {
   for (const [kind, amount] of [['gold', 500], ['pickaxe', 1], ['axe', 1], ['hammer', 1], ['tinkertools', 1], ['saw', 1], ['ingot', 30], ['ore', 10], ['log', 10], ['feather', 20], ['sewingkit', 1], ['hide', 12], ['wool', 6], ['bag', 1]] as const) {
     add(kind, amount, { owner: i + 1 });
   }
-  for (let n = 0; n < RAPIERS; n++) add('rapier', 1, { owner: i + 1, material: 'steelstone', doses: 3 });
+  for (let n = 0; n < RAPIERS; n++) add('rapier', 1, { owner: i + 1, material: 'steelstone', properties: { damage: 3 }, doses: 3 });
 }
 for (let i = BOTS; i < ALL; i++) {
   const { x, y } = homes[i]!;
@@ -283,13 +283,13 @@ try {
     };
     const [totals] = await query<{ bow: number; armour: number; steelstone: number }>(`
       SELECT coalesce(sum(amount) FILTER (WHERE kind = 'bow' AND id <= ${items.length}), 0)::int AS bow,
-        coalesce(sum(amount) FILTER (WHERE kind = 'platetunic'), 0)::int AS armour,
+        coalesce(sum(amount) FILTER (WHERE kind = 'platetunic' AND properties IS NULL), 0)::int AS armour,
         coalesce(sum(CASE kind WHEN 'rapier' THEN ${PIECES} ELSE amount END) FILTER (WHERE material = 'steelstone' AND NOT ${isSeekers}), 0)::int AS steelstone FROM items`);
     check('what must stay the same', totals, { bow: 5_000 + FIGHTERS, armour: TRADERS, steelstone: (BOTS - TRADERS) * RAPIERS * PIECES });
     const [{ recycled: ingots }] = await query<{ recycled: number }>(`SELECT coalesce(sum(amount), 0)::int AS recycled FROM items WHERE kind = 'ingot' AND material = 'steelstone' AND NOT ${isSeekers}`) as [{ recycled: number }];
     recycledSteel = ingots;
-    const [dry] = await query<{ count: number }>("SELECT count(*)::int AS count FROM items WHERE kind = 'rapier' AND material = 'steelstone' AND doses IS DISTINCT FROM 3");
-    check('rapiers that lost their poison', dry!.count, 0);
+    const [dry] = await query<{ count: number }>("SELECT count(*)::int AS count FROM items WHERE kind = 'rapier' AND material = 'steelstone' AND (doses IS DISTINCT FROM 3 OR properties IS DISTINCT FROM '{\"damage\": 3}')");
+    check('rapiers that lost their poison or property', dry!.count, 0);
     const [lost] = await query<{ count: number }>(`
       SELECT count(*)::int AS count FROM items i WHERE
         (bag IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items b WHERE b.id = i.bag AND b.kind IN ('bag', 'corpse', 'crate', 'chest')))
@@ -308,9 +308,9 @@ try {
     fullest = Math.max(fullest, furniture!.most);
     const repairs = await query<{ cloth: number; ingots: number; contracts: number; swords: number; mended: number; odd: number }>(`
       SELECT coalesce(sum(amount) FILTER (WHERE kind = 'cloth'), 0)::int AS cloth, coalesce(sum(amount) FILTER (WHERE kind = 'ingot'), 0)::int AS ingots,
-        count(*) FILTER (WHERE kind = 'contract')::int AS contracts, count(*) FILTER (WHERE kind = 'sword')::int AS swords,
-        count(*) FILTER (WHERE kind = 'sword' AND maximum = ${ITEM_KINDS.sword.durability - MENDING.loss} AND durability = maximum)::int AS mended,
-        count(*) FILTER (WHERE kind = 'sword' AND durability <> 10 AND durability <> maximum OR repairs->>'level' <> '700')::int AS odd
+        count(*) FILTER (WHERE kind = 'contract')::int AS contracts, count(*) FILTER (WHERE kind = 'sword' AND properties IS NULL)::int AS swords,
+        count(*) FILTER (WHERE kind = 'sword' AND properties IS NULL AND maximum = ${ITEM_KINDS.sword.durability - MENDING.loss} AND durability = maximum)::int AS mended,
+        count(*) FILTER (WHERE kind = 'sword' AND properties IS NULL AND durability <> 10 AND durability <> maximum OR repairs->>'level' <> '700')::int AS odd
       FROM items WHERE owner > ${SETTLED - MENDERS} AND owner <= ${SETTLED} GROUP BY owner ORDER BY owner`);
     check('menders', repairs, repairs.map(({ mended: done, cloth }) =>
       ({ cloth, ingots: (SWORDS - done) * MENDING.amount, contracts: CLOTH - cloth - done, swords: SWORDS, mended: done, odd: 0 })));
@@ -424,7 +424,7 @@ try {
         { id: empty, bag: null, fixed: stands ? 'owner' : null, vendor: null, lies: !stands }, { id: sold, bag: null, fixed: null, vendor: stands ? KEEPERS / 2 + 1 + i : null, lies: !stands },
       ];
     }));
-    const armour = await query<{ id: number; owner: number }>("SELECT id, owner FROM items WHERE kind = 'platetunic' ORDER BY id");
+    const armour = await query<{ id: number; owner: number }>("SELECT id, owner FROM items WHERE kind = 'platetunic' AND properties IS NULL ORDER BY id");
     const owners = armour.map(({ owner }) => owner);
     for (let i = 0; i < TRADERS; i += 2) {
       check(`owners of pair ${i / 2 + 1}`, owners.slice(i, i + 2).sort((a, b) => a - b), [i + 1, i + 2]);

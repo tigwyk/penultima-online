@@ -228,7 +228,7 @@ describe('digging', () => {
     expect(w.count('gold', ANN)).toBeGreaterThanOrEqual(least);
     expect(w.count('gold', ANN)).toBeLessThanOrEqual(most);
     expect(w.gold).toBe(w.count('gold'));
-    expect(found!.contents).toHaveLength(4);
+    expect(found!.contents.map(({ properties }) => properties !== undefined)).toEqual([false, false, false, false, true]);
     expect(told(messages, BOB, 'chest')).toEqual([{ ...found, to: 'Ann' }]);
     expect([w.count('gold', BOB), w.known.has(MAP), all(w, 'treasurechest').length]).toEqual([0, false, 0]);
     expect(why(messages, BOB)).toEqual([undefined]);

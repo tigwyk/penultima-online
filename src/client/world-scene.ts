@@ -4,9 +4,10 @@ import { CONTRACT, isCraftable, makesOf, recipeOf, recycled } from '../shared/cr
 import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place, type Worn } from '../shared/items.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
+import { propertyLines } from '../shared/properties.ts';
 import { rankOf } from '../shared/materials.ts';
 import { DRINK_MS } from '../shared/potions.ts';
-import { strideOf, type MonsterKind } from '../shared/monsters.ts';
+import { MONSTERS, strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
 import { MOVES, MOVE_MANA, MOVE_SKILL } from '../shared/moves.ts';
@@ -534,6 +535,9 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'chest':
         this.chat.notice(`In the chest: ${message.contents.map(itemLabel).join(' and ')}.${message.to ? ` It is for ${message.to}, who dug it up.` : ''}`);
+        break;
+      case 'found':
+        this.chat.notice(`${capital(MONSTERS[message.on].name)} carried a ${itemLabel({ ...message, amount: 1 })}: ${propertyLines(message.properties).join(', ')}.`);
         break;
       case 'mends':
         this.mapView.setBroken(message, false);

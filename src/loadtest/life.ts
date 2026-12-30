@@ -56,7 +56,7 @@ export type Tally = Record<
   | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned'
   | 'locksPicked' | 'lockpicksBroken'
   | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
-  | 'struckInSet', number
+  | 'struckInSet' | 'magicWorn', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; moves: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
@@ -67,7 +67,7 @@ export function newTally(): Tally {
     brewed: 0, drunk: 0, coated: 0, poisoned: 0, cured: 0, foesPoisoned: 0,
     locksPicked: 0, lockpicksBroken: 0,
     mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
-    struckInSet: 0,
+    struckInSet: 0, magicWorn: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), moves: Object.fromEntries(Object.keys(MOVES).map((move) => [move, 0])), refused: {}, tradesEnded: {},
   };
 }
@@ -513,6 +513,7 @@ export class Life {
           if (this.keeper) this.count(this.keeper, this.items.get(item.id), item);
           if (this.digging && item.place.in === 'pack' && (item.kind === 'ore' || item.kind === 'log')) tally[item.material ? 'foundBetter' : 'gathered']++;
           if (item.place.in === 'worn' && pieceOf(item.kind) && this.items.get(item.id)?.place.in === 'pack') tally.dressed++;
+          if (item.place.in === 'worn' && item.properties && this.items.get(item.id)?.place.in === 'pack') tally.magicWorn++;
           if (item.place.in === 'pack' && SPOILS.includes(item.kind) && !['pack', 'bank'].includes(this.items.get(item.id)?.place.in ?? '')) tally.skinned++;
           if (item.place.in === 'pack' && isHerb(item.kind) && this.at === 'home') {
             // Most join a stack that it has, which then grows.
@@ -724,7 +725,7 @@ export class Life {
 
   /** All but one of each tool, which it needs, and the better metals, which it collects. */
   private get goods(): ItemView[] {
-    if (this.role !== 'worker') return this.pack.filter(({ kind }) => !GEAR.includes(kind) && kind !== this.favourite && !this.isNew(kind));
+    if (this.role !== 'worker') return this.pack.filter((item) => (item.properties ? !this.isWonder(item) : !GEAR.includes(item.kind) && item.kind !== this.favourite && !this.isNew(item.kind)));
     const kept = new Set<ItemKind>();
     const brews = this.skills.alchemy >= 300;
     return this.pack.filter(({ kind, material }) => !(brews && BREWING.some(([one]) => one === kind)) && kind !== 'lockpick' && kind !== 'practicelock' && !(material && !isCraftable(kind)) && (!(TOOLS as readonly ItemKind[]).includes(kind) || kept.size === kept.add(kind).size));
@@ -768,6 +769,13 @@ export class Life {
     this.wait = 300;
     if (this.role === 'worker') return false;
     const { worn, pack } = this;
+    const wonder = pack.find((item) => this.isWonder(item));
+    if (wonder) {
+      const old = worn.find((item) => kindOf(item).slot === kindOf(wonder).slot);
+      if (old) this.send({ type: 'move', id: old.id, amount: 1, to: { in: 'pack', at: null } });
+      this.send({ type: 'move', id: wonder.id, amount: 1, to: { in: 'worn' } });
+      return true;
+    }
     const held = worn.find(({ kind }) => WEAPONS[kind]);
     const better = pack.find(({ kind }) => kind === this.favourite) ?? (held ? undefined : pack.find(({ kind }) => WEAPONS[kind]));
     if (better && held?.kind !== this.favourite) {
@@ -779,6 +787,12 @@ export class Life {
     const item = pack.find(({ kind }) => (SHIELDS[kind] && free) || this.isNew(kind));
     if (item) this.send({ type: 'move', id: item.id, amount: 1, to: { in: 'worn' } });
     return item !== undefined;
+  }
+
+  /** Whether it is a magic item that it would wear instead of a plain one. A set stays whole. */
+  private isWonder({ kind, properties }: ItemView): boolean {
+    if (!properties || (WEAPONS[kind] ? kind !== this.favourite : this.role === 'mage' || (pieceOf(kind)?.strength ?? Infinity) > this.strength || wornSet(this.worn))) return false;
+    return !this.worn.some((other) => kindOf(other).slot === kindOf({ kind }).slot && other.properties);
   }
 
   /** Whether it is armour that it could put on where it wears none. Mages want none, because metal keeps their mana from returning. */

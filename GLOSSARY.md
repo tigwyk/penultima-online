@@ -350,6 +350,14 @@ _Avoid_: Territory, aggro zone
 What an item is made of. Iron, plain wood and plain hide are its plain form and are not named; copper, silver and steelstone, oak, ash and yew, and thick hide are better, each in its own way.
 _Avoid_: Ore type, quality, tier
 
+**Magic Item**:
+A weapon, shield or piece of armour with one or two properties that nobody can make, found on monsters and in chests. It is of plain material and never exceptional.
+_Avoid_: Enchanted item, rare, unique
+
+**Property**:
+One thing that a magic item does better, such as more damage or more health, in steps from 1 to 5. A slayer property, against the undead or against animals, has no steps.
+_Avoid_: Affix, enchantment, stat
+
 **Resource Area**:
 A small patch of land whose rocks, or whose trees, all hold the same material for a while. Each rock and tree has a limited supply of its own, which runs out and regrows.
 _Avoid_: Node, vein

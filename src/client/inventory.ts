@@ -11,6 +11,7 @@ import { DRAWN, isTreasureMap, mapDetails, type DrawnSize } from '../shared/char
 import { useOf, type Workplace } from '../shared/gathering.ts';
 import { lockDetails } from '../shared/locks.ts';
 import { DOSES, POTIONS, isPotion, potionDetails, takesPoison } from '../shared/potions.ts';
+import { addedBy } from '../shared/properties.ts';
 import { begunSets, progressOf, setDetails, setOf } from '../shared/sets.ts';
 import type { Move } from '../shared/moves.ts';
 import { SPELLS, herbsOf, isForPeople, isHerb, isSpell, kindOfSpell, spellDetails, type Spell } from '../shared/spells.ts';
@@ -211,6 +212,7 @@ export class Inventory {
   /** What the box that asks whether to recycle is about. */
   private recycling: ItemView | null = null;
   private skillsNow = noSkills();
+  private attributesNow: Sheet['attributes'] = { strength: 0, dexterity: 0, intelligence: 0 };
   /** The spells, each with what it takes. */
   private readonly book: ItemWindow;
   private readonly spells = new Map<Spell, CraftRow>();
@@ -572,12 +574,11 @@ export class Inventory {
     for (const attribute of Object.keys(ATTRIBUTES) as Attribute[]) {
       this.rows.get(attribute)!.show(String(attributes[attribute]), locks[attribute]);
     }
-    this.rows.get('health')!.show(String(maxHealth(attributes)));
-    this.rows.get('mana')!.show(String(maxMana(attributes)));
     this.rows.get('stamina')!.show(String(maxStamina(attributes)));
     this.caps.textContent = `Your skills add up to ${(total(skills) / 10).toFixed(1)} of ${SKILL_CAP / 10}, your attributes to ${total(attributes)} of ${ATTRIBUTE_CAP}. `
       + `At the limit, one marked ${MARKS.rise} only rises when another marked ${MARKS.fall} falls. ${MARKS.stay} stays. Click a mark to change it.`;
     this.skillsNow = skills;
+    this.attributesNow = attributes;
     this.showShop();
     this.skillTitle.textContent = titleOf(skills) ? `Others see you as ${titleOf(skills)}.` : '';
     this.showWorn();
@@ -1266,6 +1267,11 @@ export class Inventory {
     const cost = Number(dexterityCost(all).toFixed(1));
     this.protection.textContent = `Protection: ${percentOf(all.reduce((sum, item) => sum + protectionOf(item), 0))}`
       + (cost ? `, Dexterity -${cost}` : '');
+    for (const [what, own] of [['health', maxHealth(this.attributesNow)], ['mana', maxMana(this.attributesNow)]] as const) {
+      const more = addedBy(all, what);
+      this.rows.get(what)!.show(more ? `${own + more} (${own} + ${more})` : String(own));
+      if (more) this.protection.textContent += `, ${what} +${more}`;
+    }
     this.sets.textContent = begunSets(all).map((set) => progressOf(set, all)).join('\n');
     // What they say counts what is worn.
     for (const { item, button } of this.items.values()) if (setOf(item)) this.markOffered(item, button);
@@ -1321,11 +1327,13 @@ export class Inventory {
 
   private showTip(item: ItemView, { x, y }: Point): void {
     this.showText(this.tipOf(item), { x, y });
+    this.tip.classList.toggle('magic', item.properties !== undefined);
     this.described = item.id;
   }
 
   private showText(text: string, { x, y }: Point): void {
     this.described = 0;
+    this.tip.classList.remove('magic');
     this.tip.textContent = text;
     this.tip.hidden = false;
     const left = Math.min(x + 14, window.innerWidth - this.tip.offsetWidth - 4);

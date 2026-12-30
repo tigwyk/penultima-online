@@ -247,7 +247,7 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
       if (one.owner === null || own.has(one.id) || one.slot || ['bandage', 'arrow'].includes(one.kind)) continue;
       const what = `${one.material ? `${one.material} ` : ''}${one.kind}`;
       loot[what] = (loot[what] ?? 0) + one.amount;
-      loot.value = (loot.value ?? 0) + one.amount * (one.kind === 'gold' ? 1 : offerFor({ kind: one.kind, durability: one.durability ?? undefined, material: one.material ?? undefined }) ?? 0);
+      loot.value = (loot.value ?? 0) + one.amount * (one.kind === 'gold' ? 1 : offerFor({ kind: one.kind, durability: one.durability ?? undefined, material: one.material ?? undefined, properties: one.properties ?? undefined }) ?? 0);
       const at = w.saved.get(one.owner)!;
       w.sim.move(one.owner, one.id, one.amount, { in: 'ground', x: at.x, y: at.y });
     }

@@ -6,6 +6,7 @@ import { kindOf, type ItemKind } from './items.ts';
 import type { Material } from './materials.ts';
 import { MONSTERS, type MonsterKind } from './monsters.ts';
 import { MOVE_MANA, MOVE_REST_MS, REND, damageOfMove, kindOfMove } from './moves.ts';
+import type { Properties } from './properties.ts';
 import { kindOfSet, wornSet } from './sets.ts';
 import { maxHealth, noSkills } from './skills.ts';
 import { manaMs } from './spells.ts';
@@ -36,13 +37,13 @@ function wins(kind: ItemKind, monster: MonsterKind, count: number, stage: keyof 
   }
   const own = { strength, tactics: tactics * 10, bonus: damageBonus(gear?.weapon ?? { kind }, foe.undead, { ...noSkills(), lumberjacking: lumberjacking * 10 }) };
   const blocks = kindOf({ kind }).bothHands ? 0 : blockChance(gear?.shield ?? { kind: 'shield' }, stage === 'New' ? 0 : skill * 10);
-  const pace = { own: swingMs(weapon, dexterity, gear?.weapon.material) * (1 - haste), foe: swingMs({ seconds: 3 }, foe.dexterity) };
+  const pace = { own: swingMs(weapon, dexterity, gear?.weapon.material, gear?.weapon.properties) * (1 - haste), foe: swingMs({ seconds: 3 }, foe.dexterity) };
   let won = 0;
   for (let i = 0; i < DUELS; i++) {
     let [health, left, next, struck, foes] = [maxHealth({ strength, dexterity, intelligence: 10 }), foe.health, 0, 0, count];
     while (health > 0 && foes > 0) {
       if (next <= struck) {
-        if (Math.random() < hitChance(skill * 10, foe.skill)) left -= damageOf(weapon, own, foe.armour, Math.random());
+        if (Math.random() < hitChance(skill * 10, foe.skill, gear?.weapon.properties)) left -= damageOf(weapon, own, foe.armour, Math.random());
         if (left <= 0) [foes, left] = [foes - 1, foe.health];
         next += pace.own;
       } else {
@@ -106,6 +107,27 @@ test('no set is ahead of the best ordinary armour against both the undead and an
       if (name === 'Best ordinary') continue;
       const ahead = (undead: boolean) => Math.max(...own.map((one, i) => (one.undead === undead ? one.share - best[i]!.share : -1)));
       expect(Math.min(ahead(true), ahead(false)), name).toBeLessThan(0.03); // what chance alone can do
+    }
+  }
+  console.table(report);
+});
+
+test('no magic weapon beats the best that a smith makes, except slayers of animals against those', () => {
+  const pairs: Properties[] = [{ damage: 5, speed: 5 }, { damage: 5, accuracy: 5 }, { accuracy: 5, speed: 5 }, { undead: 1, damage: 5 }, { undead: 1, speed: 5 }, { animals: 1, damage: 5 }];
+  const report: Record<string, Record<string, string>> = {};
+  for (const [stage, monster, count] of [['Middling', 'knight', 1], ['High', 'knight', 2], ['Middling', 'bear', 1], ['High', 'bear', 2]] as const) {
+    const { undead } = MONSTERS[monster];
+    const share = (weapon: Omit<Made, 'kind'>, name: string) => {
+      const won = wins('sword', monster, count, stage, 0, { weapon: { kind: 'sword', ...weapon }, shield: made('steelstone', 'shield')[0]!, worn: plate('tunic', 'leggings', 'sleeves', 'helm', 'gloves', 'gorget') });
+      (report[name] ??= {})[`${stage}, ${count} ${monster}`] = `${Math.round(won * 100)}%`;
+      return won;
+    };
+    const best = Math.max(...(['steelstone', 'silver'] as const).map((material) => share({ material, maker: 'Ann' }, `Exceptional ${material}`)));
+    const steelstone = share({ material: 'steelstone', maker: 'Ann' }, 'Exceptional steelstone');
+    for (const properties of pairs) {
+      const won = share({ properties }, Object.entries(properties).map(([property, step]) => `${property} ${step}`).join(', '));
+      if (properties.animals && !undead) expect(won, `${stage}, ${monster}`).toBeGreaterThan(best);
+      else expect(won, JSON.stringify([stage, monster, properties])).toBeLessThan((properties.undead ? best : steelstone) + 0.05); // what chance alone can do
     }
   }
   console.table(report);

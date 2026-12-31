@@ -59,7 +59,7 @@ export type Tally = Record<
   | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned'
   | 'locksPicked' | 'lockpicksBroken'
   | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
-  | 'struckInSet' | 'magicWorn'
+  | 'struckInSet' | 'magicWorn' | 'goldenStruck'
   | 'hid' | 'foundHidden' | 'trailsFollowed'
   | 'wavesBeaten' | 'championsRisen' | 'championsFallen' | 'spoilsShared'
   | 'peopleStruck' | 'peopleKilled' | 'crimes' | 'reported' | 'robbed' | 'starmetalDug' | 'broughtBackByHermit', number
@@ -73,7 +73,7 @@ export function newTally(): Tally {
     brewed: 0, drunk: 0, coated: 0, poisoned: 0, cured: 0, foesPoisoned: 0,
     locksPicked: 0, lockpicksBroken: 0,
     mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
-    struckInSet: 0, magicWorn: 0,
+    struckInSet: 0, magicWorn: 0, goldenStruck: 0,
     hid: 0, foundHidden: 0, trailsFollowed: 0,
     wavesBeaten: 0, championsRisen: 0, championsFallen: 0, spoilsShared: 0,
     peopleStruck: 0, peopleKilled: 0, crimes: 0, reported: 0, robbed: 0, starmetalDug: 0, broughtBackByHermit: 0,
@@ -213,7 +213,7 @@ export class Life {
   /** Where its belongings lie. */
   private remains: Point | null = null;
   private triesLeft = 0;
-  private readonly foes = new Map<number, Point & { monster?: MonsterKind }>();
+  private readonly foes = new Map<number, Point & { monster?: MonsterKind; golden?: true }>();
   private target: number | null = null;
   private lastTarget = 0;
   /** Whoever struck it last, and for how long it minds. */
@@ -450,6 +450,7 @@ export class Life {
           if (held) tally.foughtWith[held.kind]!++;
           if (wornSet(this.worn)) tally.struckInSet++;
           if (message.move) tally.moves[message.move]!++;
+          if (this.foes.get(message.target)?.golden) tally.goldenStruck++;
         }
         if (message.id === this.id && message.target > 0) tally.peopleStruck++;
         if (message.target !== this.id) break;
@@ -458,7 +459,7 @@ export class Life {
         this.angry = 5_000;
         break;
       case 'step':
-        if (message.id < 0) this.foes.set(message.id, { x: message.x, y: message.y, monster: this.foes.get(message.id)?.monster });
+        if (message.id < 0) this.foes.set(message.id, { ...this.foes.get(message.id), x: message.x, y: message.y });
         break;
       case 'leave':
         if (message.died && message.id === this.lastTarget) {

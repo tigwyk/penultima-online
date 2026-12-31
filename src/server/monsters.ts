@@ -2,7 +2,8 @@ import { ITEM_KINDS, kindOf, type ItemKind } from '../shared/items.ts';
 import type { Material } from '../shared/materials.ts';
 import { TREASURES, type TreasureMap } from '../shared/charts.ts';
 import { CHEST_LOCKS, type ChestLock } from '../shared/locks.ts';
-import { MONSTERS, kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
+import { isLawless } from '../shared/lawless.ts';
+import { GILDED, GOLDEN_CHANCE, GOLDEN_HEAL_MS, GOLDEN_NOTICE, kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
 import { MAX_STEP, PROPERTIES, type Properties, type Property } from '../shared/properties.ts';
 import type { Direction, Point, Position } from '../shared/tiles.ts';
 import { contains, sightOf, tilesIn, type Ground, type Rect, type SpawnArea } from '../shared/world-map.ts';
@@ -38,9 +39,17 @@ const WANDER_MS = { least: 2_000, most: 6_000 };
 /** How many of its last tiles a monster avoids, which gets it around simple obstacles. */
 const TRAIL = 8;
 
+let goldenChance = GOLDEN_CHANCE;
+/** For tests, which cannot wait for one in twenty. */
+export function gildMore(chance: number): void {
+  goldenChance = chance;
+}
+
 export interface Monster {
   readonly id: number;
   readonly kind: MonsterKind;
+  /** Much stronger than others of its kind, and worth more. */
+  golden: boolean;
   readonly place: SpawnPlace;
   /** Where it lives now. It only changes while nobody can see it. */
   range: Range;
@@ -70,6 +79,8 @@ export interface Monster {
   trail: Point[];
   /** When it may leave again, if its kind is not always there. */
   staysUntil: number;
+  /** When a golden one next gets back a point of health. */
+  healAt: number;
 }
 
 interface Range {
@@ -187,7 +198,7 @@ export class Monsters {
         const home = this.freeTile(place);
         if (!home) break;
         place.refills.shift();
-        this.add(place, home);
+        this.add(place, home, (GILDED as readonly MonsterKind[]).includes(place.area.monster) && isLawless(this.world.map, home) && this.world.random() >= 1 - goldenChance);
       }
     }
     for (const monster of this.present.values()) {
@@ -251,13 +262,13 @@ export class Monsters {
     return [...damage].reduce((best, one) => (one[1] > best[1] ? one : best))[0];
   }
 
-  private add(place: SpawnPlace, home: Point): Monster {
+  private add(place: SpawnPlace, home: Point, golden = false): Monster {
     const { random } = this.world;
     const monster: Monster = {
-      id: -++this.lastId, kind: place.area.monster, place, range: place.range, home, tile: { ...home, z: 0 },
+      id: -++this.lastId, kind: place.area.monster, golden, place, range: place.range, home, tile: { ...home, z: 0 },
       direction: Math.floor(random() * 8) as Direction, busyUntil: 0, stunnedUntil: 0, swingAt: 0, swungAt: -Infinity, health: 0, known: new Set(),
       target: null, fears: null, damage: new Map(), goingHome: false, since: 0, lookAt: 0, wanderAt: 0, trail: [],
-      staysUntil: this.world.now + STAY_MS,
+      staysUntil: this.world.now + STAY_MS, healAt: 0,
     };
     this.refresh(monster);
     this.present.set(monster.id, monster);
@@ -279,7 +290,7 @@ export class Monsters {
 
   /** As if nothing had happened to it. */
   private refresh(monster: Monster): void {
-    monster.health = MONSTERS[monster.kind].health;
+    monster.health = kindOfMonster(monster.kind, monster.golden).health;
     monster.damage.clear();
     monster.target = monster.fears = null;
     monster.goingHome = false;
@@ -314,6 +325,7 @@ export class Monsters {
 
   private think(monster: Monster): void {
     const { now } = this.world;
+    if (monster.golden) this.heal(monster);
     if (monster.goingHome) {
       if (distance(monster.tile, monster.home) <= 1) {
         this.refresh(monster);
@@ -335,6 +347,14 @@ export class Monsters {
     } else if (this.reaches(monster, target)) monster.since = now;
     else if (now - monster.since > PATIENCE_MS || beyond(monster.range.area, monster.tile) >= monster.range.leash) this.goHome(monster);
     else this.walk(monster, target.tile);
+  }
+
+  private heal(monster: Monster): void {
+    if (!this.world.isDue(monster.healAt)) return;
+    monster.healAt = this.world.now + GOLDEN_HEAL_MS;
+    if (monster.health >= kindOfMonster(monster.kind, true).health) return;
+    monster.health++;
+    this.world.tellHealth(monster);
   }
 
   private reaches({ kind, tile }: Monster, target: Character): boolean {
@@ -372,7 +392,7 @@ export class Monsters {
     if (monster.target || kindOfMonster(monster.kind).nature !== 'hunts' || !this.world.isDue(monster.lookAt)) return;
     monster.lookAt = now + LOOK_MS;
     const seen = [...monster.known]
-      .filter((who) => canHunt(who) && distance(monster.tile, who.tile) <= monster.range.notice)
+      .filter((who) => canHunt(who) && distance(monster.tile, who.tile) <= (monster.golden ? Math.max(GOLDEN_NOTICE, monster.range.notice) : monster.range.notice))
       .sort((a, b) => away(monster.tile, a.tile) - away(monster.tile, b.tile))
       .find((who) => hasLine(this.sight, monster.tile, who.tile));
     if (!seen) return;
@@ -488,6 +508,7 @@ const FINDS = {
   fadedmap: { chance: 1, steps: [1, 4] },
   ancientmap: { chance: 1, steps: [3, MAX_STEP] },
   lich: { chance: 1, steps: [3, MAX_STEP] },
+  golden: { chance: 0.25, steps: [2, MAX_STEP] },
 } as const;
 const SECOND_PROPERTY = 0.25;
 /** The chance that a step is followed by the next. */
@@ -517,8 +538,16 @@ export function magicFind(where: keyof typeof FINDS, random: () => number): Loot
   return [{ kind, amount: 1, properties }];
 }
 
+/** How many times as much of everything a golden creature leaves. */
+const GOLDEN_LOOT = 3;
+
 /** What a monster carried. */
-export function lootOf(kind: MonsterKind, random: () => number): Loot[] {
+export function lootOf(kind: MonsterKind, random: () => number, golden = false): Loot[] {
+  if (golden) {
+    const usual = lootOf(kind, random).filter(({ properties }) => !properties);
+    return [...usual.map((one): Loot => (one.kind === 'fadedmap' ? { ...one, kind: 'ancientmap' }
+      : kindOf(one).stacks ? { ...one, amount: one.amount * GOLDEN_LOOT } : one)), ...magicFind('golden', random)];
+  }
   const between = (least: number, most: number) => least + Math.floor(random() * (most - least + 1));
   const spoils = SPOILS[kind];
   if (spoils) return [{ kind: spoils.kind, amount: between(spoils.least, spoils.most), material: spoils.material }];

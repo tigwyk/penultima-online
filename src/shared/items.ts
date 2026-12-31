@@ -177,6 +177,8 @@ export type Worn = Pick<ItemView, 'kind' | 'material'>[];
 /** Who a corpse was, as seen by all, and who may look inside. */
 export interface Corpse {
   of: MonsterKind | 'person';
+  /** Of a golden creature. */
+  golden?: true;
   name: string;
   /** Missing for monsters, and for people who died before there were any. */
   looks?: Looks;

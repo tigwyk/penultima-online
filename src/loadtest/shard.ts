@@ -10,6 +10,7 @@ import { ChatLog } from '../server/chat-log.ts';
 import { ShardDatabase } from '../server/database.ts';
 import { GROUND_MS, type ItemRecord } from '../server/items.ts';
 import { loadMap } from '../server/load-map.ts';
+import { gildMore } from '../server/monsters.ts';
 import { AREA_SIZE, HERD, HERD_REGROW_MS, REGROW_MS, type ResourceRecord } from '../server/resources.ts';
 import { Saver } from '../server/saver.ts';
 import { startServer, type TickTiming } from '../server/server.ts';
@@ -107,6 +108,7 @@ if (village) {
   const { x, y } = village.south.mine;
   for (const area of tilesIn({ x: Math.floor(x / AREA_SIZE) - 2, y: Math.floor(y / AREA_SIZE) - 2, width: 5, height: 5 })) resources.push({ ...area, source: 'rock area', full: REGROW_MS, holds: 'starmetal' });
 }
+gildMore(0.25); // or a run could end before a bot meets a golden one
 const database = await ShardDatabase.open(process.argv[2]!);
 let world: ConstructorParameters<typeof Simulation>[0] = { random: Math.random, map, items, resources };
 if (village) {

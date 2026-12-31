@@ -81,8 +81,24 @@ export const MONSTERS = {
 } as const satisfies Record<string, KindOfMonster>;
 export type MonsterKind = keyof typeof MONSTERS;
 
-export function kindOfMonster(kind: MonsterKind): KindOfMonster {
-  return MONSTERS[kind];
+/** Those that are now and then golden, in the Lawless Lands. */
+export const GILDED = ['skeleton', 'knight', 'wolf', 'bear'] as const satisfies MonsterKind[];
+/** How often one that lives there is. */
+export const GOLDEN_CHANCE = 0.05;
+/** How much more of everything they are than their kind, but never faster. */
+const GOLDEN = { health: 3, damage: 1.5, skill: 1.25 };
+/** From how many tiles away they notice someone, and how long it takes them to get back a point of health. */
+export const GOLDEN_NOTICE = 8;
+export const GOLDEN_HEAL_MS = 1_000;
+
+/** What a monster is like, also when it is a golden one. */
+export function kindOfMonster(kind: MonsterKind, golden = false): KindOfMonster {
+  const usual: KindOfMonster = MONSTERS[kind];
+  if (!golden) return usual;
+  return {
+    ...usual, name: usual.name.replace(/^a /, 'a golden '), health: usual.health * GOLDEN.health, skill: Math.min(1_000, usual.skill * GOLDEN.skill),
+    least: Math.round(usual.least * GOLDEN.damage), most: Math.round(usual.most * GOLDEN.damage),
+  };
 }
 
 export function isMonsterKind(kind: string): kind is MonsterKind {

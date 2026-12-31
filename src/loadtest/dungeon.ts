@@ -1,5 +1,5 @@
 /**
- * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only | altar, for those at the altar, which nothing else plays]
+ * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only | altar, for those at the altar, which nothing else plays | golden, for duels with golden creatures, likewise]
  * How grown characters fare in the crypt on the real map: how often one, two or three of them beat the lich, and
  * what a group of three brings home in an hour, or until all of them die, beside what a miner does.
  * Also what hunting treasure yields to those who have enough maps, and how many maps a hunter of knights finds. Played by simple bots without a network, so hours take seconds.
@@ -11,7 +11,8 @@ import { DIG_MS, TREASURE_MAP_SIZE, type TreasureMap } from '../shared/charts.ts
 import { WEAPONS } from '../shared/combat.ts';
 import { canWorkOn } from '../shared/gathering.ts';
 import { kindOf, type ItemKind, type Slot } from '../shared/items.ts';
-import type { MonsterKind } from '../shared/monsters.ts';
+import { isLawless } from '../shared/lawless.ts';
+import { GILDED, GOLDEN_CHANCE, type MonsterKind } from '../shared/monsters.ts';
 import { MOVE_MANA } from '../shared/moves.ts';
 import { kindOfSet } from '../shared/sets.ts';
 import { offerFor } from '../shared/shop.ts';
@@ -23,6 +24,7 @@ import { sightOf, tilesIn, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour } from '../shared/world.ts';
 import { loadMap } from '../server/load-map.ts';
 import type { ItemRecord } from '../server/items.ts';
+import { gildMore, lootOf } from '../server/monsters.ts';
 import { AREA_SIZE } from '../server/resources.ts';
 import type { Outgoing } from '../server/simulation.ts';
 import { fightWorld, item } from '../server/test-fights.ts';
@@ -368,6 +370,13 @@ const altar: Record<string, { styles: Style[]; kite?: boolean; moves?: boolean; 
   'One with a silver sword and Gravewatch, special moves, at the altar, careful': { styles: ['warden'], moves: true, careful: true },
   'Six warriors at the altar': { styles: ['warrior', 'warrior', 'warrior', 'warrior', 'warrior', 'warrior'] },
 };
+/** Against one creature of the Lawless Lands, always a golden one. */
+const DUELISTS: Record<string, { styles: Style[]; kite?: boolean }> = {
+  'One warrior': { styles: ['warrior'] }, 'Two warriors': { styles: ['warrior', 'warrior'] },
+  'One archer who keeps away': { styles: ['archer'], kite: true }, 'One mage who keeps away': { styles: ['mage'], kite: true },
+};
+const duels = Object.keys(DUELISTS).flatMap((who) => GILDED.flatMap((kind) => `${who} against a golden ${kind}`));
+const DUELS = 40;
 const RISINGS = 6;
 const miners: Record<string, boolean> = { 'Miner with 80 Mining, digs everything': false, 'Miner with 80 Mining, seeks steelstone': true };
 const hunts: Record<string, { styles: Style[]; treasure?: TreasureMap }> = {
@@ -405,6 +414,24 @@ if (isMainThread) {
         fights: all[name]!.length, 'king killed': won.length, 'king risen': all[name]!.filter(({ risen }) => risen).length, 'minutes to win': Number(mean(won.map(({ ms }) => ms / 60_000)).toFixed(1)),
         'nobody left': all[name]!.filter(({ alive }) => !alive).length, 'deaths a fight': Number(mean(all[name]!.map(({ deaths }) => deaths)).toFixed(1)), 'killed a fight': Math.round(mean(all[name]!.map(({ killed }) => Object.values(killed).reduce((sum, one) => sum + one, 0)))),
       }];
+    })));
+    process.exit();
+  }
+  if (process.argv[2] === 'golden') {
+    const left = [...duels];
+    await Promise.all(Array.from({ length: Math.ceil(availableParallelism() / 2) }, async () => {
+      for (let name = left.shift(); name; name = left.shift()) {
+        const all = await run(name);
+        const won = all.filter(({ killed, deaths }) => Object.keys(killed).length > 0 && !deaths);
+        report[name] = { 'won without a death %': Math.round(100 * won.length / all.length), 'nobody left %': Math.round(100 * all.filter(({ alive }) => !alive).length / all.length), seconds: Math.round(mean(won.map(({ ms }) => ms / 1_000))) };
+      }
+    }));
+    console.table(Object.fromEntries(duels.map((name) => [name, report[name]])));
+    const worth = (kind: MonsterKind, golden: boolean) => mean(Array.from({ length: 20_000 }, () => lootOf(kind, Math.random, golden)
+      .reduce((sum, { left: _, ...one }) => sum + one.amount * (one.kind === 'gold' ? 1 : offerFor(one) ?? 0), 0)));
+    console.table(Object.fromEntries(GILDED.map((kind) => {
+      const [usual, golden] = [worth(kind, false), worth(kind, true)];
+      return [kind, { 'gold with sales': Number(usual.toFixed(1)), golden: Number(golden.toFixed(1)), 'on average': Number((usual * (1 - GOLDEN_CHANCE) + golden * GOLDEN_CHANCE).toFixed(1)) }];
     })));
     process.exit();
   }
@@ -464,7 +491,15 @@ if (isMainThread) {
   const rising = altar[workerData];
   const middle = middleOf(map.altar!);
   const edge = tilesIn(map.altar!).filter((tile) => map.isOpen(tile)).sort((a, b) => a.x - b.x || distance(a, middle) - distance(b, middle));
-  parentPort!.postMessage(rising ? Array.from({ length: RISINGS }, () => play(rising.styles, {
+  const [, who, kind] = /^(.+) against a golden (\w+)$/.exec(workerData) ?? [];
+  const home = map.spawnAreas.find((area) => area.monster === kind && isLawless(map, area));
+  if (home) gildMore(1);
+  const steps = home && stepsFrom(center(home));
+  const paths = home ? tilesIn(home).filter((tile) => steps![keyOf(tile)]! >= 0).sort((a, b) => steps![keyOf(a)]! - steps![keyOf(b)]!) : [];
+  parentPort!.postMessage(home ? Array.from({ length: DUELS }, () => play(DUELISTS[who!]!.styles, {
+    start: paths, areas: [{ ...home, limit: 1 }], ms: HOUR / 15, kite: DUELISTS[who!]!.kite, route: Array.from({ length: 12 }, () => paths[Math.floor(Math.random() * paths.length)]!),
+    done: ({ killed, alive }) => Boolean(killed[home.monster]) || alive === 0,
+  })) : rising ? Array.from({ length: RISINGS }, () => play(rising.styles, {
     start: edge, areas: [], ms: HOUR, kite: rising.kite, moves: rising.moves, careful: rising.careful, done: ({ killed, alive }) => Boolean(killed.king) || alive === 0, route: [{ x: middle.x - 3, y: middle.y }, { x: middle.x + 3, y: middle.y }],
   })) : search ? [play(search.styles, { start: square, ms: HOUR, locksmith: true, treasure: search.treasure, route: knights.map(center) })] : workerData in miners ? [mine(miners[workerData]!)] : fight
     ? Array.from({ length: FIGHTS }, () => play(fight.styles, {

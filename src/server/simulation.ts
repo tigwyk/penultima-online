@@ -1311,6 +1311,15 @@ export class Simulation {
     this.queueAction(id, { type: 'work', job: { type: 'recycle', item, target } });
   }
 
+  /** For admins: makes something new for a living character, at its feet if the backpack is full. */
+  grant(id: number, kind: ItemKind, amount: number): void {
+    const character = this.present.get(id);
+    if (!character) return;
+    if (character.health === 0) return this.refuse(character, 'ghost');
+    this.give(character, kind, amount, {}, { who: id, reason: 'admin' });
+    this.send(character, { type: 'given', kind, amount });
+  }
+
   /** Queues buying from the shopkeeper. */
   buy(id: number, kind: Ware, amount: number): void {
     this.queueAction(id, { type: 'buy', kind, amount });

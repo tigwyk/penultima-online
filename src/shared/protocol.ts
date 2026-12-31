@@ -7,7 +7,7 @@ import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
 import type { Move } from './moves.ts';
 import {
-  ACCESS, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
+  ACCESS, ITEM_KINDS, ITEM_SIZE, MAX_STACK, PACK_SIZE, kindOf, type Access, type Destination, type ItemKind, type ItemView, type Offer, type Worn,
 } from './items.ts';
 import type { Potion } from './potions.ts';
 import type { Properties } from './properties.ts';
@@ -39,6 +39,8 @@ export type ClientMessage =
   | { type: 'unmute'; name: string }
   /** Tells the admins about someone, together with what the sender lately heard. */
   | { type: 'report'; name: string; reason: string }
+  /** An admin gives itself something new. For everyone else there is no such command. */
+  | { type: 'give'; kind: ItemKind; amount: number }
   /** Moves some or all of an item once the steps sent before have been taken. */
   | { type: 'move'; id: number; amount: number; to: Destination }
   /** Asks to see into a bag, and to be told what changes in it until it is closed. Below 0 it is the id of a vendor, whose goods are shown in the same way. */
@@ -325,7 +327,9 @@ export type ServerMessage =
   | { type: 'unknown'; name: string }
   /** Whom the receiver does not hear, on arrival and after every change. */
   | { type: 'mutes'; names: string[] }
-  | { type: 'outcome'; of: 'reported' | 'tooManyReports' | 'tooManyMutes' | 'failed' }
+  | { type: 'outcome'; of: 'reported' | 'tooManyReports' | 'tooManyMutes' | 'failed' | 'noCommand' }
+  /** What the receiver, an admin, gave itself. */
+  | { type: 'given'; kind: ItemKind; amount: number }
   /** From an admin to everyone. */
   | { type: 'announce'; text: string }
   /** The world restarts in so many seconds, or not after all. */
@@ -399,6 +403,16 @@ export function cleanSpeech(text: string): string {
   return /[^\s\p{Cf}\p{M}\u3164\u115f\u1160\uffa0]/u.test(clean) ? clean : '';
 }
 
+/** What `give` cannot make: these say or show something, or stay where they are. */
+const UNGIVABLE: ItemKind[] = ['map', 'fadedmap', 'ancientmap', 'contract', 'treasurechest', 'corpse'];
+export const GIFTS = (Object.keys(ITEM_KINDS) as ItemKind[]).filter((kind) => !UNGIVABLE.includes(kind));
+
+/** Things that do not stack go one at a time. */
+export function isGift(gift: { kind: unknown; amount: unknown }): gift is { kind: ItemKind; amount: number } {
+  const kind = GIFTS.find((one) => one === gift.kind);
+  return kind !== undefined && isWhole(gift.amount, 1, kindOf({ kind }).stacks ? MAX_STACK : 1);
+}
+
 /** Checks an incoming message completely; null means it is not one we understand. */
 export function parseClientMessage(text: string): ClientMessage | null {
   let value: unknown;
@@ -467,6 +481,10 @@ export function parseClientMessage(text: string): ClientMessage | null {
     const { kind, material, x, y } = message;
     return typeof kind === 'string' && Object.hasOwn(RECIPES, kind) && (material === undefined || (isMaterial(material) && choicesFor(kind as Craftable).includes(material))) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)
       ? { type: 'craft', kind: kind as Craftable, x, y, ...(material && { material }) } : null;
+  }
+  if (message.type === 'give') {
+    const gift = { kind: message.kind, amount: message.amount };
+    return isGift(gift) ? { type: 'give', ...gift } : null;
   }
   if (message.type === 'buy') {
     const { kind, amount } = message;

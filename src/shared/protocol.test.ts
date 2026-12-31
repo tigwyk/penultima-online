@@ -146,3 +146,12 @@ test.each([
 ])('rejects %s', (text) => {
   expect(parseClientMessage(text)).toBeNull();
 });
+
+test('gifts are whole stacks or single things, and nothing that needs more than a kind', () => {
+  const parse = (kind: unknown, amount: unknown) => parseClientMessage(JSON.stringify({ type: 'give', kind, amount }));
+  expect(parse('gold', 60_000)).toEqual({ type: 'give', kind: 'gold', amount: 60_000 });
+  expect(parse('smalldeed', 1)).toEqual({ type: 'give', kind: 'smalldeed', amount: 1 });
+  for (const [kind, amount] of [['gold', 60_001], ['gold', 0], ['gold', 1.5], ['gold', '5'], ['smalldeed', 2], ['corpse', 1], ['map', 1], ['toString', 1], [null, 1]]) {
+    expect(parse(kind, amount)).toBeNull();
+  }
+});

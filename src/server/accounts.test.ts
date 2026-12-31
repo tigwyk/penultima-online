@@ -342,6 +342,33 @@ test('an admin bans, renames, invites and announces, and all of it is logged', a
   expect(overview.present).toMatchObject([{ name: 'Rob', account: 2 }]);
 });
 
+test('only admins can give themselves things, which is logged and leaves the gold right', async () => {
+  await start();
+  await createSessions(database.url, ['Ann', 'Bob']);
+  await look.query('UPDATE accounts SET admin = true WHERE id = 1');
+  const ann = await enter('Ann');
+  const bob = await enter('Bob');
+  bob.send({ type: 'give', kind: 'gold', amount: 5_000 });
+  await expect.poll(() => bob.all('outcome')).toEqual([{ type: 'outcome', of: 'noCommand' }]);
+  ann.send({ type: 'give', kind: 'gold', amount: 5_000 });
+  await expect.poll(() => ann.all('given')).toEqual([{ type: 'given', kind: 'gold', amount: 5_000 }]);
+  ann.send({ type: 'give', kind: 'smalldeed', amount: 1 });
+  await expect.poll(() => ann.all('given')).toHaveLength(2);
+  await look.query('UPDATE accounts SET admin = false WHERE id = 1');
+  ann.send({ type: 'give', kind: 'gold', amount: 5_000 });
+  await expect.poll(() => ann.all('outcome')).toEqual([{ type: 'outcome', of: 'noCommand' }]);
+
+  await shard!.stop();
+  shard = null;
+  expect((await look.query('SELECT admin, action, account, detail FROM admin_log ORDER BY id')).rows).toEqual([
+    { admin: 1, action: 'give', account: 1, detail: '5000 gold' }, { admin: 1, action: 'give', account: 1, detail: '1 smalldeed' },
+  ]);
+  expect((await look.query("SELECT owner FROM items WHERE kind = 'smalldeed'")).rows).toHaveLength(1);
+  const report = await reportGold(look);
+  expect(report.reasons).toContainEqual({ reason: 'admin', created: 5_000, destroyed: 0 });
+  expect(report.logged).toBe(report.existing);
+});
+
 test('a deleted character takes everything along, and its name is free at once', async () => {
   const seeding = await ShardDatabase.open(database.url);
   await createSessions(database.url, ['Ann', 'Bob']);

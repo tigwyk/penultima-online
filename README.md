@@ -15,7 +15,7 @@ npm run dev      # then open http://localhost:5173
 
 To sign in, type any email address. On this machine nothing is sent: the link appears where `npm run server` runs.
 
-- Your own admin page: `npm run admin -- <email>`, sign in with that address and open `/admin`.
+- Your own admin page: `npm run admin -- <email>`, sign in with that address and open `/admin`. In the game, `/give gold 5000` in chat gives your character things; `/give` alone lists them.
 - Give a character from before there were accounts to one, with the server stopped: `npm run claim -- "<character>" <email>`
 
 ### As players would get it

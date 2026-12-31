@@ -54,7 +54,7 @@
       #leaving { display: flex; flex-wrap: wrap; gap: 8px; }
       #welcome #leaving button { font-size: 14px; padding: 4px 10px; }
       body:has(#bar:not([hidden])) #pages { display: none; }
-      #bar { position: fixed; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 24px; }
+      #bar { position: fixed; right: 12px; bottom: 12px; user-select: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 24px; }
       #panels, #session { display: flex; gap: 8px; }
       #restart {
         position: fixed; left: 50%; top: 12px; translate: -50%; margin: 0; padding: 6px 14px; pointer-events: none;
@@ -154,7 +154,7 @@
         box-sizing: border-box; width: 100%; margin-top: 6px; padding: 8px 10px; font: inherit;
       }
       #overhead {
-        position: fixed; inset: 0; overflow: hidden; pointer-events: none;
+        position: fixed; inset: 0; overflow: hidden; pointer-events: none; user-select: none;
         color: #fff; font: 600 15px/1.3 system-ui, sans-serif; text-align: center;
         text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000;
       }
@@ -226,7 +226,7 @@
       body:has(.lawless:not([hidden])) { --lawless: 24px; }
       body:has(.altar:not([hidden])) { --lawless: 24px; }
       body:has(.lawless:not([hidden])):has(.altar:not([hidden])) { --lawless: 48px; }
-      .health { bottom: 12px; width: 200px; pointer-events: none; }
+      .health { bottom: 12px; width: 200px; pointer-events: none; user-select: none; }
       .ghost { bottom: calc(64px + var(--lawless, 0px) + var(--unseen, 0px)); width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
       @media (max-width: 1400px) {
         .health, .ghost { left: auto; right: 12px; translate: none; }

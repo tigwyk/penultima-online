@@ -2,6 +2,8 @@ import { expect, test } from 'vitest';
 import { GATHER_MS } from '../shared/gathering.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { testMap } from '../shared/test-map.ts';
+import type { Direction } from '../shared/tiles.ts';
+import { distance } from '../shared/world.ts';
 import type { ItemRecord } from './items.ts';
 import { REGROW_MS } from './resources.ts';
 import { Simulation, TICK_MS, WRECK_MS, type World } from './simulation.ts';
@@ -91,4 +93,76 @@ test('nothing else can be smashed, nor from afar or by a ghost', () => {
   dead.join('Ann');
   dead.command(1, { type: 'smash', ...BARREL });
   expect(dead.tick(TICK_MS).map(({ message }) => message).filter(({ type }) => ['refused', 'breaks'].includes(type))).toEqual([{ type: 'refused', reason: 'ghost' }]);
+});
+
+// Ann, who mines, and Bob stand west of the rock.
+const ROCK = { x: 129, y: 128 };
+const quarry = testMap({ sources: [[ROCK.x, ROCK.y, 'rock']] });
+const pickaxe: ItemRecord = { ...axe, kind: 'pickaxe' };
+
+function mined() {
+  const w = world({ items: [pickaxe] }, quarry);
+  w.sim.use(w.ann, AXE, ROCK);
+  expect(w.run(8 * GATHER_MS)(w.ann)).toEqual([{ type: 'breaks', ...ROCK }]);
+  w.sim.takeChanges();
+  /** Where Bob is after a step. */
+  const step = (direction: Direction) => {
+    w.sim.step(w.bob, direction, false, 0);
+    w.run(1_000);
+    const { x, y } = w.sim['present'].get(w.bob)!.tile;
+    return { x, y };
+  };
+  return { ...w, step };
+}
+
+test('what is left of a rock can be walked on, but holds no house', () => {
+  const whole = world({}, quarry);
+  whole.sim.step(whole.bob, 1, false, 0);
+  whole.run(1_000);
+  expect(whole.sim['present'].get(whole.bob)!.tile).toMatchObject({ x: 128, y: 128 });
+
+  const { sim, step } = mined();
+  expect(sim['map'].isClear({ ...ROCK, width: 1, height: 1 })).toBe(false);
+  expect(sim['sight'].isOpen(ROCK)).toBe(true); // or whoever stands there could not be shot
+  expect(step(1)).toEqual(ROCK);
+  expect(step(1)).toEqual({ x: 130, y: 128 });
+});
+
+test('a rock waits to return until nobody is on it, and gives nothing meanwhile', () => {
+  const { sim, ann, run, step } = mined();
+  expect(step(1)).toEqual(ROCK);
+  expect(run(REGROW_MS)(ann)).toEqual([]);
+  const ore = () => [...sim['items'].ownedBy(ann)].find(({ kind }) => kind === 'ore')!.amount;
+  const before = ore();
+  sim.use(ann, AXE, ROCK);
+  run(2 * GATHER_MS);
+  expect(ore()).toBe(before);
+  expect(step(1)).toEqual({ x: 130, y: 128 });
+  expect(step(5)).toEqual({ x: 130, y: 128 }); // it is back
+});
+
+test('a rock never returns on top of items, also after a restart', () => {
+  const lying: ItemRecord = { ...axe, id: 7, kind: 'gold', amount: 5, owner: null, x: ROCK.x, y: ROCK.y, expires: 5_000 };
+  const { sim, ann, run } = world({ items: [pickaxe, lying] }, quarry);
+  expect(run(TICK_MS)(ann)).toEqual([{ type: 'broken', tiles: [ROCK] }]);
+  expect(sim['map'].isOpen(ROCK)).toBe(true);
+  expect(run(6_000)(ann)).toEqual([{ type: 'mends', ...ROCK }]);
+  expect(sim['map'].isOpen(ROCK)).toBe(false);
+});
+
+test('whoever left the world on a rock that has returned is put beside it', () => {
+  const bob = { ...character(2, 'Bob'), ...ROCK };
+  const sim = new Simulation({ random: () => 0, map: testMap({ sources: [[ROCK.x, ROCK.y, 'rock']], spawn: { x: 10, y: 10 } }), characters: [bob] });
+  const { tile } = sim['present'].get(sim.join('Bob'))!;
+  expect(quarry.isOpen(tile)).toBe(true);
+  expect(distance(tile, ROCK)).toBe(1);
+});
+
+test('no monster lives on a rock that was empty when the server started', () => {
+  const empty = { ...ROCK, source: 'rock' as const, full: 2 * REGROW_MS, holds: null };
+  const lair = { monster: 'skeleton' as const, limit: 2, x: ROCK.x, y: ROCK.y, width: 2, height: 1 };
+  const sim = new Simulation({ random: () => 0, map: testMap({ sources: [[ROCK.x, ROCK.y, 'rock']], spawnAreas: [lair] }), resources: [empty] });
+  sim.tick(TICK_MS);
+  expect(sim['map'].isOpen(ROCK)).toBe(true);
+  expect([...sim['monsters'].present.values()].map(({ home }) => home)).toEqual([{ x: 130, y: 128 }]);
 });

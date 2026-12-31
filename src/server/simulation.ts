@@ -479,7 +479,11 @@ export class Simulation {
     this.map = new Land(map);
     this.ground = map;
     for (const { x, y, source, until } of this.resources.emptied(this.time)) {
-      if (map.workplaceAt({ x, y }) === source) this.broken.set(placeOf({ x, y }), { x, y, until });
+      if (map.workplaceAt({ x, y }) === source) this.markBroken({ x, y }, until);
+    }
+    // One that waited for these to be gone still does.
+    for (const { owner, bag, vendor, x, y } of items) {
+      if (owner === null && bag === null && !vendor && map.workplaceAt({ x, y }) === 'rock' && !this.broken.has(placeOf({ x, y }))) this.markBroken({ x, y }, this.time);
     }
     for (const house of houses) {
       if (!this.map.isClear(ringOf(house))) throw new Error(`The map has something where the house "${house.name}" of ${house.builder} stands, at (${house.x}, ${house.y})`);
@@ -489,7 +493,7 @@ export class Simulation {
     }
     for (const id of this.items.vendors) if (!this.vendor(id)) throw new Error(`Items are with vendor ${id}, who does not exist`);
     this.sight = sightOf(this.map);
-    this.herbs = new Herbs(map.herbAreas, this.items, (tile) => this.map.isOpen(tile) && !this.map.houseAt(tile), random);
+    this.herbs = new Herbs(map.herbAreas, this.items, (tile) => map.isOpen(tile) && !this.map.houseAt(tile), random);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.roster.set(rest.name.toLowerCase(), {
         murders: 0, fades: 0, ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
@@ -1215,8 +1219,8 @@ export class Simulation {
       this.introduce(character);
       return character.id;
     }
-    if (!this.map.isOpen(character.tile)) { // the map was edited since the last visit
-      character.tile = this.spawnTile();
+    if (!this.map.isOpen(character.tile)) { // a rock returned or the map was edited since the last visit
+      character.tile = this.besideRock(character.tile) ?? this.spawnTile();
       this.changed.add(character);
     }
     const house = this.map.houseAt(character.tile);
@@ -1567,21 +1571,33 @@ export class Simulation {
     return messages;
   }
 
-  /** Lets rocks and trees that have something again, and what was smashed long enough ago, return. */
+  /** Lets rocks and trees that have something again, and what was smashed long enough ago, return. A rock waits until its tile is free. */
   private restore(): void {
     for (const [key, { x, y, until }] of this.broken) {
-      if (until > this.time) continue;
+      if (until > this.time || (this.map.isOpen({ x, y }) && this.isTaken({ x, y }))) continue;
       this.broken.delete(key);
+      this.map.setBroken({ x, y }, false);
       for (const character of this.present.values()) this.send(character, { type: 'mends', x, y });
     }
   }
 
-  private break({ x, y }: Point, until: number, by?: number): void {
+  /** Whether anyone or anything is on a tile. */
+  private isTaken(tile: Point): boolean {
+    return this.items.at(tile).size > 0
+      || [...this.grid.near(tile), ...this.monsters.grid.near(tile)].some((one) => distance(one.tile, tile) === 0);
+  }
+
+  private markBroken({ x, y }: Point, until: number): void {
     this.broken.set(placeOf({ x, y }), { x, y, until });
+    this.map.setBroken({ x, y }, true);
+  }
+
+  private break({ x, y }: Point, until: number, by?: number): void {
+    this.markBroken({ x, y }, until);
     for (const character of this.present.values()) this.send(character, { type: 'breaks', x, y, ...(by && { by }) });
   }
 
-  /** One blow is enough, and what is left still blocks the way. */
+  /** One blow is enough, and unlike the rubble of a rock, what is left still blocks the way. */
   private smash(character: Character, target: Point): Refusal | null {
     const kind = this.map.breakableAt(target);
     if (!kind) return 'gone';
@@ -2693,7 +2709,8 @@ export class Simulation {
       return character.skills[use.skill] < rankOf(item.material) * 10 ? 'skill' : item.amount < use.uses ? 'materials' : null;
     }
     if (this.isOverloaded(character)) return 'heavy';
-    return this.resources.has(use.at, target, this.time) ? null : 'empty';
+    // Broken with something left is a rock that waits for its tile to be free.
+    return this.resources.has(use.at, target, this.time) && !this.broken.has(placeOf(target)) ? null : 'empty';
   }
 
   private whyNotCraft(
@@ -3870,6 +3887,13 @@ export class Simulation {
     return {
       type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.casting && { casting: who.casting.spell }), ...(who.health === 0 && { ghost: true }), ...(this.poisoned.has(who) && { poisoned: true }), ...(who.title && { title: who.title }), ...(crime && { crime }),
     };
+  }
+
+  /** Where to step off a rock, or null when there is none or no way. */
+  private besideRock(tile: Position): Position | null {
+    if (this.map.workplaceAt(tile) !== 'rock') return null;
+    const direction = ([0, 1, 2, 3, 4, 5, 6, 7] as const).find((way) => canStep(this.map, tile, way) && !this.map.stairsAt(neighbour(tile, way)));
+    return direction === undefined ? null : { ...neighbour(tile, direction), z: tile.z };
   }
 
   private spawnTile(): Position {

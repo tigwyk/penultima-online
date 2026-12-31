@@ -10,6 +10,7 @@ import { TEMPLATES, type Choice, type Template } from '../shared/templates.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
 import { tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { distancesTo, canStep, neighbour } from '../shared/world.ts';
+import { Guildsman } from './guildsman.ts';
 import { Talker, type Talk } from './talk.ts';
 
 const SPEECH_EVERY_MS = 10_000;
@@ -28,6 +29,7 @@ export class Bot {
   /** Only for a bot that also works, shops and trades. */
   private readonly life: Life | null;
   private readonly talker: Talker | null;
+  private readonly guildsman: Guildsman | null;
   private readonly talk: Talk | undefined;
   /** Has reached its home once. */
   isHome = false;
@@ -87,7 +89,8 @@ export class Bot {
     }
     this.life = work ? new Life({ ...work, map, name, home, send: (message) => this.send(message) }) : null;
     this.talk = work?.talk?.talk;
-    this.talker = work?.talk ? new Talker(name, work.talk) : null;
+    this.talker = work?.talk && !work.guild?.loyal ? new Talker(name, work.talk) : null;
+    this.guildsman = work?.talk && work.guild ? new Guildsman(work.guild, work.talk) : null;
     this.target = home;
     this.socket = this.connect();
   }
@@ -170,6 +173,8 @@ export class Bot {
       step = null;
     }
     this.walker.update(delta, step);
+    const wish = this.guildsman?.update(delta);
+    if (wish) this.send(wish);
     this.untilSpeech -= delta;
     if (this.untilSpeech > 0) return;
     this.untilSpeech += SPEECH_EVERY_MS;
@@ -189,6 +194,7 @@ export class Bot {
   private receive(message: ServerMessage): void {
     this.life?.receive(message);
     this.talker?.receive(message);
+    this.guildsman?.receive(message);
     switch (message.type) {
       case 'welcome':
         if (this.walker && distance(this.walker.tile, message) > MAX_UNTAKEN_STEPS) this.misplaced++;

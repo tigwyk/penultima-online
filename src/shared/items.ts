@@ -188,6 +188,8 @@ export interface Corpse {
   heir: string;
   /** To take from it is a crime. */
   innocent?: true;
+  /** Except for the fighters of these guilds, by their ids, whose enemy it was. */
+  foes?: number[];
 }
 
 /** What a repair contract is for: a craft, and how well its writer knew it, in tenths of a point. It never changes. */

@@ -20,6 +20,7 @@ import { TRY_MS } from '../shared/stealth.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, sightOf, type WorldMap } from '../shared/world-map.ts';
 import { canReach, distance, distancesTo, hasLine, type Terrain } from '../shared/world.ts';
+import type { GuildWork } from './guildsman.ts';
 import type { Talk } from './talk.ts';
 
 /** How far from home a bot looks for a rock or tree of its own. */
@@ -110,6 +111,8 @@ export interface Work {
   looter?: { site: Site; taken: number };
   /** Whether it also writes to others alone, mutes and reports them, and may be kicked. */
   talk?: { bots: number; talk: Talk };
+  /** What it does in guilds. */
+  guild?: GuildWork;
   /** Where it begins, as if it had just come there. */
   start?: 'home' | 'smithy' | 'shop' | 'bank';
 }
@@ -266,6 +269,8 @@ export class Life {
   private people: ReadonlyMap<number, Point> = new Map();
   /** Whether it was in the Lawless Lands when it last looked. */
   private inSouth = false;
+  /** Those in view who are at war with it. */
+  private readonly enemies = new Set<number>();
   private readonly seeker: Work['seeker'];
   /** Where its maps lead, by their ids, as far as it has looked at them. */
   private readonly crosses = new Map<number, Point>();
@@ -402,6 +407,7 @@ export class Life {
         this.remains = this.chase = this.target = null;
         this.foes.clear();
         this.ghosts.clear();
+        this.enemies.clear();
         break;
       case 'houses':
         this.house = message.houses.find(({ yours }) => yours)?.id ?? this.house;
@@ -460,6 +466,11 @@ export class Life {
           if (this.foes.get(message.id)?.monster === 'deer') tally.deerKilled++;
         }
         this.foes.delete(message.id);
+        this.enemies.delete(message.id);
+        break;
+      case 'enemy':
+        if (message.enemy) this.enemies.add(message.id);
+        else this.enemies.delete(message.id);
         break;
       case 'wolves':
         if (message.are === 'hungry') tally.toldOfHungryWolves++;
@@ -906,7 +917,10 @@ export class Life {
     // A robber follows nobody far, or it would come to the border, which no criminal crosses.
     const near = ([id, at]: [number, Point]) => (id === this.striker && this.angry > 0 && !this.robber)
       || (hunts && distance(tile, at) <= HUNT_RANGE && this.isInReach(at) && hasLine(this.sight, tile, at));
-    const people = [...this.people].filter(([id, at]) => (this.robber || id === this.striker) && !this.ghosts.has(id) && isLawless(this.map, at) && this.inSouth && (this.robber || this.angry > 0));
+    const { town } = this.map;
+    const atWar = !(town && contains(town, tile));
+    const people = [...this.people].filter(([id, at]) => !this.ghosts.has(id) && ((atWar && this.enemies.has(id) && !(town && contains(town, at)))
+      || ((this.robber || id === this.striker) && isLawless(this.map, at) && this.inSouth && (this.robber || this.angry > 0))));
     const [foe] = [...this.foes, ...people].filter(near).sort((a, b) => distance(tile, a[1]) - distance(tile, b[1]));
     if (!foe) return false;
     const [id, at] = foe;

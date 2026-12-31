@@ -43,7 +43,7 @@ function fill(table, headings, rows, none) {
 }
 
 function lines(list) {
-  const made = element('div', ...list.map(({ time, name, receiver, x, y, text }) => element('p', `${when(time)} (${x}, ${y}) ${name}${receiver ? ` to ${receiver} alone` : ''}: ${text}`)));
+  const made = element('div', ...list.map(({ time, name, receiver, x, y, text }) => element('p', `${when(time)} (${x}, ${y}) ${name}${receiver ? ` to ${receiver.startsWith('[') ? receiver : `${receiver} alone`}` : ''}: ${text}`)));
   made.className = 'lines';
   if (!list.length) made.textContent = 'Nothing was said.';
   return made;

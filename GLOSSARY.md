@@ -348,6 +348,32 @@ _Avoid_: Red, PK, player killer
 A figure of the game itself that stands in town and kills every murderer who comes there. Nobody can fight it.
 _Avoid_: Soldier, Guardian (which comes up with a treasure chest)
 
+## Guilds
+
+**Guild**:
+Up to 50 characters who belong together under a name and a guild sign, and can talk wherever they are. Characters join, not accounts, each one guild at most.
+_Avoid_: Clan, party, faction, alliance
+
+**Guild Sign**:
+The 2 to 4 letters of a guild that stand behind the name of each member, such as [OAK]. A **Sign** alone is the board of a house.
+_Avoid_: Tag, abbreviation
+
+**Leader**, **Officer**, **Member**:
+The three ranks. One leader decides everything, up to 5 officers can invite and can remove members, and members are all the rest.
+_Avoid_: Guild master, admin (who looks after the whole game)
+
+**War**:
+What two guilds agree to, in which their fighters can attack each other anywhere but in town and in houses without a crime. It ends with 10 fallen enemies, after 7 days, by peace, or when one side gives up.
+_Avoid_: Feud, raid
+
+**Fighter**:
+A member who chose to take part in the wars of its guild. Nobody else can be attacked because of one.
+_Avoid_: Soldier, combatant
+
+**Enemy**:
+For a fighter, a fighter of a guild at war with its own. Shown with "at war" over its head, to the other side only.
+_Avoid_: Using it for monsters
+
 ## Populating the World
 
 **Monster**:

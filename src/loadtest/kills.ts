@@ -15,6 +15,7 @@
  * Others fight the champion of the altar, who comes with little health: for each of his trophies there must be all the starmetal and gold that he leaves.
  * Pairs hunt treasure: every map that is gone must have given its digger one chest, and every sheet of paper is still one or has become a map.
  * Robbers attack, kill, rob and report each other in the Lawless Lands: whatever they had is still with one of them or in a corpse, and nobody has more murders on the count than were reported.
+ * Everyone founds, joins and leads guilds that fight wars, and nobody leaves one: each must have been paid for, have one leader and hold nobody twice, and every war won is one lost.
  * Some fighters hunt deer and hungry wolves. Corpses show when each animal died, so the herds can be worked out from them.
  */
 import { fork } from 'node:child_process';
@@ -35,16 +36,21 @@ import { SPOILS } from '../shared/altar.ts';
 import { recycled, repairCost } from '../shared/crafting.ts';
 import { BANK_ITEMS, ITEM_KINDS, type ItemKind } from '../shared/items.ts';
 import { DAY_MS, DEEDS, FEE, HOUSE_NEEDS, HOUSE_SIZES, Land, NEGLECT_MS, UPKEEP, WEEK_MS, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
+import { GUILD_COST, MOST_MEMBERS, MOST_OFFICERS, MOST_WARS, WAR_GOAL } from '../shared/guilds.ts';
 import { FADE_MS } from '../shared/lawless.ts';
 import { looksFrom } from '../shared/looks.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
 import { findTown, newKept, newTally } from './life.ts';
-import { SHEETS, equipCamp, equipRobber, equipSlayer, isNearLair, robber, robberSkills, planCamps, planSouth, seekerBody, seekerSkills, slayer } from './village.ts';
+import { newTalk } from './talk.ts';
+import { SHEETS, equipCamp, equipRobber, equipSlayer, feud, isNearLair, robber, robberSkills, planCamps, planSouth, seekerBody, seekerSkills, slayer } from './village.ts';
 import { Players, botName, huntingGrounds, spreadOut } from './run.ts';
 
 const TRADERS = 20;
+/** Of those. */
+const FOUNDERS = 8;
+const FUNDS = 20 * GUILD_COST;
 /** Of the others, a quarter lives by the forge, a quarter at the shop, a quarter at the bank and a quarter on the square. */
 const BOTS = 140;
 /** Besides those: warriors among skeletons, most of them about to die. The last are ghosts at the healer's. */
@@ -65,6 +71,8 @@ const SEEKERS = 20;
 const ROBBERS = 12;
 /** After those. */
 const SLAYERS = 8;
+/** After those, of two guilds in turn that are at war from the beginning. */
+const ENEMIES = 16;
 /** Of the champion, so that he falls close to a kill. */
 const HEALTH = 60;
 /** Which no robber has a use for, of each. */
@@ -133,6 +141,8 @@ function standFor(site: Site) {
   return { x, y: y + 2 };
 }
 const camps = planCamps(map, SEEKERS / 2, (tile) => !isNearLair(south, tile) && ![...sites, ...homesteads, ...ruins].some((site) => contains(yardOf(site), tile)));
+/** Where the two guilds meet, outside the town but not far from the healer. */
+const field = open.filter((tile) => isCalm(tile) && !contains(map.town!, tile) && ![...sites, ...homesteads, ...ruins].some((site) => contains(yardOf(site), tile))).sort((a, b) => distance(a, town.healer.tile) - distance(b, town.healer.tile))[0]!;
 const homes = [
   ...spreadOut(map, square, 144).filter((home) => isCalm(home)).slice(0, TRADERS / 2).flatMap((home) => [home, home]),
   ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square, town.bank.tile][i % 4]!),
@@ -145,12 +155,14 @@ const homes = [
   ...camps.flatMap(({ home }) => [home, home]),
   ...Array.from({ length: ROBBERS }, () => south.lair),
   ...Array.from({ length: SLAYERS }, () => south.altar),
+  ...Array.from({ length: ENEMIES }, () => field),
 ];
-/** All but the seekers, robbers and those at the altar. */
+/** All but the seekers, robbers, those at the altar and those at war. */
 const SETTLED = ALL + BUILDERS + KEEPERS + MENDERS;
 const FOUND = SETTLED + SEEKERS;
 const ROBBED = FOUND + ROBBERS;
-const PEOPLE = ROBBED + SLAYERS;
+const WARRING = ROBBED + SLAYERS;
+const PEOPLE = WARRING + ENEMIES;
 if (homes.length !== PEOPLE) throw new Error('Too few places without monsters');
 const isGhost = (i: number) => i >= ALL - GHOSTS && i < ALL;
 const isHunter = (i: number) => i >= ALL - GHOSTS - HUNTERS && i < ALL - GHOSTS;
@@ -173,6 +185,7 @@ const lay = (kind: ItemKind, amount: number, count: number) => {
   for (let i = 0; i < count; i++) add(kind, amount, { ...littered[Math.floor(Math.random() * littered.length)]!, expires: GROUND_MS });
 };
 for (let i = 0; i < TRADERS; i++) add('platetunic', 1, { owner: i + 1 });
+for (let i = 0; i < FOUNDERS; i++) add('gold', FUNDS, { owner: i + 1 });
 for (let i = TRADERS; i < BOTS; i++) {
   for (const [kind, amount] of [['gold', 500], ['pickaxe', 1], ['axe', 1], ['hammer', 1], ['tinkertools', 1], ['saw', 1], ['ingot', 30], ['ore', 10], ['log', 10], ['feather', 20], ['sewingkit', 1], ['hide', 12], ['wool', 6], ['bag', 1]] as const) {
     add(kind, amount, { owner: i + 1 });
@@ -208,7 +221,8 @@ for (const [i, { x, y }] of homesteads.entries()) {
 for (const [i, camp] of camps.entries()) equipCamp(add, camp, SETTLED + 2 * i + 1, SETTLED + 2 * i + 2, MAPS);
 const locks = Array.from({ length: ROBBERS * LOCKS }, (_, i) => add('practicelock', 1, { owner: FOUND + 1 + i % ROBBERS }));
 for (let i = 0; i < ROBBERS; i++) equipRobber(add, i, FOUND + 1 + i);
-for (let i = ROBBED; i < PEOPLE; i++) equipSlayer(add, i + 1);
+for (let i = ROBBED; i < WARRING; i++) equipSlayer(add, i + 1);
+for (let i = WARRING; i < PEOPLE; i++) equipRobber(add, i, i + 1);
 const treasureMaps = items.filter(({ kind }) => kind === 'fadedmap' || kind === 'ancientmap');
 for (let i = SETTLED - MENDERS; i < SETTLED; i++) {
   add('cloth', CLOTH, { owner: i + 1 });
@@ -240,6 +254,8 @@ const look = new pg.Client(database.url);
 const problems: string[] = [];
 const tally = newTally();
 const kept = newKept();
+const talk = newTalk();
+let guilds: { guilds: number; members: number; wars: number; fallen: number; over: number } | undefined;
 let rentDays = 0;
 let fullest = 0;
 let mended = 0;
@@ -252,9 +268,10 @@ try {
   const seeding = await ShardDatabase.open(database.url);
   await createSessions(database.url, homes.map((_, i) => botName(i)));
   await seeding.save({
-    time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS + PURSE * KEEPERS + TILL * RUINS + LEASED * KEEPERS / 2 }],
+    ...feud(WARRING, ENEMIES),
+    time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + FUNDS * FOUNDERS + 500 * (BOTS - TRADERS) + 100 * FIGHTERS + PURSE * KEEPERS + TILL * RUINS + LEASED * KEEPERS / 2 }],
     houses: [...ruins.map((site, i) => ({ ...site, id: KEEPERS / 2 + 1 + i, name: 'Ruin', builder: 'Nobody', account: null, open: true, paid: (i + 1) * FALL_EVERY_MS - NEGLECT_MS, vendors: [vendorAt(KEEPERS / 2 + i, site.x + 2, site.y + 3, WEEK_MS)] })), ...homesteads.map((site, i) => ({ ...site, id: i + 1, paid: PAID, name: 'Home', builder: botName(ALL + BUILDERS + 2 * i), account: ALL + BUILDERS + 2 * i + 1, open: true, spots: 1, rent: RENT, friends: [ALL + BUILDERS + 2 * i + 2], vendors: [vendorAt(i, site.x + 3, site.y + 3, feePaid(i)), leaseAt(i, site, ALL + BUILDERS + 2 * i + 2)] }))],
-    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)), ...(i >= FOUND && i < ROBBED && { health: 10 + i % 4 * 10, ...(i % 2 && { murders: PAST, fades: FADE_MS }), skills: { ...character(i + 1, '').skills, ...robberSkills } }), ...((i >= ROBBED || i >= SETTLED && i < FOUND) && { ...seekerBody, skills: { ...character(i + 1, '').skills, ...seekerSkills } }), ...(i >= SETTLED - MENDERS && i < SETTLED && { skills: { ...character(i + 1, '').skills, blacksmithing: 700 } }) })),
+    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)), ...(i >= FOUND && i < ROBBED && { health: 10 + i % 4 * 10, ...(i % 2 && { murders: PAST, fades: FADE_MS }), skills: { ...character(i + 1, '').skills, ...robberSkills } }), ...(i >= WARRING && { health: 30, skills: { ...character(i + 1, '').skills, ...robberSkills } }), ...((i >= ROBBED && i < WARRING || i >= SETTLED && i < FOUND) && { ...seekerBody, skills: { ...character(i + 1, '').skills, ...seekerSkills } }), ...(i >= SETTLED - MENDERS && i < SETTLED && { skills: { ...character(i + 1, '').skills, blacksmithing: 700 } }) })),
   });
   await seeding.close();
   await look.connect();
@@ -283,8 +300,8 @@ try {
       await players.join(port, homes, map, {
         restless: false, arrive: false,
         work: (i) => ({
-          town, tally,
-          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= ROBBED ? slayer : i >= FOUND ? robber(i) : i >= SETTLED ? (i - SETTLED) % 2 ? { seeker: 'opens' as const } : { seeker: 'digs' as const, role: 'warrior' as const, favourite: 'sword' as const } : i >= SETTLED - MENDERS ? { mender: true } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
+          town, tally, talk: { bots: PEOPLE, talk }, guild: { founder: i < FOUNDERS, loyal: true, fighter: (i >= BOTS && i < ALL - GHOSTS - HUNTERS) || (i >= FOUND && i < ROBBED) || i >= WARRING },
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= WARRING ? { ...robber(i), robber: false } : i >= ROBBED ? slayer : i >= FOUND ? robber(i) : i >= SETTLED ? (i - SETTLED) % 2 ? { seeker: 'opens' as const } : { seeker: 'digs' as const, role: 'warrior' as const, favourite: 'sword' as const } : i >= SETTLED - MENDERS ? { mender: true } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
         }),
       });
       // Long enough, now and then, to get far on the way to the healer.
@@ -309,7 +326,7 @@ try {
       SELECT coalesce(sum(amount) FILTER (WHERE kind = 'bow' AND id <= ${items.length}), 0)::int AS bow,
         coalesce(sum(amount) FILTER (WHERE kind = 'platetunic' AND properties IS NULL), 0)::int AS armour,
         coalesce(sum(CASE kind WHEN 'rapier' THEN ${PIECES} ELSE amount END) FILTER (WHERE material = 'steelstone' AND NOT ${isSeekers}), 0)::int AS steelstone FROM items`);
-    check('what must stay the same', totals, { bow: 5_000 + FIGHTERS + ROBBERS / 4, armour: TRADERS, steelstone: (BOTS - TRADERS) * RAPIERS * PIECES });
+    check('what must stay the same', totals, { bow: 5_000 + FIGHTERS + (ROBBERS + ENEMIES) / 4, armour: TRADERS, steelstone: (BOTS - TRADERS) * RAPIERS * PIECES });
     const [{ recycled: ingots }] = await query<{ recycled: number }>(`SELECT coalesce(sum(amount), 0)::int AS recycled FROM items WHERE kind = 'ingot' AND material = 'steelstone' AND NOT ${isSeekers}`) as [{ recycled: number }];
     recycledSteel = ingots;
     const [dry] = await query<{ count: number }>("SELECT count(*)::int AS count FROM items WHERE kind = 'rapier' AND material = 'steelstone' AND (doses IS DISTINCT FROM 3 OR properties IS DISTINCT FROM '{\"damage\": 3}')");
@@ -464,6 +481,13 @@ try {
     }
     if (before && before !== owners.join()) exchanged++;
     before = owners.join();
+    guilds = (await query<NonNullable<typeof guilds>>(`SELECT (SELECT count(*) FROM guilds)::int AS guilds, (SELECT coalesce(sum(jsonb_array_length(members)), 0) FROM guilds)::int AS members,
+      (SELECT count(*) FROM wars WHERE since IS NOT NULL)::int AS wars, (SELECT coalesce(sum(by_count + against_count), 0) FROM wars)::int AS fallen, (SELECT coalesce(sum(won), 0) FROM guilds)::int AS over`))[0]!;
+    const [wrong] = await query<object>(`SELECT (SELECT count(*) FROM gold_log WHERE reason = 'guild' AND amount = ${-GUILD_COST})::int AS paid, (SELECT count(DISTINCT m->'id') FROM guilds, jsonb_array_elements(members) m)::int AS people, (SELECT coalesce(sum(lost), 0) FROM guilds)::int AS lost,
+      (SELECT count(*) FROM guilds g WHERE jsonb_array_length(members) > ${MOST_MEMBERS} OR (SELECT count(*) FILTER (WHERE m->>'rank' = 'leader') <> 1 OR count(*) FILTER (WHERE m->>'rank' = 'officer') > ${MOST_OFFICERS} FROM jsonb_array_elements(members) m)
+        OR (SELECT count(*) FROM wars WHERE since IS NOT NULL AND (by = g.id OR against = g.id)) > ${MOST_WARS})::int AS odd,
+      (SELECT count(*) FROM wars WHERE greatest(by_count, against_count) >= ${WAR_GOAL} OR by_count + against_count < (SELECT count(*) FROM jsonb_object_keys(fallen)))::int AS uncounted`);
+    check('guilds', wrong, { paid: guilds.guilds - 2, people: guilds.members, lost: guilds.over, odd: 0, uncounted: 0 });
     const { logged, existing } = await reportGold(look);
     check('gold that exists', existing, logged);
     console.log(`Kill ${kill}: ${problems.length} problems so far; ${existing} gold, trades done: ${tally.traded}; died: ${died.size} fighters; ${duringWrite} hit a write`);
@@ -472,6 +496,8 @@ try {
   console.log(`Ingots from recycled rapiers in the end: ${recycledSteel}`);
   console.log(`Items in bank boxes in the end: ${banked}`);
   console.log(`Killed by the last check of the herds: ${hunted.deer} deer, ${hunted.wolves} wolves`);
+  console.log('Guilds in the end:', guilds, talk);
+  if (kills > 5 && (guilds!.guilds < 2 || talk.wars === 0 || talk.fell === 0)) problems.push('The guilds fought no wars');
   console.log('In houses:', kept, `days of fees paid: ${fees}, and of rent: ${rentDays}`);
   if (kills > 5 && (kept.paid < 20 || [kept.fixed, kept.released, kept.putIn, kept.takenOut, kept.stocked, kept.unstocked, kept.bought, kept.collected].some((count) => count < 100))) problems.push('Too little was done in houses');
   console.log(`Treasures opened: ${opened}, and maps read: ${read}`);

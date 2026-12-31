@@ -20,9 +20,11 @@ import {
   TILE_HEIGHT, TILE_WIDTH, directionToward, screenToTile, tileToScreen, type Direction, type Point,
 } from '../shared/tiles.ts';
 import type { FirstStep } from '../shared/templates.ts';
+import { newsOf, victoryOf } from './guild-window.ts';
+import { MOST_MEMBERS, MOST_OFFICERS, MOST_WARS } from '../shared/guilds.ts';
 import { dateOf } from './house-windows.ts';
 import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, VENDOR_ITEMS, distanceToHouse, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site, type Vendor } from '../shared/houses.ts';
-import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
+import { contains, sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
 import { Mist, addFire, createAtmosphere, loadFlames } from './atmosphere.ts';
 import { Bursts } from './bursts.ts';
@@ -261,6 +263,24 @@ const REFUSALS: Record<Refusal, string> = {
   pasture: 'Houses already cover as much as they may of the land where these animals live.',
   people: 'Someone stands too close. Nobody, not even you, may be within two tiles of it.',
   things: 'Something lies on the ground there.',
+  guilded: 'You are in a guild already. Leave it first.',
+  guildless: 'You are in no guild.',
+  rank: 'Your rank in the guild does not let you do that.',
+  belongs: 'That player is in a guild already.',
+  guildFull: `A guild has ${MOST_MEMBERS} members at most.`,
+  officersFull: `A guild has ${MOST_OFFICERS} officers at most.`,
+  uninvited: 'That invitation no longer holds.',
+  reservedName: 'That name or sign is not allowed. Choose another.',
+  nameTaken: 'Another guild has that name already. You paid nothing.',
+  signTaken: 'Another guild has that sign already. You paid nothing.',
+  leaving: 'That fighter is already leaving the guild.',
+  unknownGuild: 'There is no guild with that name or sign.',
+  ownGuild: 'That is your own guild.',
+  atWar: 'There is already a war or a challenge between your guilds.',
+  warsFull: `Your guild has ${MOST_WARS} wars already, counting its own challenges.`,
+  theirWarsFull: `The other guild has ${MOST_WARS} wars already.`,
+  outsider: 'They fight in a war of guilds. For a moment only fighters of their own guild can heal them.',
+  truce: 'In town and in houses there is no war. You both must be outside.',
 };
 const HINDRANCES: Record<Hindrance, string> = {
   tool: 'You no longer have what you were using.',
@@ -308,6 +328,7 @@ const HEALING_ENDS: Record<HealingEnd, string> = {
   silent: 'The ghost did not answer.',
   bandage: 'You have no bandages in your backpack.',
   left: 'You stopped healing.',
+  outsider: 'They fight in a war of guilds, so your bandage does nothing for them now.',
 };
 /** How far the sign of a house reaches around its foot. */
 const SIGN_SIZE = { side: 11, up: 28 };
@@ -340,6 +361,8 @@ interface GroundItem {
 interface Other {
   name: string;
   title: string | null;
+  /** Of its guild. */
+  sign: string | null;
   mover: Follower;
   sprite: Phaser.GameObjects.Sprite;
   look: Look;
@@ -386,6 +409,8 @@ export class WorldScene extends Phaser.Scene {
   private readonly poisoned = new Set<number>();
   /** The criminals and murderers among them. */
   private readonly crimes = new Map<number, Crime>();
+  /** The fighters in view that are at war with this one. */
+  private readonly enemies = new Set<number>();
   /** When each player last attacked this one, by id, the last of them at the end. */
   private readonly attacks = new Map<number, number>();
   /** Whether the player was last told that it is in the Lawless Lands, and since when that has changed. */
@@ -398,6 +423,7 @@ export class WorldScene extends Phaser.Scene {
   /** What burns in the braziers of the altar. */
   private altarFires: Phaser.GameObjects.Image[] = [];
   private crimeQuestion: ItemWindow | null = null;
+  private guildQuestion: ItemWindow | null = null;
   private murderQuestion: ItemWindow | null = null;
   /** As last told, to show them again when poison begins or ends. */
   private ownHealth: Health | null = null;
@@ -461,15 +487,16 @@ export class WorldScene extends Phaser.Scene {
     }
     switch (message.type) {
       case 'enter': {
-        const { id, name, looks, worn, monster, ghost = false, title = null } = message;
+        const { id, name, looks, worn, monster, ghost = false, title = null, sign = null } = message;
         if (message.poisoned) this.poisoned.add(id);
         else this.poisoned.delete(id);
         const look = monster ?? 'player';
         const other: Other = {
-          name, title, look, looks, worn, monster, ghost,
+          name, title, sign, look, looks, worn, monster, ghost,
           mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look, looks, worn),
         };
         this.others.set(id, other);
+        this.enemies.delete(id); // or it is told next
         this.setCrime(id, message.crime ?? null);
         this.colour(id);
         if (message.working) this.working.set(id, message);
@@ -550,6 +577,7 @@ export class WorldScene extends Phaser.Scene {
         if (message.died) this.fall(message.id);
         this.others.get(message.id)?.sprite.destroy();
         this.others.delete(message.id);
+        this.enemies.delete(message.id);
         this.setCrime(message.id, null);
         this.working.delete(message.id);
         this.swings.delete(message.id);
@@ -595,6 +623,27 @@ export class WorldScene extends Phaser.Scene {
             : 'You are innocent again.');
         break;
       }
+      case 'sign': {
+        const other = this.others.get(message.id);
+        if (other) other.sign = message.sign;
+        break;
+      }
+      case 'enemy': {
+        const { id, enemy } = message;
+        if (enemy) this.enemies.add(id);
+        else this.enemies.delete(id);
+        this.setCrime(id, this.crimes.get(id) ?? null);
+        break;
+      }
+      case 'guild':
+        this.inventory.guild.receive(message);
+        break;
+      case 'guildNews':
+        this.chat.notice(newsOf(message.news, message.name ?? '', message.id === this.id));
+        break;
+      case 'warOver':
+        this.chat.notice(victoryOf(message));
+        break;
       case 'altar':
         this.showAltar(message.state);
         break;
@@ -1159,6 +1208,10 @@ export class WorldScene extends Phaser.Scene {
         return this.people().sort((a, b) => b.sprite.depth - a.sprite.depth).find(({ sprite }) => isOnPerson(point, sprite)) ?? null;
       },
       writeTo: (name) => this.chat.writeTo(name),
+      confirm: (title, text, yes, act) => {
+        this.guildQuestion?.element.remove();
+        this.guildQuestion = this.ask(title, text, [[yes, act], ['No', () => {}]], 1);
+      },
       askReport: (name) => this.chat.askReport(name),
       personAtHand: () => {
         const away = ({ sprite }: { sprite: Point }) => Math.hypot(sprite.x - this.avatar.x, sprite.y - this.avatar.y);
@@ -1188,7 +1241,7 @@ export class WorldScene extends Phaser.Scene {
 
   private people(): (Person & Pick<Other, 'sprite' | 'mover'>)[] {
     return [...this.others].filter(([, { monster }]) => !monster)
-      .map(([id, { name, title, sprite, ghost, mover }]) => ({ id, name, title, sprite, ghost, mover, poisoned: this.poisoned.has(id), crime: this.crimes.get(id) ?? null }));
+      .map(([id, { name, title, sign, sprite, ghost, mover }]) => ({ id, name, title, sign, enemy: this.enemies.has(id), sprite, ghost, mover, poisoned: this.poisoned.has(id), crime: this.crimes.get(id) ?? null }));
   }
 
   private peopleAtHand(): (Person & Pick<Other, 'sprite'>)[] {
@@ -1199,22 +1252,29 @@ export class WorldScene extends Phaser.Scene {
     return [...this.others].filter(([, { monster }]) => monster);
   }
 
-  /** Whether that is a player whom this one may attack, by the land they both stand on. */
+  /** Whether that is a player whom this one may attack, by the land they both stand on or because of a war. */
   private canAttack(id: number): boolean {
     const other = this.others.get(id);
-    return other !== undefined && !other.monster && !other.ghost && !this.ghost && [this.walker, other.mover].every(({ tile }) => isLawless(this.map.map, tile));
+    return other !== undefined && !other.monster && !other.ghost && !this.ghost
+      && ([this.walker, other.mover].every(({ tile }) => isLawless(this.map.map, tile)) || (this.enemies.has(id) && [this.walker, other.mover].every(({ tile }) => this.isExposed(tile))));
+  }
+
+  /** Whether there can be war on a tile. */
+  private isExposed(tile: Point): boolean {
+    const { town } = this.map.map;
+    return !(town && contains(town, tile)) && !this.map.houseAt(tile);
   }
 
   private setCrime(id: number, crime: Crime | null): void {
     if (crime) this.crimes.set(id, crime);
     else this.crimes.delete(id);
-    this.chat.mark(id, this.nameOf(id) ?? '', crime);
+    this.chat.mark(id, this.nameOf(id) ?? '', crime, this.enemies.has(id));
   }
 
   /** Does something that harms someone, but asks first if it would make the player a criminal and it has not meant to yet. */
   private harm(id: number, act: () => void): void {
     const isAnswer = performance.now() - (this.attacks.get(id) ?? -Infinity) < CRIME_MS;
-    if (this.confirmedCrime || !this.canAttack(id) || this.crimes.has(id) || isAnswer) {
+    if (this.confirmedCrime || !this.canAttack(id) || this.crimes.has(id) || this.enemies.has(id) || isAnswer) {
       act();
       return;
     }

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
+import { isGuildName, isGuildSign } from '../shared/guilds.ts';
 import { MAX_HOUSE_NAME } from '../shared/houses.ts';
 import { CLOSE, MAX_SPEECH, cleanSpeech, isHouseName, isReservedName, isValidName } from '../shared/protocol.ts';
 import { cleanEmail, hash, type Account, type Accounts, type Deed } from './accounts.ts';
@@ -109,6 +110,14 @@ export function adminRoutes({ web, accounts, simulation, game, onRestart }: Admi
       if (!house) return 'Something changed just now. Try again.';
       simulation.renameHouse(house.id, name);
       return null;
+    },
+    'rename-guild': async ({ guild, name, sign, reason }, admin) => {
+      const found = simulation.findGuild(String(guild));
+      if (!found || !isGuildName(name) || !isGuildSign(sign) || !isText(reason)) return 'Give the name or sign of a guild, a new name of 3 to 24 letters, a new sign of 2 to 4 capital letters, and a reason.';
+      if (isReservedName(name) || isReservedName(sign)) return 'That is a name that players may not have.';
+      if ([name, sign].some((what) => (simulation.findGuild(what)?.id ?? found.id) !== found.id)) return 'Another guild has that name or sign.';
+      await log(admin, 'rename guild', null, `${found.name} [${found.sign}] is now ${name} [${sign}]`, reason);
+      return simulation.renameGuild(found.id, name, sign) && 'Something changed just now. Try again.';
     },
     'close-report': async ({ id }, admin) => {
       if (!Number.isInteger(id)) return 'There is no such report.';

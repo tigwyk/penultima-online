@@ -16,7 +16,7 @@ import { MELEE, RANGED, findTown, newKept, newTally, type Work } from './life.ts
 import { botName } from './names.ts';
 import type { ShardReport } from './shard.ts';
 import { ADMIN, kickSomeone, newTalk, type Talk } from './talk.ts';
-import { homeIn, isTaken, mapWith, planVillage, workIn } from './village.ts';
+import { builtBy, homeIn, isTaken, mapWith, planVillage, workIn } from './village.ts';
 
 export { botName };
 
@@ -84,9 +84,10 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
       homes[i] = tiles[Math.floor(Math.random() * tiles.length)]!;
     }
     if (village) for (const i of homes.keys()) homes[i] = homeIn(village, i, town.smithy.tile) ?? homes[i]!;
+    const builders = new Set(village && builtBy(village).map(({ bot }) => bot));
     const kept = newKept();
     const arms = roles.map((role, i) => { if (role === 'mage') return 'dagger'; const some = role === 'archer' ? RANGED : MELEE; return some[Math.floor(i / 6) % some.length]!; });
-    await players.join(port, homes, map, { work: work && ((i) => (looter && i < crowd ? { ...work, looter } : i >= village!.firstBot ? { ...work, ...workIn(village!, i, kept) } : { ...work, role: roles[i]!, favourite: arms[i]! })) });
+    await players.join(port, homes, map, { work: work && ((i) => ({ ...work, guild: { founder: builders.has(i), fighter: roles[i] === 'warrior' && i < village!.firstBot }, ...(looter && i < crowd ? { looter } : i >= village!.firstBot ? workIn(village!, i, kept) : { role: roles[i]!, favourite: arms[i]! }) })) });
     const { bots } = players;
 
     players.lateMs = [];

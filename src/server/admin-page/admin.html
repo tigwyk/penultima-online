@@ -53,6 +53,11 @@
       <label>Character whose house it is <input name="character" required /></label><label>New name of the house <input name="name" required maxlength="30" /></label>
       <label>Reason, for the log <input name="reason" required maxlength="200" /></label><button>Rename the house</button>
     </form>
+    <form data-action="rename-guild">
+      <label>Guild, by its name or sign <input name="guild" required /></label><label>New name of the guild <input name="name" required maxlength="24" /></label>
+      <label>New sign <input name="sign" required maxlength="4" pattern="[A-Z]{2,4}" title="2 to 4 capital letters" size="6" /></label>
+      <label>Reason, for the log <input name="reason" required maxlength="200" /></label><button>Rename the guild</button>
+    </form>
 
     <h2>Tell everyone</h2>
     <form data-action="announce"><label>Text <input name="text" required maxlength="200" size="60" /></label><button>Announce</button></form>
@@ -64,7 +69,7 @@
 
     <h2>Chat log</h2>
     <form id="chat">
-      <label>Character; empty for all <input name="name" /></label>
+      <label>Character, or a guild's sign such as [OAK]; empty for all <input name="name" /></label>
       <label>From <input name="from" type="datetime-local" required /></label><label>To <input name="to" type="datetime-local" required /></label>
       <button>Show</button>
     </form>

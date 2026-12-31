@@ -1,7 +1,10 @@
+import type { Crime } from '../shared/lawless.ts';
 import { cleanSpeech, isValidName, MAX_SPEECH, type ClientMessage, type ServerMessage } from '../shared/protocol.ts';
 
 const MAX_LINES = 100;
 const MAX_OVERHEAD_LINES = 3;
+/** In pixels, so that what someone says stands above its name. */
+const MARK_HEIGHT = 22;
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
@@ -29,6 +32,8 @@ export class Chat {
   private readonly input = $<HTMLInputElement>('#speech');
   private readonly overhead = $('#overhead');
   private readonly bubbles = new Map<number, HTMLElement>();
+  /** The names of criminals and murderers in view, which always show over their heads. */
+  private readonly marks = new Map<number, { crime: Crime; element: HTMLElement }>();
   private readonly listeners = new AbortController();
   private readonly onTyping: (typing: boolean) => void;
   private readonly send: (message: ClientMessage) => void;
@@ -140,7 +145,14 @@ export class Chat {
 
   /** Shows what a character said, over its head and in the log. */
   speech(id: number, name: string, text: string): void {
-    this.addLine(`${name}: ${text}`);
+    const crime = this.marks.get(id)?.crime;
+    const said = this.addLine(`${name}: ${text}`);
+    if (crime) {
+      const who = document.createElement('span');
+      who.className = crime;
+      who.textContent = `${name} (${crime})`;
+      said.replaceChildren(who, `: ${text}`);
+    }
     let bubble = this.bubbles.get(id);
     if (!bubble) {
       bubble = document.createElement('div');
@@ -156,17 +168,36 @@ export class Chat {
     }, overheadMs(text));
   }
 
+  /** Shows over someone's head that it is a criminal or murderer, or no longer. */
+  mark(id: number, name: string, crime: Crime | null): void {
+    this.marks.get(id)?.element.remove();
+    this.marks.delete(id);
+    if (!crime) return;
+    const element = document.createElement('div');
+    element.className = `mark ${crime}`;
+    element.append(paragraph(`${name}, ${crime}`));
+    this.overhead.append(element);
+    this.marks.set(id, { crime, element });
+  }
+
   /** Shows a message from the game itself. */
   notice(text: string): void {
     this.addLine(text).className = 'notice';
   }
 
-  /** Moves each speaker's words to the place on the screen that `find` gives for its head. */
+  /** Moves each speaker's words, and each mark, to the place on the screen that `find` gives for its head. */
   place(find: (id: number) => { x: number; y: number } | null): void {
+    const move = (element: HTMLElement, { x, y }: { x: number; y: number }) => {
+      element.style.translate = `calc(${Math.round(x)}px - 50%) calc(${Math.round(y)}px - 100%)`;
+    };
     for (const [id, bubble] of this.bubbles) {
       const at = find(id);
       if (!at) this.forget(id, bubble);
-      else bubble.style.translate = `calc(${Math.round(at.x)}px - 50%) calc(${Math.round(at.y)}px - 100%)`;
+      else move(bubble, this.marks.has(id) ? { x: at.x, y: at.y - MARK_HEIGHT } : at);
+    }
+    for (const [id, { element }] of this.marks) {
+      const at = find(id);
+      if (at) move(element, at);
     }
   }
 
@@ -179,6 +210,7 @@ export class Chat {
     this.log.replaceChildren();
     this.overhead.replaceChildren();
     this.bubbles.clear();
+    this.marks.clear();
   }
 
   private open(text = ''): void {

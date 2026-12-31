@@ -30,6 +30,7 @@ import { HouseWindows, type HouseGround } from './house-windows.ts';
 import { FirstSteps } from './first-steps.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
+import type { Crime } from '../shared/lawless.ts';
 import { Radar } from './radar.ts';
 import { ShopRow } from './shop-row.ts';
 import { TradeWindow, type TradeView } from './trade-window.ts';
@@ -47,10 +48,11 @@ export interface Person {
   title: string | null;
   ghost: boolean;
   poisoned: boolean;
+  crime: Crime | null;
 }
 
 /** Those who are always there and answer a click. */
-export type Resident = 'shopkeeper' | 'healer' | 'banker' | 'forester';
+export type Resident = 'shopkeeper' | 'healer' | 'banker' | 'forester' | 'hermit';
 
 /** Where a dragged item can go: also into a trade, with the person it was dropped on if that is how. */
 type Goal = Destination | { in: 'offer'; person?: Person };
@@ -108,8 +110,12 @@ export interface Ground extends HouseGround, VendorGround {
   /** Whether the mouse is walking the character. */
   isWalking(): boolean;
   isOverloaded(): boolean;
-  /** The monster drawn at a point, and how many tiles away it is: far more where something is in the way. */
-  monsterUnder(screen: Point): { id: number; name: string; away: number } | null;
+  /** The monster drawn at a point, or in the Lawless Lands the player, and how many tiles away it is: far more where something is in the way. */
+  foeUnder(screen: Point): { id: number; name: string; away: number; person: Person | null } | null;
+  /** Whoever attacked the character last, if it can strike back. */
+  attacker(): number | null;
+  /** Does it, but asks first if it is the first harm that would make the player a criminal. */
+  harm(id: number, act: () => void): void;
   nearestMonster(): number | null;
   /** What the character fights, or else the nearest one. */
   monsterToCastAt(): number | null;
@@ -147,8 +153,8 @@ interface Drag {
  * by mouse and keyboard. Nothing moves here until the server says so: a drag only shows a picture, and
  * dropping it only asks.
  */
-function nameWithTitle({ name, title }: Pick<Person, 'name' | 'title'>): string {
-  return title ? `${name}, ${title}` : name;
+function nameWithTitle({ name, title, crime }: Pick<Person, 'name' | 'title' | 'crime'>): string {
+  return [name, title, crime].filter(Boolean).join(', ');
 }
 
 /** For a person, in the pixels of the pieces. The page shows it larger. */
@@ -380,7 +386,7 @@ export class Inventory {
       const sign = event.button === 0 && this.signAtHand(at(event));
       const resident = event.button === 0 && (ground.residentUnder(at(event)) ?? ground.vendorUnder(at(event)));
       const item = event.button === 0 && ground.itemAt(at(event));
-      if (event.button === 0 && ground.monsterUnder(at(event))) {
+      if (event.button === 0 && ground.foeUnder(at(event))) {
         ground.setDragging(true); // or the first of two clicks would walk away
       } else if (item && ground.canReach(item) && stays(item)) ground.setDragging(true);
       else if (item && ground.canReach(item)) {
@@ -399,7 +405,7 @@ export class Inventory {
       if (this.hailing === 'shopkeeper') this.openShop();
       else if (this.hailing === 'banker') this.send({ type: 'open', id: BANK_BOX });
       else if (this.hailing && typeof this.hailing !== 'string') this.send({ type: 'open', id: -this.hailing.id });
-      else if (this.hailing) this.send({ type: this.hailing });
+      else if (this.hailing) this.send({ type: this.hailing === 'hermit' ? 'healer' : this.hailing });
       this.hailing = null;
     }, { signal });
     canvas.addEventListener('contextmenu', (event) => {
@@ -411,10 +417,10 @@ export class Inventory {
       else this.openMenu(this.waysToFix(item!), at(event));
     }, { signal });
     canvas.addEventListener('dblclick', (event) => {
-      const monster = ground.monsterUnder(at(event));
+      const monster = ground.foeUnder(at(event));
       const item = ground.itemAt(at(event));
       const breakable = ground.breakableUnder(at(event));
-      if (monster) this.send({ type: 'attack', id: monster.id });
+      if (monster) this.attack(monster.id);
       else if (item && ground.canReach(item)) this.use(item);
       else if (breakable && !ground.personInView(at(event))) this.smash(breakable);
       else this.openCraft(this.stationUnder(at(event)));
@@ -536,6 +542,12 @@ export class Inventory {
         all.className = 'all';
         all.textContent = 'Take all';
         all.addEventListener('click', () => this.send({ type: 'takeAll', id }));
+        if (corpse.innocent && corpse.owner !== this.ground.ownId()) {
+          const warning = document.createElement('p');
+          warning.className = 'warning';
+          warning.textContent = `${corpse.name} died innocent. To take from here is a crime.`;
+          bag.element.append(warning);
+        }
         bag.element.append(all);
         all.focus({ preventScroll: true });
       }
@@ -604,7 +616,7 @@ export class Inventory {
       ? this.ground.itemAt(pointer.at) : null;
     if (this.station && this.station !== 'anywhere' && !this.ground.workplaceAtHand(this.station)) this.closeCraft();
     if (!this.shop.element.hidden && !this.ground.residentAtHand('shopkeeper')) this.closeShop();
-    const monster = pointer?.target === this.canvas && !this.drag && this.ground.monsterUnder(pointer.at);
+    const monster = pointer?.target === this.canvas && !this.drag && this.ground.foeUnder(pointer.at);
     const free = pointer?.target === this.canvas && !item && !monster;
     const resident = free && this.ground.residentUnder(pointer.at);
     const vendor = free && !resident && this.ground.vendorUnder(pointer.at);
@@ -616,7 +628,7 @@ export class Inventory {
     if (pointer?.target === this.canvas) {
       this.setCursor(this.houses.planning ? cursor('aim') : this.aiming ? cursor(this.aimed(this.aiming, pointer.at))
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
-        : resident === 'healer' ? cursor('heal')
+        : resident === 'healer' || resident === 'hermit' ? cursor('heal')
         : resident === 'forester' ? cursor('look')
         : this.ground.isGhost() ? this.wayCursor(pointer.at) // nothing else answers the dead
         : monster ? cursor(!this.shootingRange ? 'attack' : monster.away > this.shootingRange ? 'aim' : 'shoot')
@@ -626,12 +638,13 @@ export class Inventory {
         : this.wayCursor(pointer.at));
     }
     if (monster) {
-      this.showText(`${monster.name}. ${monster.away > (this.shootingRange ?? Infinity) ? 'You cannot hit it from here.' : 'Double-click to attack.'}`, pointer!.at);
+      const { person: foe } = monster;
+      this.showText(`${foe ? `${nameWithTitle(foe)}${foe.poisoned ? ', poisoned' : ''}` : monster.name}. ${monster.away > (this.shootingRange ?? Infinity) ? 'You cannot hit it from here.' : 'Double-click to attack.'}${foe ? ' Right-click for more.' : ''}`, pointer!.at);
     }
     else if (item) this.showTip(item, pointer!.at);
     else if (seen) this.showText(`${seen.ghost ? 'The ghost of ' : ''}${nameWithTitle(seen)}${seen.poisoned ? ', poisoned' : ''}${person && !person.ghost ? '. Right-click to trade.' : ''}`, pointer!.at);
     else if (breakable && !this.ground.isGhost()) this.showText(breakable.locked ? 'A locked chest. Double-click a lockpick, then click it.' : `${BREAKABLE_NAMES[breakable.kind]}. Double-click to ${breakable.kind === 'chest' ? 'open' : 'smash'}.`, pointer!.at);
-    else if (resident === 'healer') this.showText(this.ground.isGhost() ? 'The healer. Click to be brought back to life.' : 'The healer. Click to be cured of poison.', pointer!.at);
+    else if (resident === 'healer' || resident === 'hermit') this.showText(`The ${resident}. Click to be ${this.ground.isGhost() ? 'brought back to life' : 'cured of poison'}.`, pointer!.at);
     else if (resident === 'banker') this.showText('The banker. Click to open your bank box.', pointer!.at);
     else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);
     else if (vendor) this.showText(`${vendor.name}, a vendor. ${vendor.idle ? 'It does not sell at the moment.' : 'Click to see what it sells.'}`, pointer!.at);
@@ -732,18 +745,23 @@ export class Inventory {
 
   private aimSpell(spell: Spell): void {
     this.aiming = { spell };
-    this.ground.notice(`Click ${isForPeople(spell) ? `whom to ${kindOfSpell(spell).cures ? 'cure' : 'heal'}: yourself or someone in sight` : 'a monster in sight'}. Escape cancels.`);
+    this.ground.notice(`Click ${isForPeople(spell) ? `whom to ${kindOfSpell(spell).cures ? 'cure' : 'heal'}: yourself or someone in sight` : 'whom to harm, in sight'}. Escape cancels.`);
   }
 
   /** Whoever a spell could be for, drawn at a point. */
   private castableUnder(spell: Spell, screen: Point): number | null {
-    if (!isForPeople(spell)) return this.ground.monsterUnder(screen)?.id ?? null;
+    if (!isForPeople(spell)) return this.ground.foeUnder(screen)?.id ?? null;
     return this.ground.personInView(screen)?.id ?? (this.ground.isOwn(screen) ? this.ground.ownId() : null);
   }
 
   private cast(spell: Spell, id: number | null): void {
     if (id === null) this.ground.notice(isForPeople(spell) ? 'There is nobody there.' : 'There is nothing to cast that at.');
-    else this.send({ type: 'cast', spell, id });
+    else if (isForPeople(spell)) this.send({ type: 'cast', spell, id });
+    else this.ground.harm(id, () => this.send({ type: 'cast', spell, id }));
+  }
+
+  private attack(id: number): void {
+    this.ground.harm(id, () => this.send({ type: 'attack', id }));
   }
 
   private fillDrawing(): void {
@@ -1667,7 +1685,7 @@ export class Inventory {
       this.cast(spell, isForPeople(spell) ? this.ground.ownId() : this.ground.monsterToCastAt());
       return;
     }
-    if (!'ickefqtrhxbgmv?'.includes(key)) return;
+    if (!'ickefqtrhxbgmvy?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -1706,17 +1724,18 @@ export class Inventory {
         const house = this.ground.houseAtHand();
         const vendor = this.ground.vendorAtHand();
         const breakable = this.ground.breakableAtHand();
-        if (this.ground.isGhost() && this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
+        const canHeal = this.ground.residentAtHand('healer') || this.ground.residentAtHand('hermit');
+        if (this.ground.isGhost() && canHeal) this.send({ type: 'healer' });
         else if (!chosen && vendor && !this.vendor.shows(vendor.id)) this.send({ type: 'open', id: -vendor.id });
         else if (item) this.use(item, true);
         else if (station) this.openCraft(station);
         else if (this.ground.residentAtHand('shopkeeper')) this.openShop();
-        else if (this.ground.residentAtHand('healer')) this.send({ type: 'healer' });
+        else if (canHeal) this.send({ type: 'healer' });
         else if (this.ground.residentAtHand('banker')) this.send({ type: 'open', id: BANK_BOX });
         else if (this.ground.residentAtHand('forester')) this.send({ type: 'forester' });
         else if (house) this.houses.open(house);
         else if (breakable) this.smash(breakable);
-        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the banker, the forester, a vendor or the sign of a house.');
+        else this.ground.notice('Choose an item first, or stand near a bag, a corpse, a place to craft, the shopkeeper, the healer, the hermit, the banker, the forester, a vendor or the sign of a house.');
         break;
       }
       case 'x': {
@@ -1728,7 +1747,13 @@ export class Inventory {
       case 'r': {
         const id = this.ground.nearestMonster();
         if (id === null) this.ground.notice('There is nothing to fight in sight.');
-        else this.send({ type: 'attack', id });
+        else this.attack(id);
+        break;
+      }
+      case 'y': {
+        const id = this.ground.attacker();
+        if (id === null) this.ground.notice('No player in sight has attacked you.');
+        else this.attack(id);
         break;
       }
       case 'h':

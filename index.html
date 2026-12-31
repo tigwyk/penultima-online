@@ -148,6 +148,8 @@
       #log { max-height: 9em; overflow-y: auto; background: #000b; }
       #log p { margin: 0; padding: 2px 10px; overflow-wrap: anywhere; }
       #log .notice { color: #ffd98a; }
+      .criminal { color: #b9b9b9; }
+      .murderer { color: #ff7a6a; }
       #speech {
         box-sizing: border-box; width: 100%; margin-top: 6px; padding: 8px 10px; font: inherit;
       }
@@ -217,12 +219,14 @@
         position: fixed; left: 50%; translate: -50%; padding: 4px; background: var(--stone); border: 4px double var(--gold);
         color: var(--cream); font: 15px/1.4 system-ui, sans-serif;
       }
+      .lawless { margin: 0 0 3px; color: #ff8a7a; font-weight: 700; line-height: 21px; text-align: center; }
+      body:has(.lawless:not([hidden])) { --lawless: 24px; }
       .health { bottom: 12px; width: 200px; pointer-events: none; }
-      .ghost { bottom: 64px; width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
+      .ghost { bottom: calc(64px + var(--lawless, 0px)); width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
       @media (max-width: 1400px) {
         .health, .ghost { left: auto; right: 12px; translate: none; }
-        #bar { bottom: calc(60px + var(--mana, 0px) + var(--move, 0px) + var(--sated, 0px)); }
-        .ghost { bottom: 104px; }
+        #bar { bottom: calc(60px + var(--lawless, 0px) + var(--mana, 0px) + var(--move, 0px) + var(--sated, 0px)); }
+        .ghost { bottom: calc(104px + var(--lawless, 0px)); }
         body:has(.mana:not([hidden])) { --mana: 26px; }
         body:has(.special:not([hidden])) { --move: 40px; }
         body:has(.sated:not([hidden])) { --sated: 22px; }
@@ -254,6 +258,7 @@
       .sated { margin: 2px 0 0; font-size: 13px; text-align: center; }
       .mana div { background: #7a4fc0; }
       .life { width: 296px; }
+      .warning { max-width: 296px; margin: 8px 0 0; color: #ff9a8a; }
       .life button { margin-right: 8px; }
       .life button:focus, .all:focus { outline: 2px solid #ffe28a; }
       .grey canvas { filter: grayscale(1); }
@@ -323,6 +328,10 @@
       .radar button {
         position: absolute; bottom: 2px; width: 32px; height: 32px; padding: 0; border: 2px solid #c79a50; border-radius: 50%;
         color: #cfe0ff; background: radial-gradient(circle at 35% 30%, #3e64c4, #14224f); font: 700 20px/1 system-ui, sans-serif;
+      }
+      .radar p {
+        position: absolute; left: 50%; top: 100%; translate: -50%; margin: 2px 0 0; width: max-content; color: #ff9a8a;
+        font: 600 14px/1.3 system-ui, sans-serif; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none;
       }
       .radar .closer { left: 8px; }
       .radar .wider { right: 8px; }
@@ -395,9 +404,9 @@
         #bar kbd, .special kbd { display: none; }
         #panels { gap: 5px; }
         #panels button { padding: 6px 8px; font-size: 15px; }
-        #chat { bottom: calc(150px + var(--mana, 0px) + var(--move, 0px)); }
+        #chat { bottom: calc(150px + var(--lawless, 0px) + var(--mana, 0px) + var(--move, 0px)); }
         #log { max-height: 6em; }
-        .ghost { bottom: 250px; }
+        .ghost { bottom: calc(250px + var(--lawless, 0px)); }
         .house, .vendor { max-height: calc(100vh - 230px); }
       }
       [hidden] { display: none !important; }
@@ -476,7 +485,7 @@
       </dl>
       <h3>People</h3>
       <dl>
-        <dt>See the land around you</dt><dd>The radar: <kbd>M</kbd> hides or shows it, <kbd>+</kbd> and <kbd>−</kbd> on it change how far it reaches. Drag it where you like. It shows no people and no monsters</dd>
+        <dt>See the land around you</dt><dd>The radar: <kbd>M</kbd> hides or shows it, <kbd>+</kbd> and <kbd>−</kbd> on it change how far it reaches. Drag it where you like. It shows no people and no monsters, and the Lawless Lands in red</dd>
         <dt>Talk</dt><dd><kbd>Enter</kbd>, or tap the log on a phone; /help lists commands</dd>
         <dt>Look at, trade, write, mute, report</dt><dd>Right-click the player</dd>
         <dt>Trade with the nearest</dt><dd><kbd>T</kbd></dd>
@@ -507,7 +516,8 @@
       </dl>
       <h3>Fight</h3>
       <dl>
-        <dt>Attack</dt><dd>Double-click a monster or animal, or <kbd>R</kbd> for the nearest</dd>
+        <dt>Attack</dt><dd>Double-click a monster or animal, or <kbd>R</kbd> for the nearest. In the Lawless Lands also a player, but <kbd>R</kbd> never picks one</dd>
+        <dt>Strike back at a player</dt><dd><kbd>Y</kbd>, or double-click them</dd>
         <dt>Smash</dt><dd>Double-click a barrel, crate, pot or hay bale outside the town, or <kbd>F</kbd> next to it. The chests of a dungeon open in the same way, but not while something is after you</dd>
         <dt>Take the stairs</dt><dd>Walk onto them. Ghosts can too, monsters cannot</dd>
         <dt>Stop</dt><dd><kbd>Esc</kbd></dd>
@@ -518,15 +528,23 @@
         <dt>Find magic items</dt><dd>Monsters and chests sometimes hold a weapon, shield or piece of armour with a blue name, which does something better than others. Point at it to read what. Nobody can make them, and the shopkeeper pays nothing more for them, but players may</dd>
         <dt>Poison a blade</dt><dd>Double-click a potion of poison, then a dagger or rapier. Its next 5 hits poison</dd>
       </dl>
+      <h3>The Lawless Lands</h3>
+      <dl>
+        <dt>Where</dt><dd>Everything beyond the bridge south of the town. There players may attack each other, and anyone can take what lies in a corpse. No player can harm another anywhere else</dd>
+        <dt>What for</dt><dd>Starmetal, the best metal of all, lies only in the rocks there. It takes 95 Mining and Blacksmithing</dd>
+        <dt>Become a criminal</dt><dd>By attacking an innocent there, or taking from the corpse of one. For 2 minutes your name is grey, anyone may attack you without a crime, and you can neither go north nor enter a house. To strike back at whoever attacked you is no crime</dd>
+        <dt>Become a murderer</dt><dd>If innocents you wounded die within a minute, they can report you. After 5 reports your name is red, the guards kill you if you come into town, and the healer turns you away. One report is forgotten for every 8 hours you play</dd>
+        <dt>Return to life there</dt><dd>Click the hermit at Old Varrow, just beyond the bridge. He serves everyone</dd>
+      </dl>
       <h3>Magic</h3>
       <dl>
-        <dt>Cast a spell</dt><dd>Double-click your spellbook, or <kbd>B</kbd>, choose a spell and click whom it is for. Or press <kbd>1</kbd> to <kbd>8</kbd>: healing and curing are then for you, the rest for what you fight or the nearest monster</dd>
+        <dt>Cast a spell</dt><dd>Double-click your spellbook, or <kbd>B</kbd>, choose a spell and click whom it is for. Or press <kbd>1</kbd> to <kbd>8</kbd>: healing and curing are then for you, the rest for whom you fight or the nearest monster</dd>
         <dt>Finish it</dt><dd>Stand still. A step or a wound ends the spell, but costs nothing. Spells reach 10 steps</dd>
         <dt>Mana</dt><dd>As much as your Intelligence. It returns with time, faster with Meditation, which does not work in ringmail, chainmail or plate</dd>
         <dt>Herbs</dt><dd>Each spell uses some up. Double-click those that grow wild: garlic and ginseng near the town, nightshade and mandrake further out. The shopkeeper sells them too. Alchemists brew potions from them, at their table in the workshop</dd>
       </dl>
       <h3>Good to know</h3>
-      <p>If you die, click the healer, right of the square. Then fetch your belongings from your corpse. What is in your bank box, up and right of the square, stays there.</p>
+      <p>If you die, click the healer, right of the square, or the hermit beyond the bridge. Then fetch your belongings from your corpse. What is in your bank box, up and right of the square, stays there.</p>
       <p>Where too many deer are hunted, fewer come back. The forester, at the right edge of the square, knows how the woods are.</p>
       <p>Leave from inside the inn, your own house or a friend's: only there do you vanish at once.</p>
       <button type="button">Show things to try</button>

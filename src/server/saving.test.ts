@@ -66,7 +66,7 @@ async function play(port: number, name: string) {
 }
 
 const saved = async () => (await other.query<CharacterRecord>(
-  'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana FROM characters ORDER BY id',
+  'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana, murders, fades FROM characters ORDER BY id',
 )).rows;
 
 test('metals, what areas hold and what is in the bank are saved, and what is older than all these still loads', async () => {
@@ -88,12 +88,12 @@ test('metals, what areas hold and what is in the bank are saved, and what is old
   await shard.close();
 });
 
-test('mana is saved with its character', async () => {
+test('mana, murders and when they fade are saved with their character', async () => {
   const shard = await ShardDatabase.open(database.url);
   const world = { time: 0, ...people(['Ann']), removedItems: [], resources: [], gold: [] };
-  for (const mana of [17, 4]) {
-    await shard.save({ ...world, characters: [{ ...world.characters[0]!, mana }] });
-    expect((await shard.load()).characters.find(({ id }) => id === world.characters[0]!.id)).toMatchObject({ mana });
+  for (const some of [{ mana: 17, murders: 6, fades: 28_800_000 }, { mana: 4, murders: 5, fades: 1 }]) {
+    await shard.save({ ...world, characters: [{ ...world.characters[0]!, ...some }] });
+    expect((await shard.load()).characters.find(({ id }) => id === world.characters[0]!.id)).toMatchObject(some);
   }
   await shard.close();
 });

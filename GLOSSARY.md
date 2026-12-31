@@ -13,8 +13,12 @@ The part of the world where players cannot attack each other without consent.
 _Avoid_: Safe zone, Trammel, PvE area
 
 **Lawless Lands**:
-The part of the world where any player may attack any other, and where the better resources are found.
+The part of the world where any player may attack any other, and where starmetal is found: all land south of the strait. Criminals cannot leave them, and murderers cannot come into town.
 _Avoid_: PvP zone, Felucca, wilderness (which describes terrain, not law)
+
+**Border**:
+The line on the bridge over the strait where the Lawless Lands begin. Whoever comes to it is asked first, once each time they enter the world.
+_Avoid_: Portal, gate
 
 **Region**:
 A named part of the world with its own ground and creatures, such as Emberwood. It says nothing about law.
@@ -145,12 +149,16 @@ The container left where a character or monster died, holding what it carried un
 _Avoid_: Body, loot bag, grave
 
 **Resurrection**:
-The return of a ghost to life by the healer or by another player.
+The return of a ghost to life by the healer, the hermit or another player.
 _Avoid_: Respawn (which applies to monsters and resources)
 
 **Healer**:
 A figure of the game itself, in a town, that resurrects ghosts for free.
 _Avoid_: Using it for a player with the Healing skill
+
+**Hermit**:
+The healer of the Lawless Lands, who lives beyond the bridge and resurrects everyone, murderers too.
+_Avoid_: Wandering healer, priest
 
 ## Characters
 
@@ -283,7 +291,7 @@ What a cartographer draws with a pen on paper: the land around the place where i
 _Avoid_: World map, minimap, chart (only the code says that)
 
 **Radar**:
-The round picture in a corner of the screen that shows the land around the player, as far as 25, 50 or 100 tiles. Everyone always has it. It shows no people and no monsters, and nothing of the crypt from above.
+The round picture in a corner of the screen that shows the land around the player, as far as 25, 50 or 100 tiles. Everyone always has it. It shows no people and no monsters, the Lawless Lands in red, and nothing of the crypt from above.
 _Avoid_: Minimap, map
 
 **Treasure Map**:
@@ -305,12 +313,16 @@ A character who is neither a criminal nor a murderer.
 _Avoid_: Blue, civilian
 
 **Criminal**:
-A character briefly flagged for attacking an innocent.
+A character who attacked an innocent or took from the corpse of one, for 2 minutes after the last time. Striking back is no crime.
 _Avoid_: Grey, outlaw
 
 **Murderer**:
-A character whose repeated killings of innocents make Heartland guards attack on sight, until the count fades.
+A character with 5 or more murders on the count. The guards kill it in town. A murder counts when the victim reports it, and one fades with every 8 hours of play.
 _Avoid_: Red, PK, player killer
+
+**Guard**:
+A figure of the game itself that stands in town and kills every murderer who comes there. Nobody can fight it.
+_Avoid_: Soldier, Guardian (which comes up with a treasure chest)
 
 ## Populating the World
 
@@ -347,7 +359,7 @@ Where hungry wolves roam: their own spawn area and part of that of the deer.
 _Avoid_: Territory, aggro zone
 
 **Material**:
-What an item is made of. Iron, plain wood and plain hide are its plain form and are not named; copper, silver and steelstone, oak, ash and yew, and thick hide are better, each in its own way.
+What an item is made of. Iron, plain wood and plain hide are its plain form and are not named; copper, silver, steelstone and starmetal, oak, ash and yew, and thick hide are better, each in its own way.
 _Avoid_: Ore type, quality, tier
 
 **Magic Item**:

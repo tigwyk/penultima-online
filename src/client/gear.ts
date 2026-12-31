@@ -5,7 +5,7 @@ import type { SetKind } from '../shared/sets.ts';
 /** The colours of a kind of thing. The pieces are grey and multiplied by these. */
 type Paint = { plain: number } & Partial<Record<Material, number>>;
 
-const METALS = { copper: 0xf0a070, silver: 0xffffff, steelstone: 0x86a8dc };
+const METALS = { copper: 0xf0a070, silver: 0xffffff, steelstone: 0x86a8dc, starmetal: 0xb48cf0 };
 const IRON: Paint = { plain: 0xdce0ea, ...METALS };
 const RINGS: Paint = { plain: 0xc4c6cc, ...METALS };
 const CHAIN: Paint = { plain: 0xaab2c4, ...METALS };

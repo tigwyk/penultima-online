@@ -1,3 +1,4 @@
+import { isLawless } from '../shared/lawless.ts';
 import { directionToward, tileToScreen, type Direction, type Point } from '../shared/tiles.ts';
 import type { WorldMap } from '../shared/world-map.ts';
 import { distance, distancesTo } from '../shared/world.ts';
@@ -15,8 +16,10 @@ export class GhostPanel {
   private remains: { at: Point; until: number } | null = null;
   private ghost = false;
   private readonly guide: (from: Point, to: Point) => string;
+  private readonly map: WorldMap;
 
   constructor(root: HTMLElement, map: WorldMap) {
+    this.map = map;
     this.guide = guideOver(map);
     this.element.className = 'ghost';
     this.element.ariaLabel = 'What to do now';
@@ -35,16 +38,24 @@ export class GhostPanel {
   }
 
   /** Called every frame, so it only touches the page when the words change. */
-  update(from: Point, healer: Point | null): void {
-    const { remains, ghost } = this;
+  update(from: Point, isMurderer: boolean): void {
+    const { remains, ghost, map } = this;
     const left = remains ? Math.max(0, Math.ceil((remains.until - performance.now()) / 1000)) : 0;
     this.element.hidden = !ghost && left === 0;
     if (this.element.hidden) return;
+    const help = helperFor(map, from, isMurderer);
     write(this.death, !ghost ? '' : 'You are dead. '
-      + (healer ? `The healer, ${this.guide(from, healer)}, can bring you back: go inside and click them.` : ''));
+      + (help === null ? '' : help === map.hermit ? `The hermit, ${this.guide(from, help)}, can bring you back: click them.`
+        : `The healer, ${this.guide(from, help)}, can bring you back: go inside and click them.`));
     write(this.corpse, left === 0 ? (ghost ? 'Your belongings are gone.' : '')
-      : `Your belongings lie in your corpse, ${this.guide(from, remains!.at)}, for ${clock(left)} more. Only you can open it.`);
+      : `Your belongings lie in your corpse, ${this.guide(from, remains!.at)}, for ${clock(left)} more. ${isLawless(map, remains!.at) ? 'Anyone can open it.' : 'Only you can open it.'}`);
   }
+}
+
+/** Who brings a ghost back to life with the shortest walk. The healer does not serve murderers. */
+export function helperFor({ healer, hermit }: Pick<WorldMap, 'healer' | 'hermit'>, from: Point, isMurderer: boolean): Point | null {
+  if (!healer || !hermit) return isMurderer ? hermit : healer ?? hermit;
+  return isMurderer || distance(from, hermit) < distance(from, healer) ? hermit : healer;
 }
 
 /** Like `way`, but to the stairs if there is no getting to the place without them. */

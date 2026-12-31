@@ -185,6 +185,8 @@ export interface Corpse {
   /** The character for whom it is, alone or at first, and that character's name. */
   owner: number;
   heir: string;
+  /** To take from it is a crime. */
+  innocent?: true;
 }
 
 /** What a repair contract is for: a craft, and how well its writer knew it, in tenths of a point. It never changes. */

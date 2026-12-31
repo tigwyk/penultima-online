@@ -1,6 +1,16 @@
 import { expect, test } from 'vitest';
 import { loadMap } from '../server/load-map.ts';
-import { guideOver, way } from './ghost-panel.ts';
+import { guideOver, helperFor, way } from './ghost-panel.ts';
+
+test('a ghost is sent to the healer or the hermit, whoever is closer, and a murderer always to the hermit', async () => {
+  const map = await loadMap();
+  const north = { x: map.spawn.x, y: map.spawn.y };
+  const south = { x: map.hermit!.x, y: map.hermit!.y + 10 };
+  expect(helperFor(map, north, false)).toBe(map.healer);
+  expect(helperFor(map, south, false)).toBe(map.hermit);
+  expect(helperFor(map, north, true)).toBe(map.hermit);
+  expect(helperFor({ healer: map.healer, hermit: null }, south, true)).toBeNull();
+});
 
 test('a ghost is led to the stairs when the healer or its remains are beyond them, and straight there otherwise', async () => {
   const map = await loadMap();

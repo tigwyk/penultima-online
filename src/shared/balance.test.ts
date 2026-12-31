@@ -76,7 +76,8 @@ test('no weapon is far behind the others against any creature at any stage', () 
 });
 
 const made = (material: Material, ...kinds: ItemKind[]): Made[] => kinds.map((kind) => ({ kind, material, maker: 'Ann' }));
-const plate = (...parts: string[]) => made('steelstone', ...parts.map((part) => `plate${part}` as ItemKind));
+const plateOf = (material: Material, ...parts: string[]) => made(material, ...parts.map((part) => `plate${part}` as ItemKind));
+const plate = (...parts: string[]) => plateOf('steelstone', ...parts);
 /** All of it exceptional. What a new character is strong enough for is ringmail; chainmail comes later. */
 const SETS_AND_BEST: Record<keyof typeof STAGES, Record<string, Made[]>> = {
   New: { 'Best ordinary': [...made('steelstone', 'ringtunic', 'ringleggings', 'ringsleeves', 'ringgloves'), ...made('thick', 'leathercap', 'studdedgorget')] },
@@ -108,6 +109,22 @@ test('no set is ahead of the best ordinary armour against both the undead and an
       const ahead = (undead: boolean) => Math.max(...own.map((one, i) => (one.undead === undead ? one.share - best[i]!.share : -1)));
       expect(Math.min(ahead(true), ahead(false)), name).toBeLessThan(0.03); // what chance alone can do
     }
+  }
+  console.table(report);
+});
+
+test('starmetal is the best against everything but the undead, and never by far', () => {
+  const report: Record<string, Record<string, string>> = {};
+  for (const [stage, monster, count] of [['Middling', 'knight', 1], ['High', 'knight', 2], ['Middling', 'bear', 1], ['High', 'bear', 2]] as const) {
+    const share = (metal: Material, rest: Material) => {
+      const won = wins('sword', monster, count, stage, 0, { weapon: made(metal, 'sword')[0]!, shield: made(rest, 'shield')[0]!, worn: plateOf(rest, 'tunic', 'leggings', 'sleeves', 'helm', 'gloves', 'gorget') });
+      (report[`Sword of ${metal}, rest of ${rest}`] ??= {})[`${stage}, ${count} ${monster}`] = `${Math.round(won * 100)}%`;
+      return won;
+    };
+    const [star, steel, silver] = [share('starmetal', 'starmetal'), share('steelstone', 'steelstone'), share('silver', 'starmetal')];
+    expect(star, `${stage}, ${monster}`).toBeGreaterThan(steel - 0.03); // what chance alone can do
+    expect(star, `${stage}, ${monster}`).toBeLessThan(steel + 0.15);
+    if (MONSTERS[monster].undead) expect(silver, stage).toBeGreaterThan(star);
   }
   console.table(report);
 });

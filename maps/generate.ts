@@ -17,6 +17,8 @@ const CENTRE = 128;
 export const SEED = 1997;
 /** Inside this distance from the centre there is no wild water, rock or forest. */
 const TOWN_RADIUS = 24;
+/** The Lawless Lands begin in the middle of the bridge. */
+const BORDER = { x: 127, y: 215 };
 /** Tiled shows the art at its original size, where a tile is this large. */
 const TILE = { width: 128, height: 64 };
 const IMAGE = 256;
@@ -766,6 +768,10 @@ export function generate(seed: number) {
   areas.push(...CRYPT_LOCKS.map(({ name, x, y }) => ({ name, type: 'lock', x: DEEP + x, y: DEEP + y, width: 1, height: 1 })));
   areas.push(...HERB_PLACES.map((place) => ({ type: 'herbs', ...place })));
   areas.push(...DOGS.map((dog) => ({ type: 'monsters', ...dog })));
+  areas.push({ name: 'border', type: 'border', x: BORDER.x, y: BORDER.y, width: 3, height: 1 });
+  // On the road, where nothing grows, and out of sight of the skeletons.
+  areas.push({ name: 'hermit', type: 'hermit', x: 129, y: 224, width: 1, height: 1 });
+  for (const x of [125, 131]) areas.push({ name: 'guard', type: 'guard', x, y: 127, width: 1, height: 1 });
 
   const tileLayers = [...layers].map(([name, data], i) => ({
     type: 'tilelayer' as const,

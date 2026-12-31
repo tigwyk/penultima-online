@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 75,
+ "nextobjectid": 79,
  "tilesets": [
   {
    "firstgid": 1,
@@ -4009,6 +4009,50 @@
        "value": 0.5
       }
      ]
+    },
+    {
+     "id": 75,
+     "name": "border",
+     "type": "border",
+     "rotation": 0,
+     "visible": true,
+     "x": 8128,
+     "y": 13760,
+     "width": 192,
+     "height": 64
+    },
+    {
+     "id": 76,
+     "name": "hermit",
+     "type": "hermit",
+     "rotation": 0,
+     "visible": true,
+     "x": 8256,
+     "y": 14336,
+     "width": 64,
+     "height": 64
+    },
+    {
+     "id": 77,
+     "name": "guard",
+     "type": "guard",
+     "rotation": 0,
+     "visible": true,
+     "x": 8000,
+     "y": 8128,
+     "width": 64,
+     "height": 64
+    },
+    {
+     "id": 78,
+     "name": "guard",
+     "type": "guard",
+     "rotation": 0,
+     "visible": true,
+     "x": 8384,
+     "y": 8128,
+     "width": 64,
+     "height": 64
     }
    ]
   }

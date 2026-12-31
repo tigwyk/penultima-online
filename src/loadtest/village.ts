@@ -6,6 +6,7 @@ import { TreasureLand } from '../server/treasure-land.ts';
 import { TREASURE_MAP_SIZE } from '../shared/charts.ts';
 import { repairCost } from '../shared/crafting.ts';
 import { DAY_MS, HOUSE_SIZES, Land, WEEK_MS, areaOf, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
+import { isLawless } from '../shared/lawless.ts';
 import { ITEM_KINDS, kindOf, type ItemKind, type Slot } from '../shared/items.ts';
 import { looksFrom } from '../shared/looks.ts';
 import type { Point } from '../shared/tiles.ts';
@@ -22,6 +23,9 @@ const BUILT = 4;
 const MENDERS = 4;
 /** Camps of two who hunt treasure. */
 const CAMPS = 4;
+/** In the Lawless Lands. */
+const ROBBERS = 8;
+const MINERS = 2;
 const VENDORS = 100;
 const GOODS = 40;
 const SWORDS = 200;
@@ -36,6 +40,35 @@ export interface Village {
   /** The bots before this one live as they always did. */
   firstBot: number;
   camps: Camp[];
+  south: South;
+}
+
+/** Where robbers live, and where others dig starmetal. */
+export interface South {
+  lair: Point;
+  mine: Point;
+}
+
+/** Both far from monsters and from the border, and from each other. */
+export function planSouth(map: WorldMap): South {
+  const steps = distancesTo(map, map.size, map.hermit!);
+  const away = ({ x, y }: Point) => steps[y * map.size + x]!;
+  const calm = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile) && isLawless(map, tile) && away(tile) >= 0 && distance(tile, map.border!) > 20
+    && !map.spawnAreas.some(({ x, y, width, height }) => contains({ x: x - 16, y: y - 16, width: width + 32, height: height + 32 }, tile))).sort((a, b) => away(a) - away(b));
+  const lair = calm[0]!;
+  const mine = calm.find((tile) => distance(tile, lair) >= 30 && tilesIn({ x: tile.x - 3, y: tile.y - 3, width: 7, height: 7 }).filter((rock) => map.workplaceAt(rock) === 'rock').length > 2)!;
+  return { lair, mine };
+}
+
+/** Whether robbers would bother whoever is there. */
+export const isNearLair = ({ lair }: South, tile: Point) => distance(lair, tile) < 20;
+
+export const robber = (i: number): Partial<Work> => ({ robber: true, ...(i % 4 === 3 ? { role: 'archer', favourite: 'bow' } : { role: 'warrior', favourite: 'sword' }) });
+export const robberSkills = { swordsmanship: 700, archery: 700, tactics: 500, healing: 500 };
+
+/** What a robber begins with. */
+export function equipRobber(add: (kind: ItemKind, amount: number, change: Partial<ItemRecord>) => unknown, i: number, owner: number): void {
+  for (const [kind, amount] of [[i % 4 === 3 ? 'bow' : 'sword', 1], ['arrow', 100], ['bandage', 100], ['ringtunic', 1]] as const) add(kind, amount, { owner });
 }
 
 /** Where two hunt treasure, and the places close by where some of it lies. */
@@ -50,7 +83,7 @@ export function planCamps(map: WorldMap, count: number, isFree: (tile: Point) =>
   const camps: Camp[] = [];
   for (const home of spots) {
     if (camps.length === count) break;
-    if (!isFree(home) || camps.some((other) => distance(other.home, home) < 30)) continue;
+    if (!isFree(home) || camps.some((other) => distance(other.home, home) < 22)) continue;
     if (map.spawnAreas.some(({ x, y, width, height }) => contains({ x: x - 20, y: y - 20, width: width + 40, height: height + 40 }, home))) continue;
     const crosses = spots.filter((spot) => distance(spot, home) <= 5 && isFree(spot));
     if (crosses.length > 60) camps.push({ home, crosses: crosses.filter((_, i) => i % 6 === 0) });
@@ -65,7 +98,7 @@ const SEEKER = { strength: 100, dexterity: 80, intelligence: 10 };
 export const seekerBody = { attributes: SEEKER, health: maxHealth(SEEKER) };
 export const SHEETS = 200;
 
-/** What the two at a camp carry: `maps` that lead to places close by, and a few that nobody has read. */
+/** What the two at a camp carry: `maps` that lead to places close by, and half as many that nobody has read. */
 export function equipCamp(add: (kind: ItemKind, amount: number, change: Partial<ItemRecord>) => unknown, { crosses }: Camp, digger: number, opener: number, maps: number): void {
   for (const kind of ['sword', 'heater', 'chaintunic', 'plateleggings', 'platesleeves', 'platehelm', 'plategloves', 'plategorget'] as const) {
     add(kind, 1, { owner: digger, slot: kindOf({ kind }).slot as Slot });
@@ -74,9 +107,10 @@ export function equipCamp(add: (kind: ItemKind, amount: number, change: Partial<
   for (let i = 0; i < maps; i++) {
     const cross = crosses[i % crosses.length]!;
     const corner = { x: Math.max(0, cross.x - TREASURE_MAP_SIZE / 2), y: Math.max(0, cross.y - TREASURE_MAP_SIZE / 2) };
-    add(i % 4 ? 'fadedmap' : 'ancientmap', 1, { owner: digger, chart: { ...corner, size: TREASURE_MAP_SIZE, of: 'the wilds', cross } });
+    // Not the hard kind first at every camp: its guardians mostly kill both, who then need long to come back.
+    add((i + (digger >> 1)) % 4 ? 'fadedmap' : 'ancientmap', 1, { owner: digger, chart: { ...corner, size: TREASURE_MAP_SIZE, of: 'the wilds', cross } });
   }
-  for (let i = 0; i < 5; i++) add('fadedmap', 1, { owner: digger });
+  for (let i = 0; i < maps / 2; i++) add('fadedmap', 1, { owner: digger });
   for (const [kind, amount] of [['lockpick', 200], ['paper', SHEETS], ['pen', 1], ['pen', 1], ['pen', 1], ['bandage', 50]] as const) add(kind, amount, { owner: opener });
 }
 
@@ -85,10 +119,11 @@ export function planVillage(map: WorldMap, start: Point, bots: number): Village 
   const away = ({ x, y }: Point) => distances[y * map.size + x]!;
   const land = new Land(map);
   const corners = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => map.isOpen(tile) && away(tile) >= 0).sort((a, b) => away(a) - away(b));
+  const south = planSouth(map);
   const sites: Site[] = [];
   const put = (tile: Point, size: Site['size']) => {
     const site: Site = { ...tile, size, design: sites.length % 3 ? 'log' : 'stone', door: 'S' };
-    if (whyNotBuild(land, site, site, [], () => false)) return false;
+    if (isNearLair(south, tile) || whyNotBuild(land, site, site, [], () => false)) return false;
     sites.push(site);
     land.put({ ...site, id: sites.length, name: '', builder: '', open: true });
     return true;
@@ -97,8 +132,8 @@ export function planVillage(map: WorldMap, start: Point, bots: number): Village 
   for (const tile of corners) if (sites.length < 20) put(tile, 'medium');
   for (const tile of corners) if (sites.length < HOUSES) put(tile, 'small');
   if (sites.length < HOUSES) throw new Error(`Only ${sites.length} houses have room`);
-  const camps = planCamps(map, CAMPS, (tile) => !sites.some((site) => contains(yardOf(site), tile)));
-  return { sites, camps, firstBot: bots - 2 * CAMPS - 2 * KEPT - BUILT - MENDERS };
+  const camps = planCamps(map, CAMPS, (tile) => !isNearLair(south, tile) && !sites.some((site) => contains(yardOf(site), tile)));
+  return { sites, camps, south, firstBot: bots - ROBBERS - MINERS - 2 * CAMPS - 2 * KEPT - BUILT - MENDERS };
 }
 
 /** The map for finding ways, with the walls of all houses except the one that collapses. */
@@ -113,6 +148,9 @@ const builtBy = ({ sites, firstBot }: Village) => sites.slice(-BUILT).map((site,
 /** The camp of one of the last bots, two of which share each. */
 const campOf = ({ camps, firstBot }: Village, bot: number) => camps[(bot - firstBot - 2 * KEPT - BUILT - MENDERS) >> 1];
 
+/** The number of one of the last bots in the Lawless Lands: robbers first, then miners. Negative for the others. */
+const southerner = ({ firstBot }: Village, bot: number) => bot - firstBot - 2 * KEPT - BUILT - MENDERS - 2 * CAMPS;
+
 /** Where a bot of the village begins, or null for the others. */
 export function homeIn(village: Village, bot: number, smithy: Point): Point | null {
   const n = bot - village.firstBot;
@@ -120,6 +158,8 @@ export function homeIn(village: Village, bot: number, smithy: Point): Point | nu
   if (n < 2 * KEPT) { const { x, y } = village.sites[1 + (n >> 1)]!; return { x: x + 2 + n % 2, y: y + 2 }; }
   const camp = campOf(village, bot);
   if (camp) return camp.home;
+  const far = southerner(village, bot);
+  if (far >= 0) return far < ROBBERS ? village.south.lair : village.south.mine;
   const built = builtBy(village).find((one) => one.bot === bot);
   if (!built) return smithy;
   const { x, y } = doorstepOf(built.site);
@@ -130,6 +170,8 @@ export function workIn(village: Village, bot: number, kept: Kept): Partial<Work>
   const n = bot - village.firstBot;
   if (n < 0) return {};
   if (campOf(village, bot)) return n % 2 ? { seeker: 'opens' } : { seeker: 'digs', role: 'warrior', favourite: 'sword' };
+  const far = southerner(village, bot);
+  if (far >= 0) return far < ROBBERS ? robber(far) : { miner: true };
   const built = builtBy(village).find((one) => one.bot === bot);
   return n < 2 * KEPT ? { keeper: kept, slower: 10 } : built ? { site: built.site, slower: 10 } : { mender: true };
 }
@@ -210,9 +252,15 @@ export function fillVillage(village: Village, nameOf: (bot: number) => string, s
     add('ingot', SWORDS * repairCost('sword').amount, { owner: bot + 1 });
     for (let n = 0; n < SWORDS / 2; n++) add('sword', 1, { owner: bot + 1, durability: 10 });
   }
-  const characters = [...bots, ...seekers].map((bot) => {
+  const southerners = Array.from({ length: ROBBERS + MINERS }, (_, i) => village.firstBot + bots.length + seekers.length + i);
+  for (const [i, bot] of southerners.entries()) {
+    if (i < ROBBERS) equipRobber(add, i, bot + 1);
+    else for (let n = 0; n < 3; n++) add('pickaxe', 1, { owner: bot + 1 });
+  }
+  const skillsOf = (bot: number) => (seekers.includes(bot) ? seekerSkills : southerner(village, bot) >= ROBBERS ? { mining: 1_000 } : southerners.includes(bot) ? robberSkills : { blacksmithing: 700 });
+  const characters = [...bots, ...seekers, ...southerners].map((bot) => {
     const one = character(bot + 1, nameOf(bot));
-    return { ...one, account: bot + 1, ...homeIn(village, bot, smithy)!, ...(seekers.includes(bot) && seekerBody), skills: { ...one.skills, ...(seekers.includes(bot) ? seekerSkills : { blacksmithing: 700 }) } };
+    return { ...one, account: bot + 1, ...homeIn(village, bot, smithy)!, ...(seekers.includes(bot) && seekerBody), skills: { ...one.skills, ...skillsOf(bot) } };
   });
   if (vendors !== VENDORS) throw new Error(`${vendors} vendors instead of ${VENDORS}`);
   return { characters, houses, items };

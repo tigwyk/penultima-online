@@ -242,7 +242,7 @@ export function whyNotBuild(land: Land, site: Site, builder: Point, people: Iter
   if (!contains(grown(area, BUILD_REACH), builder)) return 'distant';
   if (!land.hasRoom(site) || !tilesIn(area).every((tile) => map.isGrass(tile))) return 'grass';
   if (!land.isClear(ringOf(site))) return 'narrow';
-  const spots = [map.shopkeeper, map.healer, map.banker, map.forester].flatMap((at) => (at ? [{ ...at, width: 1, height: 1 }] : []));
+  const spots = [map.shopkeeper, map.healer, map.banker, map.forester, map.hermit].flatMap((at) => (at ? [{ ...at, width: 1, height: 1 }] : []));
   if ([...map.buildings, map.spawn, ...spots].some((other) => shared(grown(area, FROM_TOWN), other) > 0)) return 'town';
   const isCrowded = (place: Rect) => shared(area, place) > 0
     && [site, ...land.houses.values()].reduce((sum, house) => sum + shared(areaOf(house), place), 0) > place.width * place.height * MOST_BUILT_OVER;
@@ -294,6 +294,10 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
   get healer() { return this.map.healer; }
   get banker() { return this.map.banker; }
   get forester() { return this.map.forester; }
+  get hermit() { return this.map.hermit; }
+  get guards() { return this.map.guards; }
+  get town() { return this.map.town; }
+  get border() { return this.map.border; }
   get spawnAreas() { return this.map.spawnAreas; }
   get herbAreas() { return this.map.herbAreas; }
   get buildings() { return this.map.buildings; }

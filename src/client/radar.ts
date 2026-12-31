@@ -1,6 +1,7 @@
 import { areaOf, type Land } from '../shared/houses.ts';
 import type { Point } from '../shared/tiles.ts';
 import type { WorldMap } from '../shared/world-map.ts';
+import { isLawless } from '../shared/lawless.ts';
 import { raise } from './item-window.ts';
 import { drawLand, type LandColours } from './land-picture.ts';
 
@@ -11,6 +12,8 @@ const REACH = [25, 50, 100];
 /** Between it and the edge of the screen, or the backpack. */
 const GAP = 12;
 const KEY = 'radar';
+/** Laid over the Lawless Lands. */
+const LAWLESS = '#d0301e59';
 const COLOURS: LandColours = {
   ground: { grass: '#4c6b2c', water: '#1f4a66', gravel: '#77705f', dirt: '#8a6b41' },
   on: { tree: '#2c4a1e', rock: '#57524a' },
@@ -63,12 +66,29 @@ export function placesOf(map: WorldMap): Uint8Array {
   return places;
 }
 
+/** Whether any of the Lawless Lands is among what the radar shows. Close enough for a word: it looks at every third tile. */
+export function showsLawless(map: WorldMap, places: Uint8Array, at: Point, reach: number): boolean {
+  const { size } = map;
+  const indexOf = ({ x, y }: Point) => y * size + x;
+  for (let dy = -reach; dy <= reach; dy += 3) {
+    for (let dx = -reach; dx <= reach; dx += 3) {
+      const tile = { x: at.x + dx, y: at.y + dy };
+      if (Math.hypot(dx, dy) > reach || tile.x < 0 || tile.y < 0 || tile.x >= size || tile.y >= size) continue;
+      if (places[indexOf(tile)] === places[indexOf(at)] && isLawless(map, tile)) return true;
+    }
+  }
+  return false;
+}
+
 /** The land around the player from above, turned like the world on the screen, so that north is up. */
 export class Radar {
   private readonly element = document.createElement('section');
   private readonly canvas = document.createElement('canvas');
   private readonly closer = document.createElement('button');
   private readonly wider = document.createElement('button');
+  private readonly caption = document.createElement('p');
+  /** For which tile and reach the caption is right. */
+  private captioned = '';
   private readonly land: Land<WorldMap>;
   private readonly ownPosition: () => Point;
   /** Where its left upper corner goes until the player moves it. */
@@ -101,7 +121,9 @@ export class Radar {
         this.changed();
       });
     }
-    element.append(canvas, closer, wider);
+    this.caption.textContent = 'Red: Lawless Lands';
+    this.caption.hidden = true;
+    element.append(canvas, closer, wider, this.caption);
     root.append(element);
     this.letDrag();
     window.addEventListener('resize', () => this.place(), { signal });
@@ -122,8 +144,18 @@ export class Radar {
     const placeAt = ({ x, y }: Point) => this.places[Math.round(y) * size + Math.round(x)]!;
     const place = placeAt(own);
     if (!this.pictures.has(place)) {
-      this.pictures.set(place, drawLand(this.land.map, { x: 0, y: 0, width: size, height: size }, COLOURS, (at) => this.places[at] === place));
+      const picture = drawLand(this.land.map, { x: 0, y: 0, width: size, height: size }, COLOURS, (at) => this.places[at] === place);
+      const pen = picture.getContext('2d')!;
+      pen.fillStyle = LAWLESS;
+      this.places.forEach((one, at) => {
+        const tile = { x: at % size, y: Math.floor(at / size) };
+        if (one === place && isLawless(this.land.map, tile)) pen.fillRect(tile.x, tile.y, 1, 1);
+      });
+      this.pictures.set(place, picture);
     }
+    const tile = { x: Math.round(own.x), y: Math.round(own.y) };
+    const reach = REACH[this.settings.zoom]!;
+    if (this.captioned !== (this.captioned = `${tile.x} ${tile.y} ${reach}`)) this.caption.hidden = !showsLawless(this.land.map, this.places, tile, reach);
     const context = this.canvas.getContext('2d')!;
     const half = SIDE / 2;
     context.resetTransform();

@@ -195,7 +195,7 @@ test('a poisoned dagger uses one dose for a double strike', () => {
 
 test('two fighters can rend the same monster, and the tears of someone who left are gone', () => {
   const w = world('sword');
-  const tear = { monster: foe(w), damage: 8, left: 4 };
+  const tear = { who: foe(w), damage: 8, left: 4 };
   foe(w).damage.set(ann(w), 1);
   const bob = w.sim['present'].get(BOB)!;
   w.sim['tears'].push({ ...tear, by: ann(w), due: w.now + 100 }, { ...tear, by: bob, due: w.now + 100 });

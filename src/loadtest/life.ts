@@ -58,6 +58,7 @@ export type Tally = Record<
   | 'locksPicked' | 'lockpicksBroken'
   | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
   | 'struckInSet' | 'magicWorn'
+  | 'wavesBeaten' | 'championsRisen' | 'championsFallen' | 'spoilsShared'
   | 'peopleStruck' | 'peopleKilled' | 'crimes' | 'reported' | 'robbed' | 'starmetalDug' | 'broughtBackByHermit', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; moves: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
@@ -70,6 +71,7 @@ export function newTally(): Tally {
     locksPicked: 0, lockpicksBroken: 0,
     mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
     struckInSet: 0, magicWorn: 0,
+    wavesBeaten: 0, championsRisen: 0, championsFallen: 0, spoilsShared: 0,
     peopleStruck: 0, peopleKilled: 0, crimes: 0, reported: 0, robbed: 0, starmetalDug: 0, broughtBackByHermit: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), moves: Object.fromEntries(Object.keys(MOVES).map((move) => [move, 0])), refused: {}, tradesEnded: {},
   };
@@ -97,6 +99,8 @@ export interface Work {
   seeker?: 'digs' | 'opens';
   /** It lives in the Lawless Lands, never leaves, and attacks and robs whoever comes close to its home. */
   robber?: boolean;
+  /** It fights at the altar and never leaves it. */
+  slayer?: boolean;
   /** It works on rocks only. */
   miner?: boolean;
   /** With a house that will collapse, it waits for that and then takes what it can from there. */
@@ -248,7 +252,9 @@ export class Life {
   private readonly looter: Work['looter'];
   private readonly mender: boolean;
   private readonly robber: boolean;
+  private readonly slayer: boolean;
   private readonly miner: boolean;
+  private wave = 0;
   /** Everyone in view who is dead. */
   private readonly ghosts = new Set<number>();
   /** Everyone in view except monsters. */
@@ -271,7 +277,7 @@ export class Life {
   readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, site, keeper, looter, seeker, mender = false, robber = false, miner = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, site, keeper, looter, seeker, mender = false, robber = false, slayer = false, miner = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -286,6 +292,7 @@ export class Life {
     this.looter = looter;
     this.mender = mender;
     this.robber = robber;
+    this.slayer = slayer;
     this.miner = miner;
     this.seeker = seeker;
     this.slower = slower;
@@ -354,7 +361,7 @@ export class Life {
       if (this.partner.asks && neighbours.has(this.partnerId)) this.send({ type: 'trade', id: this.partnerId });
     } else if (this.remains) this.recover(tile, this.remains);
     else if (this.seeker) this.seek(tile);
-    else if (this.robber && distance(tile, this.home.tile) > 2 * HUNT_RANGE) this.goal = this.home;
+    else if ((this.robber || this.slayer) && distance(tile, this.home.tile) > 2 * HUNT_RANGE) this.goal = this.home;
     else if (this.dress() || this.drink() || (this.robber && this.loot(tile)) || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : Math.max(this.still, 500);
     else if (Math.random() < 0.2 && this.askSomeone(tile, neighbours)) this.pause(500, 1_000);
     else if (this.at === 'home') this.liveAtHome(tile);
@@ -479,6 +486,18 @@ export class Life {
         this.urgent = true;
         this.wait = this.still = message.name ? 11_000 : 0;
         if (message.name) this.send({ type: 'answer', yes: true });
+        break;
+      case 'altar': {
+        const wave = message.state?.wave ?? 0;
+        if (this.slayer && this.wave > 0 && wave > this.wave) tally.wavesBeaten++;
+        this.wave = wave;
+        break;
+      }
+      case 'champion':
+        if (this.slayer) tally[message.is === 'risen' ? 'championsRisen' : 'championsFallen']++;
+        break;
+      case 'spoils':
+        if (message.id === this.id) tally.spoilsShared++;
         break;
       case 'poisoned':
         if (message.id === this.id) {
@@ -890,7 +909,7 @@ export class Life {
 
   /** Whether it goes there for something. */
   private isInReach(at: Point): boolean {
-    return !this.robber || distance(at, this.home.tile) <= 1.5 * HUNT_RANGE;
+    return !(this.robber || this.slayer) || distance(at, this.home.tile) <= 1.5 * HUNT_RANGE;
   }
 
   private loot(tile: Point): boolean {
@@ -948,7 +967,7 @@ export class Life {
     this.pause(500, 2_500);
     const heavy = this.load.weight > this.load.limit / 2;
     if (this.role !== 'worker') {
-      if (!this.robber && (this.untilTown <= 0 || heavy)) this.travel('shop', this.town.shop);
+      if (!this.robber && !this.slayer && (this.untilTown <= 0 || heavy)) this.travel('shop', this.town.shop);
       else if (Math.random() < 0.3) this.take(tile);
       return;
     }

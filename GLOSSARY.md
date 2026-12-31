@@ -72,6 +72,14 @@ _Avoid_: Instance, raid, level
 A tile that puts whoever steps on it beside the other end, living or ghost. Monsters do not take them.
 _Avoid_: Portal, teleporter, moongate
 
+**Altar**:
+A place in the Withered Wood where the dead rise in waves, and after the last of them a champion. Four braziers around it show how many waves are beaten.
+_Avoid_: Champion spawn, shrine, arena
+
+**Wave**:
+A set number of monsters that rise at the altar a few at a time. The next begins when all of them have fallen.
+_Avoid_: Level, round, stage
+
 ## Items and Trade
 
 **Block**:
@@ -301,6 +309,10 @@ _Avoid_: Quest item, scroll
 **Treasure Chest**:
 What someone digs up at the cross of a treasure map. It is locked, and what is in it goes to whoever dug.
 _Avoid_: Locked Chest (which stands in the crypt and fills again), loot box
+
+**Champion**:
+The one who comes when all waves at the altar are beaten: the Withered King. Those who fought share what he leaves by the damage they did.
+_Avoid_: Boss
 
 **Guardian**:
 A monster that comes up with a treasure chest. It carries nothing and does not return.

@@ -1,9 +1,13 @@
 /**
  * The real server for restart.ts and kills.ts, stopped by message because Windows has no gentle signal.
- * Arguments: database address, milliseconds between snapshots if not the usual, milliseconds before the first collapse if not the usual.
+ * Arguments: database address, milliseconds between snapshots if not the usual, milliseconds before the first collapse if not the usual,
+ * and the health of the champion if the altar should begin with him.
  */
 import { loadMap } from '../server/load-map.ts';
 import { startShard } from '../server/start-shard.ts';
+import { hurryAltar } from './hurry-altar.ts';
+
+if (process.argv[5]) hurryAltar(5, 0, Number(process.argv[5]));
 
 const shard = await startShard({
   host: '127.0.0.1', port: 0, publicUrl: 'http://loadtest', folder: null,

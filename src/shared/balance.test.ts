@@ -56,6 +56,10 @@ function wins(kind: ItemKind, monster: MonsterKind, count: number, stage: keyof 
   return won / DUELS;
 }
 
+test('nobody beats the champion of the altar alone', () => {
+  for (const kind of Object.keys(WEAPONS) as ItemKind[]) expect(wins(kind, 'king', 1, 'High', 100), kind).toBe(0);
+});
+
 test('no weapon is far behind the others against any creature at any stage', () => {
   const rows = [...(Object.keys(WEAPONS) as ItemKind[]).map((kind) => [kind, 0] as const), ['waraxe', 100] as const];
   const report: Record<string, Record<string, string>> = {};

@@ -14,6 +14,7 @@ import {
   type Destination, type ItemKind, type ItemView, type Offer, type Place, type Repairs, type Worn,
 } from '../shared/items.ts';
 import { CHEST_LOCKS, CHEST_PICK_MS, PRACTICE, PRACTICE_BREAKS } from '../shared/locks.ts';
+import { ALTAR_SIGHT, SPOILS, shareOut, type AltarState } from '../shared/altar.ts';
 import { CRIME_MS, FADE_MS, MURDERS, MURDER_MS, isLawless, type Crime } from '../shared/lawless.ts';
 import { looksFrom, randomLooks, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
@@ -32,12 +33,13 @@ import {
   DAY_MS, DEEDS, FEE, FIXED_ITEMS, HOUSE_NEEDS, Land, MAX_FRIENDS, NEGLECT_MS, NOTICE_MS, UPKEEP, VENDORS, VENDOR_ITEMS, VENDOR_STAYS_MS, WEEK_MS, areaOf, costOf, doorstepOf, isAtHouse, isOpenTo, landFor, leavesWay, mayUse, ringOf, weeksToPay, whyNotBuild, yardOf,
   type House, type HouseView, type Sale, type Vendor, type VendorView,
 } from '../shared/houses.ts';
-import { contains, sightOf, tilesIn, type Ground, type SpawnArea } from '../shared/world-map.ts';
+import { contains, sightOf, tilesIn, type Ground, type Rect, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
 import { Herbs } from './herbs.ts';
+import { Altar } from './altar.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
-import { Monsters, chestLoot, lootOf, refillOf, treasureLoot, type Monster } from './monsters.ts';
+import { LEASH, Monsters, beyond, chestLoot, lootOf, magicFind, refillOf, treasureLoot, type Loot, type Monster } from './monsters.ts';
 import { Resources, stateOf, type ResourceRecord } from './resources.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 import { TreasureLand, isFree } from './treasure-land.ts';
@@ -339,6 +341,8 @@ export interface Character extends Sheet {
   stunnedUntil: number;
   /** Whether its player knows what may happen in the Lawless Lands. */
   agreed: boolean;
+  /** What its player last read about the altar, if it is near. */
+  altar: AltarState | null;
   /** Until when it is a criminal. */
   criminalUntil: number;
   murders: number;
@@ -432,6 +436,7 @@ export class Simulation {
   /** Rocks and trees that are empty and things that were smashed, by `placeOf`, and until when. */
   private readonly broken = new Map<string, Point & { until: number }>();
   private readonly monsters: Monsters;
+  private readonly altar: Altar | null;
   /** By the id of the chest, also after that was opened, until the guardians leave. */
   private readonly treasures = new Map<number, Treasure>();
   /** Without the houses. */
@@ -488,6 +493,7 @@ export class Simulation {
       step: (monster, direction, hurried) => this.stepMonster(monster, direction, hurried),
       tellHealth: (monster) => this.tellHealth(monster),
     });
+    this.altar = map.altar && new Altar(map.altar, this.monsters, random);
   }
 
   private get land(): TreasureLand {
@@ -1182,6 +1188,7 @@ export class Simulation {
     character.epoch = 0;
     character.muted = new Set(muted);
     character.agreed = false;
+    character.altar = null;
     this.interrupt(character);
     character.lingerUntil = null;
     if (this.present.has(character.id)) {
@@ -1518,6 +1525,7 @@ export class Simulation {
     this.shutOut();
     this.stirWolves();
     this.buryTreasures();
+    this.watchAltar();
     this.monsters.tick();
     for (const monster of this.monsters.present.values()) this.fight(monster);
     this.sicken();
@@ -1631,6 +1639,49 @@ export class Simulation {
       this.interruptPickers({ x, y }, 'opened');
       const who = this.present.get(digger);
       if (who) this.send(who, { type: 'dug', result: 'gone' });
+    }
+  }
+
+  /** Lets the altar go on, and tells everyone near it how it stands. */
+  private watchAltar(): void {
+    const { altar } = this;
+    if (!altar) return;
+    if (altar.tick(this.now) === 'risen') for (const character of this.present.values()) this.send(character, { type: 'champion', is: 'risen' });
+    const { wave, left } = altar;
+    for (const character of this.present.values()) {
+      const seen = character.altar;
+      const isNear = beyond(altar.area, character.tile) <= ALTAR_SIGHT;
+      if (isNear ? seen?.wave === wave && seen?.left === left : !seen) continue;
+      character.altar = isNear ? { wave, left } : null;
+      this.send(character, { type: 'altar', state: character.altar });
+    }
+  }
+
+  /** The champion fell. Whoever fought at the altar and still lives there gets a share by the damage done, from the first wave on. */
+  private rewardAt(area: Rect, damage: ReadonlyMap<number, number>): void {
+    const fighters = [...damage].flatMap(([id, done]) => {
+      const who = this.present.get(id);
+      return who && who.health > 0 && beyond(area, who.tile) <= LEASH ? [{ who, done }] : [];
+    });
+    for (const character of this.present.values()) this.send(character, { type: 'champion', is: 'fallen', by: fighters.map(({ who }) => who.name) });
+    if (fighters.length === 0) return;
+    const weights = fighters.map(({ done }) => done);
+    const draw = () => {
+      let left = this.random() * weights.reduce((sum, one) => sum + one, 0);
+      return Math.max(0, weights.findIndex((weight) => (left -= weight) < 0));
+    };
+    const [gold, starmetal] = [SPOILS.gold, SPOILS.starmetal].map((total) => shareOut(total, weights)) as [number[], number[]];
+    const finds = fighters.map((): Pick<ItemView, 'kind' | 'properties'>[] => []);
+    for (const { kind, properties } of magicFind('lich', this.random)) finds[draw()]!.push({ kind, properties });
+    finds[draw()]!.push({ kind: 'kingsarmour' });
+    for (const [i, { who }] of fighters.entries()) {
+      const cause: Cause = { who: who.id, reason: 'loot' };
+      if (gold[i]) this.give(who, 'gold', gold[i], {}, cause);
+      if (starmetal[i]) this.give(who, 'ingot', starmetal[i], { material: 'starmetal' }, cause);
+      for (const { kind, properties } of finds[i]!) this.give(who, kind, 1, { properties }, cause);
+      for (const character of this.present.values()) {
+        if (beyond(area, character.tile) <= LEASH) this.send(character, { type: 'spoils', id: who.id, name: who.name, gold: gold[i]!, starmetal: starmetal[i]!, finds: finds[i]! });
+      }
     }
   }
 
@@ -2174,6 +2225,7 @@ export class Simulation {
       of: monster.kind, name: MONSTERS[monster.kind].name, direction: monster.direction,
       owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
     }, { in: 'ground', ...monster.tile }, this.time);
+    if (this.altar?.died(monster, this.now) === 'fallen') this.rewardAt(this.altar.area, this.altar.takeDamage());
     if (monster.place.isGuarded) return;
     for (const { kind, amount, left, material, properties } of lootOf(monster.kind, this.random)) {
       const item = this.items.create(
@@ -3720,7 +3772,7 @@ function atRest() {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
     open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, readied: null, moveAt: 0, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
-    stunnedUntil: -Infinity, agreed: false, criminalUntil: -Infinity, assaults: new Map<Character, Assault>(), suspects: [],
+    stunnedUntil: -Infinity, agreed: false, altar: null, criminalUntil: -Infinity, assaults: new Map<Character, Assault>(), suspects: [],
     healing: null, healer: null, casting: null, manaAt: 0, added: { health: 0, mana: 0 }, title: null, muted: new Set<number>(),
   };
 }

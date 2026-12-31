@@ -222,18 +222,21 @@ export class Monsters {
   guard(kinds: readonly MonsterKind[], { x, y }: Point, digger: Character): Monster[] {
     const rect = { x: x - 2, y: y - 2, width: 5, height: 5 };
     const tiles = largestPart(this.world.map, rect).filter((tile) => tile.x !== x || tile.y !== y);
-    return kinds.flatMap((monster) => {
-      const area = { monster, limit: 1, ...rect };
-      const range = { area, tiles, notice: NOTICE_RANGE, leash: LEASH };
-      const place: SpawnPlace = { area, usual: range, hunting: null, range, refills: [], isGuarded: true };
-      const home = this.freeTile(place);
-      if (!home) return [];
-      const guardian = this.add(place, home);
-      // Or all of them would strike before anyone sees them.
-      guardian.busyUntil = guardian.swingAt = this.world.now + 1_000;
-      this.hunt(guardian, digger);
-      return [guardian];
-    });
+    return kinds.flatMap((monster) => this.raise(monster, rect, digger, null, tiles) ?? []);
+  }
+
+  /** Lets one rise that lives in an area, carries nothing and has nobody to take its place: as close to a tile as there is room, or anywhere. */
+  raise(monster: MonsterKind, { x, y, width, height }: Rect, target: Character | null, near: Point | null = null, tiles?: Point[]): Monster | null {
+    const area = { monster, limit: 1, x, y, width, height };
+    const range = { area, tiles: tiles ?? largestPart(this.world.map, area), notice: NOTICE_RANGE, leash: LEASH };
+    const place: SpawnPlace = { area, usual: range, hunting: null, range, refills: [], isGuarded: true };
+    const home = near ? range.tiles.filter((tile) => !this.taken.has(keyOf(tile))).sort((a, b) => away(a, near) - away(b, near))[0] : this.freeTile(place);
+    if (!home) return null;
+    const risen = this.add(place, home);
+    // Or all of them would strike before anyone sees them.
+    risen.busyUntil = risen.swingAt = this.world.now + 1_000;
+    if (target) this.hunt(risen, target);
+    return risen;
   }
 
   /** Takes one out of the world that is not dead, for good. */

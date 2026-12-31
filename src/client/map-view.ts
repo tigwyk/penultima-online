@@ -10,7 +10,7 @@ import { addRemains, effectOf, hasWrecks, playWreck } from './wrecks.ts';
 /** Tiles along each side of a chunk. */
 const CHUNK = 8;
 /** The art is drawn for tiles twice as large as ours. */
-const ART_SCALE = 0.5;
+export const ART_SCALE = 0.5;
 /** How far art reaches outside its tile: trees and roofs stand well above the ground they are on. */
 const REACH = { side: 96, up: 260, down: 32 };
 /** Chunks stay until they are this much further away, so that pacing up and down does no work. */

@@ -12,6 +12,7 @@
  * The friend rents a spot in the same house and sells there too, the owner gives notice, offers the spot again and collects the rent. The first agreements end one after the other.
  * Menders write repair contracts on cloth and repair swords with them: contracts, cloth, ingots and swords must always add up.
  * Neglected houses collapse one after the other: each stands with its things fixed, or is gone and all of them lie there, also what its vendor had.
+ * Others fight the champion of the altar, who comes with little health: for each of his trophies there must be all the starmetal and gold that he leaves.
  * Pairs hunt treasure: every map that is gone must have given its digger one chest, and every sheet of paper is still one or has become a map.
  * Robbers attack, kill, rob and report each other in the Lawless Lands: whatever they had is still with one of them or in a corpse, and nobody has more murders on the count than were reported.
  * Some fighters hunt deer and hungry wolves. Corpses show when each animal died, so the herds can be worked out from them.
@@ -30,6 +31,7 @@ import { HERD, HERD_REGROW_MS, Resources, type ResourceRecord } from '../server/
 import { createTestDatabase } from '../server/test-database.ts';
 import { character } from '../server/test-people.ts';
 import { createSessions } from '../server/test-sessions.ts';
+import { SPOILS } from '../shared/altar.ts';
 import { recycled, repairCost } from '../shared/crafting.ts';
 import { BANK_ITEMS, ITEM_KINDS, type ItemKind } from '../shared/items.ts';
 import { DAY_MS, DEEDS, FEE, HOUSE_NEEDS, HOUSE_SIZES, Land, NEGLECT_MS, UPKEEP, WEEK_MS, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
@@ -39,7 +41,7 @@ import type { Point } from '../shared/tiles.ts';
 import { contains, tilesIn } from '../shared/world-map.ts';
 import { distance } from '../shared/world.ts';
 import { findTown, newKept, newTally } from './life.ts';
-import { SHEETS, equipCamp, equipRobber, isNearLair, robber, robberSkills, planCamps, planSouth, seekerBody, seekerSkills } from './village.ts';
+import { SHEETS, equipCamp, equipRobber, equipSlayer, isNearLair, robber, robberSkills, planCamps, planSouth, seekerBody, seekerSkills, slayer } from './village.ts';
 import { Players, botName, huntingGrounds, spreadOut } from './run.ts';
 
 const TRADERS = 20;
@@ -61,6 +63,10 @@ const MENDERS = 10;
 const SEEKERS = 20;
 /** After those. */
 const ROBBERS = 12;
+/** After those. */
+const SLAYERS = 8;
+/** Of the champion, so that he falls close to a kill. */
+const HEALTH = 60;
 /** Which no robber has a use for, of each. */
 const LOCKS = 5;
 /** With which every other one begins, so that one more makes it a murderer. */
@@ -138,11 +144,13 @@ const homes = [
   ...Array.from({ length: MENDERS }, () => town.smithy.tile),
   ...camps.flatMap(({ home }) => [home, home]),
   ...Array.from({ length: ROBBERS }, () => south.lair),
+  ...Array.from({ length: SLAYERS }, () => south.altar),
 ];
-/** All but the seekers and robbers. */
+/** All but the seekers, robbers and those at the altar. */
 const SETTLED = ALL + BUILDERS + KEEPERS + MENDERS;
 const FOUND = SETTLED + SEEKERS;
-const PEOPLE = FOUND + ROBBERS;
+const ROBBED = FOUND + ROBBERS;
+const PEOPLE = ROBBED + SLAYERS;
 if (homes.length !== PEOPLE) throw new Error('Too few places without monsters');
 const isGhost = (i: number) => i >= ALL - GHOSTS && i < ALL;
 const isHunter = (i: number) => i >= ALL - GHOSTS - HUNTERS && i < ALL - GHOSTS;
@@ -200,6 +208,7 @@ for (const [i, { x, y }] of homesteads.entries()) {
 for (const [i, camp] of camps.entries()) equipCamp(add, camp, SETTLED + 2 * i + 1, SETTLED + 2 * i + 2, MAPS);
 const locks = Array.from({ length: ROBBERS * LOCKS }, (_, i) => add('practicelock', 1, { owner: FOUND + 1 + i % ROBBERS }));
 for (let i = 0; i < ROBBERS; i++) equipRobber(add, i, FOUND + 1 + i);
+for (let i = ROBBED; i < PEOPLE; i++) equipSlayer(add, i + 1);
 const treasureMaps = items.filter(({ kind }) => kind === 'fadedmap' || kind === 'ancientmap');
 for (let i = SETTLED - MENDERS; i < SETTLED; i++) {
   add('cloth', CLOTH, { owner: i + 1 });
@@ -238,13 +247,14 @@ let fees = 0;
 let fallen = 0;
 let [opened, read] = [0, 0];
 let [murders, murderers] = [0, 0];
+let champions = 0;
 try {
   const seeding = await ShardDatabase.open(database.url);
   await createSessions(database.url, homes.map((_, i) => botName(i)));
   await seeding.save({
     time: 0, items, removedItems: [], resources: herds, gold: [{ time: 0, who: null, reason: 'start', amount: 50_000 + 500 * (BOTS - TRADERS) + 100 * FIGHTERS + PURSE * KEEPERS + TILL * RUINS + LEASED * KEEPERS / 2 }],
     houses: [...ruins.map((site, i) => ({ ...site, id: KEEPERS / 2 + 1 + i, name: 'Ruin', builder: 'Nobody', account: null, open: true, paid: (i + 1) * FALL_EVERY_MS - NEGLECT_MS, vendors: [vendorAt(KEEPERS / 2 + i, site.x + 2, site.y + 3, WEEK_MS)] })), ...homesteads.map((site, i) => ({ ...site, id: i + 1, paid: PAID, name: 'Home', builder: botName(ALL + BUILDERS + 2 * i), account: ALL + BUILDERS + 2 * i + 1, open: true, spots: 1, rent: RENT, friends: [ALL + BUILDERS + 2 * i + 2], vendors: [vendorAt(i, site.x + 3, site.y + 3, feePaid(i)), leaseAt(i, site, ALL + BUILDERS + 2 * i + 2)] }))],
-    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)), ...(i >= FOUND && { health: 10 + i % 4 * 10, ...(i % 2 && { murders: PAST, fades: FADE_MS }), skills: { ...character(i + 1, '').skills, ...robberSkills } }), ...(i >= SETTLED && i < FOUND && { ...seekerBody, skills: { ...character(i + 1, '').skills, ...seekerSkills } }), ...(i >= SETTLED - MENDERS && i < SETTLED && { skills: { ...character(i + 1, '').skills, blacksmithing: 700 } }) })),
+    characters: homes.map((home, i) => ({ ...character(i + 1, botName(i)), account: i + 1, ...home, ...(i >= BOTS && i < ALL && fighter(i)), ...(i >= FOUND && i < ROBBED && { health: 10 + i % 4 * 10, ...(i % 2 && { murders: PAST, fades: FADE_MS }), skills: { ...character(i + 1, '').skills, ...robberSkills } }), ...((i >= ROBBED || i >= SETTLED && i < FOUND) && { ...seekerBody, skills: { ...character(i + 1, '').skills, ...seekerSkills } }), ...(i >= SETTLED - MENDERS && i < SETTLED && { skills: { ...character(i + 1, '').skills, blacksmithing: 700 } }) })),
   });
   await seeding.close();
   await look.connect();
@@ -266,7 +276,7 @@ try {
   const died = new Set<number>();
 
   for (let kill = 1; kill <= kills; kill++) {
-    const child = fork(fileURLToPath(new URL('./restart-shard.ts', import.meta.url)), [database.url, String(SNAPSHOT_MS), '0']);
+    const child = fork(fileURLToPath(new URL('./restart-shard.ts', import.meta.url)), [database.url, String(SNAPSHOT_MS), '0', String(HEALTH)]);
     const [port] = await once(child, 'message') as [number];
     const players = new Players();
     try {
@@ -274,7 +284,7 @@ try {
         restless: false, arrive: false,
         work: (i) => ({
           town, tally,
-          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= FOUND ? robber(i) : i >= SETTLED ? (i - SETTLED) % 2 ? { seeker: 'opens' as const } : { seeker: 'digs' as const, role: 'warrior' as const, favourite: 'sword' as const } : i >= SETTLED - MENDERS ? { mender: true } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= ROBBED ? slayer : i >= FOUND ? robber(i) : i >= SETTLED ? (i - SETTLED) % 2 ? { seeker: 'opens' as const } : { seeker: 'digs' as const, role: 'warrior' as const, favourite: 'sword' as const } : i >= SETTLED - MENDERS ? { mender: true } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
         }),
       });
       // Long enough, now and then, to get far on the way to the healer.
@@ -353,6 +363,10 @@ try {
     check('locks of the robbers', law!.locks, locks.length);
     if (law!.murders > tally.reported + PAST * ROBBERS / 2) problems.push(`Kill ${kill}: ${law!.murders} murders, although only ${tally.reported} were reported and ${PAST * ROBBERS / 2} known before`);
     [murders, murderers] = [law!.murders, law!.murderers];
+    const [spoils] = await query<{ trophies: number; starmetal: number; gold: number }>(`SELECT count(*) FILTER (WHERE kind = 'kingsarmour')::int AS trophies, coalesce(sum(amount) FILTER (WHERE kind = 'ingot' AND material = 'starmetal'), 0)::int AS starmetal,
+      (SELECT coalesce(sum(amount), 0) FROM gold_log WHERE reason = 'loot' AND who > ${ROBBED})::int AS gold FROM items`);
+    champions = spoils!.trophies;
+    check('what champions left', spoils, { trophies: champions, starmetal: SPOILS.starmetal * champions, gold: SPOILS.gold * champions });
     const [equipped] = await query<{ count: number }>('SELECT count(*)::int AS count FROM items i JOIN characters c ON c.id = i.owner WHERE c.health = 0 AND NOT i.banked');
     const [boxes] = await query<{ most: number; all: number }>(`
       WITH RECURSIVE box AS (SELECT id, owner FROM items WHERE banked UNION ALL SELECT i.id, box.owner FROM items i JOIN box ON i.bag = box.id)
@@ -464,6 +478,8 @@ try {
   if (kills > 5 && (opened < 5 || read < 5)) problems.push('Too little treasure was found');
   console.log(`Murders on the count: ${murders}, and murderers: ${murderers}; corpses robbed: ${tally.robbed}`);
   if (kills > 5 && (murders < PAST * ROBBERS / 2 + 5 || murderers === 0 || tally.robbed < 5)) problems.push('Too little happened in the Lawless Lands');
+  console.log(`Champions that fell: ${champions}`);
+  if (kills > 5 && champions < kills / 4) problems.push('Too few champions fell');
   console.log(`Swords repaired by contract: ${mended}`);
   if (kills > 5 && mended < 50) problems.push('Too little was repaired by contract');
   console.log(`Most things in a crate: ${fullest}`);

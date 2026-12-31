@@ -220,7 +220,10 @@
         color: var(--cream); font: 15px/1.4 system-ui, sans-serif;
       }
       .lawless { margin: 0 0 3px; color: #ff8a7a; font-weight: 700; line-height: 21px; text-align: center; }
+      .altar { margin: 0 0 3px; color: #ffd08a; line-height: 21px; text-align: center; }
       body:has(.lawless:not([hidden])) { --lawless: 24px; }
+      body:has(.altar:not([hidden])) { --lawless: 24px; }
+      body:has(.lawless:not([hidden])):has(.altar:not([hidden])) { --lawless: 48px; }
       .health { bottom: 12px; width: 200px; pointer-events: none; }
       .ghost { bottom: calc(64px + var(--lawless, 0px)); width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
       @media (max-width: 1400px) {
@@ -534,6 +537,8 @@
         <dt>What for</dt><dd>Starmetal, the best metal of all, lies only in the rocks there. It takes 95 Mining and Blacksmithing</dd>
         <dt>Become a criminal</dt><dd>By attacking an innocent there, or taking from the corpse of one. For 2 minutes your name is grey, anyone may attack you without a crime, and you can neither go north nor enter a house. To strike back at whoever attacked you is no crime</dd>
         <dt>Become a murderer</dt><dd>If innocents you wounded die within a minute, they can report you. After 5 reports your name is red, the guards kill you if you come into town, and the healer turns you away. One report is forgotten for every 8 hours you play</dd>
+        <dt>Fight at the altar</dt><dd>In the Withered Wood, in the south-west, the dead rise at an altar in four waves. A brazier is lit for each that is beaten, and near it you read how many are left. Then the Withered King comes, whom nobody should face alone. Go with four or more, bring bandages, and step back when you are badly hurt</dd>
+        <dt>Get your share</dt><dd>When the king falls, whoever fought there, still lives and has not left shares 1,200 gold and 36 ingots of starmetal by the damage each did, from the first wave on. One magic item and his armour go to someone by lot. After ten minutes without a kill it all begins again, and once the king has fallen the altar rests for one or two hours, its flames blue</dd>
         <dt>Return to life there</dt><dd>Click the hermit at Old Varrow, just beyond the bridge. He serves everyone</dd>
       </dl>
       <h3>Magic</h3>

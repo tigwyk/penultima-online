@@ -4,6 +4,7 @@ import { CONTRACT, isCraftable, makesOf, recipeOf, recycled } from '../shared/cr
 import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place, type Worn } from '../shared/items.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
+import { WAVES, braziersOf, type AltarState } from '../shared/altar.ts';
 import { CRIME_MS, MURDERS, isLawless, type Crime } from '../shared/lawless.ts';
 import { propertyLines } from '../shared/properties.ts';
 import { rankOf } from '../shared/materials.ts';
@@ -23,7 +24,7 @@ import { dateOf } from './house-windows.ts';
 import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, VENDOR_ITEMS, distanceToHouse, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site, type Vendor } from '../shared/houses.ts';
 import { sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
-import { Mist, createAtmosphere, loadFlames } from './atmosphere.ts';
+import { Mist, addFire, createAtmosphere, loadFlames } from './atmosphere.ts';
 import { Bursts } from './bursts.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
@@ -34,7 +35,7 @@ import { Inventory, type Person, type Resident } from './inventory.ts';
 import { ART_SIZE, drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
 import { Magic, loadSpells } from './magic.ts';
-import { MapView } from './map-view.ts';
+import { ART_SCALE, MapView } from './map-view.ts';
 import { createWrecks, loadWrecks } from './wrecks.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
 import { Follower, Walker, type Step } from './walker.ts';
@@ -65,7 +66,9 @@ const ANIMALS: Partial<Record<Look, Figure>> = {
 };
 /** In the pictures of the skeleton alchemist. */
 const LICH: Figure = { ...PERSON, up: 64, side: 19, scale: 1.35, tint: 0x66ccff };
-const figureOf = (look: Look): Figure => ANIMALS[look] ?? (look === 'lich' ? LICH : PERSON);
+/** In those of the skeleton knight. */
+const KING: Figure = { ...PERSON, up: 72, side: 22, scale: 1.55, tint: 0xffa070 };
+const figureOf = (look: Look): Figure => ANIMALS[look] ?? (look === 'lich' ? LICH : look === 'king' ? KING : PERSON);
 /** The files of each figure; for players, the sheets of every piece. What one lacks, it shows as walking or striking. One without a death tips over and stays lying. */
 const SHEETS = {
   player: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', shoot: 'Attack3', die: 'Die' },
@@ -73,6 +76,7 @@ const SHEETS = {
   alchemist: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   knight: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   lich: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
+  king: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   chicken: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   sheep: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   cow: { idle: 'Idle', walk: 'Walk', run: 'Run', die: 'Die' },
@@ -110,6 +114,8 @@ const ARROW_CUT = { x: 256, y: 3, width: 60, height: 14 };
 const FAR = WEAPONS.bow!.range;
 /** The first blow after this long is told in words, also for those who do not see the numbers. */
 const CALM_MS = 10_000;
+/** The flames at the altar while it rests. */
+const RESTING = 0x6aa8ff;
 /** The server may still send whoever steps over the border back. */
 const CROSS_MS = 700;
 /** Whoever runs against the border as a criminal is told no more often than this. */
@@ -381,6 +387,8 @@ export class WorldScene extends Phaser.Scene {
   /** Whether the player has said that it means to become a criminal. */
   private confirmedCrime = false;
   private borderQuestion: ItemWindow | null = null;
+  /** What burns in the braziers of the altar. */
+  private altarFires: Phaser.GameObjects.Image[] = [];
   private crimeQuestion: ItemWindow | null = null;
   private murderQuestion: ItemWindow | null = null;
   /** As last told, to show them again when poison begins or ends. */
@@ -576,6 +584,22 @@ export class WorldScene extends Phaser.Scene {
         this.chat.notice(crime === 'murderer' ? 'You are a murderer. Anyone may attack you in the Lawless Lands, and the guards kill you if you come into town.'
           : crime ? `You are a criminal for ${CRIME_MS / 60_000} minutes. Anyone may attack you, and you cannot go north or enter a house.`
             : 'You are innocent again.');
+        break;
+      }
+      case 'altar':
+        this.showAltar(message.state);
+        break;
+      case 'champion':
+        this.chat.notice(message.is === 'risen' ? 'The Withered King has risen at the altar in the Withered Wood!'
+          : `The Withered King has fallen${message.by.length > 0 ? ` to ${message.by.join(' and ')}` : ''}.`);
+        break;
+      case 'spoils': {
+        const { id, name, gold, starmetal, finds } = message;
+        const got = [
+          ...(gold ? [countLabel({ kind: 'gold', amount: gold })] : []), ...(starmetal ? [countLabel({ kind: 'ingot', material: 'starmetal', amount: starmetal })] : []),
+          ...finds.map((find) => `${itemLabel({ ...find, amount: 1 })}${find.properties ? ` (${propertyLines(find.properties).join(', ')})` : ''}`),
+        ];
+        this.chat.notice(`${id === this.id ? 'You get' : `${name} gets`} ${got.join(', ') || 'nothing'}.`);
         break;
       }
       case 'border':
@@ -900,7 +924,7 @@ export class WorldScene extends Phaser.Scene {
     for (const [look, sheets] of Object.entries(SHEETS)) {
       if (look === 'player') continue;
       for (const [sheet, file] of Object.entries(sheets)) {
-        this.load.spritesheet(`${look}-${sheet}`, `placeholder/${look === 'lich' ? 'alchemist' : look}/${file}.png`, {
+        this.load.spritesheet(`${look}-${sheet}`, `placeholder/${look === 'lich' ? 'alchemist' : look === 'king' ? 'knight' : look}/${file}.png`, {
           frameWidth: figureOf(look as Look).frame, frameHeight: figureOf(look as Look).frame,
         });
       }
@@ -1165,6 +1189,18 @@ export class WorldScene extends Phaser.Scene {
       [`Attack ${name}`, () => { this.confirmedCrime = true; act(); }],
       ['No', () => {}],
     ], 1);
+  }
+
+  /** Lights a brazier for every wave that is beaten, all of them blue while the altar rests, and writes how it stands. */
+  private showAltar(state: AltarState | null): void {
+    for (const image of this.altarFires) image.destroy();
+    this.altarFires = [];
+    const altar = this.map.map.altar;
+    if (!state || !altar) return this.bars.setAltar(null);
+    const { wave, left } = state;
+    this.bars.setAltar(wave === 0 ? 'The altar rests' : wave > WAVES.length ? left > 0 ? 'The altar: the Withered King' : 'The altar: something stirs' : `The altar: wave ${wave} of ${WAVES.length}, ${left} left`);
+    const lit = wave === 0 ? WAVES.length : wave - 1;
+    this.altarFires = braziersOf(altar).slice(0, lit).flatMap((tile) => addFire(this, 'brazier', tileToScreen(tile), ART_SCALE, wave === 0 ? RESTING : undefined));
   }
 
   private askAtBorder(): void {

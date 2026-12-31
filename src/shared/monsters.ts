@@ -54,6 +54,10 @@ export const MONSTERS = {
     name: 'the lich', health: 300, skill: 1_000, tactics: 0, strength: 0, dexterity: 0, least: 34, most: 42, armour: 0.25, undead: true,
     nature: 'hunts', immune: true, steadfast: true, range: 8, refillMs: 30 * 60_000, strideMs: WALK_MS,
   },
+  king: {
+    name: 'the Withered King', health: 1_500, skill: 1_000, tactics: 0, strength: 0, dexterity: 50, least: 10, most: 18, armour: 0.25, undead: true,
+    nature: 'hunts', immune: true, steadfast: true, strideMs: 300,
+  },
   chicken: { name: 'a chicken', health: 5, skill: 0, dexterity: 30, strideMs: 300, ...HARMLESS },
   sheep: { name: 'a sheep', health: 20, skill: 0, dexterity: 20, strideMs: 300, ...HARMLESS },
   cow: { name: 'a cow', health: 40, skill: 0, dexterity: 20, strideMs: 300, ...HARMLESS },

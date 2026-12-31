@@ -165,5 +165,5 @@ test('how furniture stands is kept over a restart, and only whole messages are t
   expect(parseClientMessage('{"type":"turn","id":3,"extra":1}')).toEqual({ type: 'turn', id: 3 });
   for (const bad of ['{"type":"turn"}', '{"type":"turn","id":0}', '{"type":"turn","id":1.5}']) expect(parseClientMessage(bad)).toBeNull();
   // The last is dug up, and nobody can move it.
-  expect(Object.entries(ITEM_KINDS).filter(([, kind]) => 'furniture' in kind).map(([kind]) => kind)).toEqual(['crate', 'chair', 'table', 'chest', 'treasurechest']);
+  expect(Object.entries(ITEM_KINDS).filter(([, kind]) => 'furniture' in kind).map(([kind]) => kind)).toEqual(['crate', 'chair', 'table', 'chest', 'kingsarmour', 'treasurechest']);
 });

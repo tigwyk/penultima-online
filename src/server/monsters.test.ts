@@ -280,7 +280,7 @@ test('on the real map a struck animal gets away from someone who walks, and goes
     for (let i = 0; i < TRIES; i++) {
       const area = { ...areas[i % areas.length]!, limit: 1 };
       const open = tilesIn(area).filter(({ x, y }) => fromTown[y * map.size + x]! >= 0);
-      const here = Object.create(map, { spawnAreas: { value: [area] } }) as typeof map;
+      const here = Object.create(map, { spawnAreas: { value: [area] }, altar: { value: null } }) as typeof map;
       const start = open[Math.floor(Math.random() * open.length)]!;
       const sim = new Simulation({ random: Math.random, map: here, items: [], characters: [{ ...character(ANN, 'Ann'), ...start }] });
       sim.join('Ann');

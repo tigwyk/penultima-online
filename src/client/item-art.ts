@@ -24,6 +24,7 @@ const COLOURS: Record<Material, Record<string, string>> = {
   yew: { B: '#c0603a', b: '#8c3a22', n: '#5a2012', t: '#f0b080', T: '#d98050' },
   thick: { B: '#6e5a4c', b: '#4c3a30', n: '#2e221c', t: '#94806e', T: '#83705f' },
   steelstone: { G: '#86a8dc', g: '#4a68a4', d: '#283a66', r: '#a9c6f2' },
+  starmetal: { G: '#c9a4f4', g: '#8a5cc8', d: '#43286e', r: '#ffe9a8' },
 };
 /** Not of the material, though the letter is the same: the cushion and the grips. */
 const NOT_RUST: ItemKind[] = ['sewingkit', 'tinkertools', 'katana'];

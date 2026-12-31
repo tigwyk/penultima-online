@@ -3,6 +3,7 @@ import { RECIPES, choicesFor, isCraftable, meeting, needsOf, recycled, repairCos
 import { DIG_MS as UNEARTH_MS, DRAW_MS, isTreasureMap } from '../shared/charts.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { ACCESS, BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
+import { isLawless } from '../shared/lawless.ts';
 import { MATERIALS, rankOf, type Material } from '../shared/materials.ts';
 import { kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
 import { CHEST_PICK_MS } from '../shared/locks.ts';
@@ -56,7 +57,8 @@ export type Tally = Record<
   | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned'
   | 'locksPicked' | 'lockpicksBroken'
   | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
-  | 'struckInSet' | 'magicWorn', number
+  | 'struckInSet' | 'magicWorn'
+  | 'peopleStruck' | 'peopleKilled' | 'crimes' | 'reported' | 'robbed' | 'starmetalDug' | 'broughtBackByHermit', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; moves: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
 
 export function newTally(): Tally {
@@ -68,6 +70,7 @@ export function newTally(): Tally {
     locksPicked: 0, lockpicksBroken: 0,
     mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
     struckInSet: 0, magicWorn: 0,
+    peopleStruck: 0, peopleKilled: 0, crimes: 0, reported: 0, robbed: 0, starmetalDug: 0, broughtBackByHermit: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), moves: Object.fromEntries(Object.keys(MOVES).map((move) => [move, 0])), refused: {}, tradesEnded: {},
   };
 }
@@ -92,6 +95,10 @@ export interface Work {
   mender?: boolean;
   /** At a camp close to treasure: one reads maps, digs and fights the guardians, and the other draws maps and opens what was dug up. */
   seeker?: 'digs' | 'opens';
+  /** It lives in the Lawless Lands, never leaves, and attacks and robs whoever comes close to its home. */
+  robber?: boolean;
+  /** It works on rocks only. */
+  miner?: boolean;
   /** With a house that will collapse, it waits for that and then takes what it can from there. */
   looter?: { site: Site; taken: number };
   /** Whether it also writes to others alone, mutes and reports them, and may be kicked. */
@@ -151,6 +158,7 @@ export interface Town {
   shop: Place;
   bank: Place;
   healer: Place;
+  hermit: Place;
 }
 
 export function findTown(map: WorldMap): Town {
@@ -168,6 +176,7 @@ export function findTown(map: WorldMap): Town {
     shop: placeAt(map, open.find((tile) => canReach(map, tile, map.shopkeeper!, SHOP_REACH))!),
     bank: placeAt(map, open.find((tile) => canReach(map, tile, map.banker!, SHOP_REACH))!),
     healer: placeAt(map, open.find((tile) => canReach(map, tile, map.healer!, SHOP_REACH))!),
+    hermit: placeAt(map, open.find((tile) => canReach(map, tile, map.hermit!, SHOP_REACH))!),
   };
 }
 
@@ -197,7 +206,7 @@ export class Life {
   private readonly foes = new Map<number, Point & { monster?: MonsterKind }>();
   private target: number | null = null;
   private lastTarget = 0;
-  /** The monster that struck it last, and for how long it minds. */
+  /** Whoever struck it last, and for how long it minds. */
   private striker = 0;
   private angry = 0;
   /** Corpses it has looked into. */
@@ -238,6 +247,14 @@ export class Life {
   private readonly keeper: Work['keeper'];
   private readonly looter: Work['looter'];
   private readonly mender: boolean;
+  private readonly robber: boolean;
+  private readonly miner: boolean;
+  /** Everyone in view who is dead. */
+  private readonly ghosts = new Set<number>();
+  /** Everyone in view except monsters. */
+  private people: ReadonlyMap<number, Point> = new Map();
+  /** Whether it was in the Lawless Lands when it last looked. */
+  private inSouth = false;
   private readonly seeker: Work['seeker'];
   /** Where its maps lead, by their ids, as far as it has looked at them. */
   private readonly crosses = new Map<number, Point>();
@@ -254,7 +271,7 @@ export class Life {
   readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, site, keeper, looter, seeker, mender = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, site, keeper, looter, seeker, mender = false, robber = false, miner = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -268,6 +285,8 @@ export class Life {
     this.keeper = keeper;
     this.looter = looter;
     this.mender = mender;
+    this.robber = robber;
+    this.miner = miner;
     this.seeker = seeker;
     this.slower = slower;
     this.at = start;
@@ -310,6 +329,8 @@ export class Life {
     this.thirst -= delta;
     if (this.wait > 0) return;
     this.chase = null;
+    this.people = neighbours;
+    this.inSouth = isLawless(this.map, tile);
     if (this.health === 0) this.seekLife(tile);
     else if (this.site) {
       this.pause(20 * this.slower, 400 * this.slower);
@@ -333,7 +354,8 @@ export class Life {
       if (this.partner.asks && neighbours.has(this.partnerId)) this.send({ type: 'trade', id: this.partnerId });
     } else if (this.remains) this.recover(tile, this.remains);
     else if (this.seeker) this.seek(tile);
-    else if (this.dress() || this.drink() || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : Math.max(this.still, 500);
+    else if (this.robber && distance(tile, this.home.tile) > 2 * HUNT_RANGE) this.goal = this.home;
+    else if (this.dress() || this.drink() || (this.robber && this.loot(tile)) || this.fight(tile) || this.loot(tile) || this.fetch(tile) || this.heal(tile, neighbours)) this.still = this.chase ? 0 : Math.max(this.still, 500);
     else if (Math.random() < 0.2 && this.askSomeone(tile, neighbours)) this.pause(500, 1_000);
     else if (this.at === 'home') this.liveAtHome(tile);
     else if (this.at === 'smithy') {
@@ -366,6 +388,7 @@ export class Life {
         this.healing = this.poisoned = false;
         this.remains = this.chase = this.target = null;
         this.foes.clear();
+        this.ghosts.clear();
         break;
       case 'houses':
         this.house = message.houses.find(({ yours }) => yours)?.id ?? this.house;
@@ -409,6 +432,7 @@ export class Life {
           if (wornSet(this.worn)) tally.struckInSet++;
           if (message.move) tally.moves[message.move]!++;
         }
+        if (message.id === this.id && message.target > 0) tally.peopleStruck++;
         if (message.target !== this.id) break;
         if (message.blocked) tally.blocked++;
         this.striker = message.id;
@@ -428,12 +452,23 @@ export class Life {
         if (message.are === 'hungry') tally.toldOfHungryWolves++;
         break;
       case 'ghost':
+        if (message.ghost) this.ghosts.add(message.id);
+        else this.ghosts.delete(message.id);
+        if (message.ghost && message.id === this.lastTarget) tally.peopleKilled++;
         if (message.id !== this.id) break;
         tally[message.ghost ? 'died' : 'returned']++;
+        if (!message.ghost && this.inSouth) tally.broughtBackByHermit++;
         if (message.ghost) this.poisoned = false;
         this.everReturned ||= !message.ghost;
         this.urgent = true;
         this.wait = this.still = 0;
+        break;
+      case 'crime':
+        if (message.id === this.id && message.crime === 'criminal') tally.crimes++;
+        break;
+      case 'murdered':
+        for (const { id } of message.by) this.send({ type: 'accuse', id, yes: true });
+        tally.reported += message.by.length;
         break;
       case 'remains':
         if (this.remains && !message.at && message.left === 0 && this.triesLeft < 5) tally.recovered++;
@@ -490,7 +525,11 @@ export class Life {
         break;
       case 'opened':
         if (message.id < 0) this.watched.add(-message.id);
-        else if (message.id !== BANK_BOX && this.items.get(message.id)?.corpse?.of !== 'person') tally.looted++;
+        else if (message.id !== BANK_BOX) {
+          const corpse = this.items.get(message.id)?.corpse;
+          if (corpse?.of !== 'person') tally.looted++;
+          else if (corpse.owner !== this.id && message.items.length > 0) tally.robbed++;
+        }
         for (const item of message.id === BANK_BOX || this.keeper || this.looter ? message.items : []) this.items.set(item.id, item);
         break;
       case 'closed':
@@ -504,6 +543,8 @@ export class Life {
         break;
       case 'enter':
         if (message.monster) this.foes.set(message.id, message);
+        if (message.ghost) this.ghosts.add(message.id);
+        else this.ghosts.delete(message.id);
         if (message.name === this.partner?.name) this.partnerId = message.id;
         break;
       case 'items':
@@ -511,6 +552,7 @@ export class Life {
           if (item.kind === 'treasurechest') this.wait = Math.min(this.wait, 200);
           if (this.looter && item.place.in === 'pack' && !['pack', 'worn'].includes(this.items.get(item.id)?.place.in ?? 'pack')) this.looter.taken++;
           if (this.keeper) this.count(this.keeper, this.items.get(item.id), item);
+          if (this.digging && item.place.in === 'pack' && item.kind === 'ore' && item.material === 'starmetal') tally.starmetalDug++;
           if (this.digging && item.place.in === 'pack' && (item.kind === 'ore' || item.kind === 'log')) tally[item.material ? 'foundBetter' : 'gathered']++;
           if (item.place.in === 'worn' && pieceOf(item.kind) && this.items.get(item.id)?.place.in === 'pack') tally.dressed++;
           if (item.place.in === 'worn' && item.properties && this.items.get(item.id)?.place.in === 'pack') tally.magicWorn++;
@@ -731,10 +773,14 @@ export class Life {
     return this.pack.filter(({ kind, material }) => !(brews && BREWING.some(([one]) => one === kind)) && kind !== 'lockpick' && kind !== 'practicelock' && !(material && !isCraftable(kind)) && (!(TOOLS as readonly ItemKind[]).includes(kind) || kept.size === kept.add(kind).size));
   }
 
+  private isByHelper(tile: Point): boolean {
+    return [this.map.healer!, this.map.hermit!].some((one) => canReach(this.map, tile, one, SHOP_REACH));
+  }
+
   private seekLife(tile: Point): void {
     this.wait = 500;
-    if (canReach(this.map, tile, this.map.healer!, SHOP_REACH)) this.send({ type: 'healer' });
-    else this.goal = this.town.healer;
+    if (this.isByHelper(tile)) this.send({ type: 'healer' });
+    else this.goal = this.inSouth ? this.town.hermit : this.town.healer;
     this.at = 'home';
   }
 
@@ -742,7 +788,7 @@ export class Life {
   private recover(tile: Point, remains: Point): void {
     this.at = 'home';
     this.wait = this.still = 500;
-    if (this.health < this.maximum * 0.6 && canReach(this.map, tile, this.map.healer!, SHOP_REACH)) return;
+    if (this.health < this.maximum * 0.6 && this.isByHelper(tile)) return;
     const corpse = [...this.items.values()].find(({ corpse: who, place }) => who?.of === 'person' && who.owner === this.id
       && place.in === 'ground' && place.x === remains.x && place.y === remains.y);
     if (corpse && canReach(this.map, tile, remains)) {
@@ -820,12 +866,14 @@ export class Life {
 
   private fight(tile: Point): boolean {
     const hunts = this.role !== 'worker' && this.at === 'home';
-    const near = ([id, at]: [number, Point]) => (id === this.striker && this.angry > 0)
-      || (hunts && distance(tile, at) <= HUNT_RANGE && hasLine(this.sight, tile, at));
-    const [foe] = [...this.foes].filter(near).sort((a, b) => distance(tile, a[1]) - distance(tile, b[1]));
+    // A robber follows nobody far, or it would come to the border, which no criminal crosses.
+    const near = ([id, at]: [number, Point]) => (id === this.striker && this.angry > 0 && !this.robber)
+      || (hunts && distance(tile, at) <= HUNT_RANGE && this.isInReach(at) && hasLine(this.sight, tile, at));
+    const people = [...this.people].filter(([id, at]) => (this.robber || id === this.striker) && !this.ghosts.has(id) && isLawless(this.map, at) && this.inSouth && (this.robber || this.angry > 0));
+    const [foe] = [...this.foes, ...people].filter(near).sort((a, b) => distance(tile, a[1]) - distance(tile, b[1]));
     if (!foe) return false;
     const [id, at] = foe;
-    const { monster } = this.foes.get(id)!;
+    const monster = this.foes.get(id)?.monster;
     const spell = pick((['lightning', 'fireball', 'chill', 'firedart', 'poison'] as const).filter((one) => this.canCast(one) && !(one === 'poison' && monster && kindOfMonster(monster).immune)));
     if (spell && distance(tile, at) <= SPELL_RANGE && hasLine(this.sight, tile, at)) return this.cast(spell, id);
     if (this.target !== id) this.send({ type: 'attack', id });
@@ -840,11 +888,16 @@ export class Life {
     return true;
   }
 
+  /** Whether it goes there for something. */
+  private isInReach(at: Point): boolean {
+    return !this.robber || distance(at, this.home.tile) <= 1.5 * HUNT_RANGE;
+  }
+
   private loot(tile: Point): boolean {
     if (this.role === 'worker') return false;
     for (const { id, corpse, place } of this.items.values()) {
-      if (!corpse || corpse.of === 'person' || corpse.owner !== this.id || place.in !== 'ground') continue;
-      if (this.searched.has(id) || distance(tile, place) > HUNT_RANGE) continue;
+      if (!corpse || place.in !== 'ground' || (corpse.of === 'person' ? !this.robber || corpse.owner === this.id : corpse.owner !== this.id) || !this.isInReach(place)) continue;
+      if (this.searched.has(id) || distance(tile, place) > HUNT_RANGE || (this.robber && !hasLine(this.sight, tile, place))) continue;
       if (canReach(this.map, tile, place)) {
         this.searched.add(id);
         this.send({ type: 'open', id });
@@ -895,7 +948,7 @@ export class Life {
     this.pause(500, 2_500);
     const heavy = this.load.weight > this.load.limit / 2;
     if (this.role !== 'worker') {
-      if (this.untilTown <= 0 || heavy) this.travel('shop', this.town.shop);
+      if (!this.robber && (this.untilTown <= 0 || heavy)) this.travel('shop', this.town.shop);
       else if (Math.random() < 0.3) this.take(tile);
       return;
     }
@@ -1014,7 +1067,7 @@ export class Life {
     const pickaxe = this.pack.find(({ kind }) => kind === 'pickaxe');
     if (chest) return;
     // Mostly it digs first where it can, and does not look through all its maps again after every restart.
-    if (unseen && (!cross || Math.random() < 0.1)) {
+    if (unseen && (!cross || Math.random() < 0.05)) {
       this.send({ type: 'look', id: unseen.id });
       this.wait = unseen.chart ? 1_000 : 5 * DRAW_MS;
     } else if (cross && !canReach(this.map, tile, cross)) this.chase = cross;
@@ -1117,7 +1170,7 @@ export class Life {
     const near = (range: number, { x, y }: Point) => Array.from({ length: (2 * range + 1) ** 2 }, (_, i) => ({
       x: x - range + (i % (2 * range + 1)), y: y - range + Math.floor(i / (2 * range + 1)),
     })).filter((tile) => tile.x >= 0 && tile.y >= 0 && tile.x < map.size && tile.y < map.size);
-    const kinds: (Workplace | null)[] = emptied ? [map.workplaceAt(emptied)] : ['rock', 'tree'];
+    const kinds: (Workplace | null)[] = emptied ? [map.workplaceAt(emptied)] : this.miner ? ['rock'] : ['rock', 'tree'];
     const targets = near(DIG_RANGE, home.tile).filter((tile) => kinds.includes(map.workplaceAt(tile)) && !this.empty.has(this.keyOf(tile)));
     if (emptied) targets.sort((a, b) => distance(a, emptied) - distance(b, emptied));
     const first = emptied ? 0 : [...name].reduce((n, letter) => n * 31 + letter.charCodeAt(0), 7) % targets.length;

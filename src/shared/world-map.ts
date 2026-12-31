@@ -58,7 +58,7 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `monsters`, `herbs`, `hunting-ground`, `region`, `lock`, on a chest, `stairs`, which lead to those of the same name, or `town`, where nothing breaks. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `hermit`, `guard`, `monsters`, `herbs`, `hunting-ground`, `region`, `lock`, on a chest, `stairs`, which lead to those of the same name, `border`, where the Lawless Lands begin, or `town`, where nothing breaks. */
   kind: string;
   /** How many live or grow there. Only for `monsters` and `herbs`, whose name is what does. */
   limit?: number;
@@ -87,6 +87,13 @@ export interface Ground extends Terrain {
   readonly healer: Point | null;
   readonly banker: Point | null;
   readonly forester: Point | null;
+  /** Brings back ghosts in the Lawless Lands. */
+  readonly hermit: Point | null;
+  readonly guards: readonly Point[];
+  /** Where guards let no murderer be. */
+  readonly town: Rect | null;
+  /** The first tiles of the Lawless Lands, across the only way there. */
+  readonly border: Rect | null;
   readonly spawnAreas: readonly SpawnArea[];
   readonly herbAreas: readonly HerbArea[];
   /** Those of the map itself. */
@@ -127,6 +134,10 @@ export class WorldMap implements Ground {
   readonly healer: Point | null;
   readonly banker: Point | null;
   readonly forester: Point | null;
+  readonly hermit: Point | null;
+  readonly guards: readonly Point[];
+  readonly town: Rect | null;
+  readonly border: Rect | null;
   readonly spawnAreas: readonly SpawnArea[];
   readonly herbAreas: readonly HerbArea[];
   readonly buildings: readonly Area[];
@@ -210,7 +221,11 @@ export class WorldMap implements Ground {
     this.healer = areas.find((area) => area.kind === 'healer') ?? null;
     this.banker = areas.find((area) => area.kind === 'banker') ?? null;
     this.forester = areas.find((area) => area.kind === 'forester') ?? null;
-    for (const who of ['shopkeeper', 'healer', 'banker', 'forester'] as const) {
+    this.hermit = areas.find((area) => area.kind === 'hermit') ?? null;
+    this.guards = areas.filter((area) => area.kind === 'guard');
+    this.town = areas.find((area) => area.kind === 'town') ?? null;
+    this.border = areas.find((area) => area.kind === 'border') ?? null;
+    for (const who of ['shopkeeper', 'healer', 'banker', 'forester', 'hermit'] as const) {
       if (this[who] && !this.isOpen(this[who])) throw new Error(`Something stands where the ${who} is`);
     }
     const byId = new Map<unknown, SpawnArea>();

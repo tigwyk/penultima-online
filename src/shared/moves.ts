@@ -4,15 +4,15 @@ interface KindOfMove {
   adds?: number;
   /** The share of its damage that a second blow does, at once. */
   repeats?: number;
-  /** The share of the damage that the monster loses again, bit by bit. */
+  /** The share of the damage that whoever is hit loses again, bit by bit. */
   rends?: number;
-  /** For how long the monster neither strikes nor moves. */
+  /** For how long a monster neither strikes nor moves, and a character neither strikes nor casts. */
   stunMs?: number;
   /** Never misses. */
   sure?: boolean;
 }
 
-/** What the weapons can do besides ordinary blows and shots. Only monsters suffer them. */
+/** What the weapons can do besides ordinary blows and shots. */
 export const MOVES = {
   rend: { name: 'Rend', rends: 0.75 },
   doublestrike: { name: 'Double Strike', repeats: 0.75 },
@@ -26,7 +26,7 @@ export type Move = keyof typeof MOVES;
 export const MOVE_MANA = 10;
 export const MOVE_SKILL = 600;
 export const MOVE_REST_MS = 10_000;
-/** How what a monster loses to a Rend is spread. */
+/** How what someone loses to a Rend is spread. */
 export const REND = { times: 4, everyMs: 2_000 };
 
 export function kindOfMove(move: Move): KindOfMove {
@@ -43,8 +43,8 @@ export function damageOfMove(move: Move, damage: number, second: number): number
 export function effectOf(move: Move): string {
   const { adds, repeats, rends, stunMs, sure } = kindOfMove(move);
   const percent = (share: number) => `${share * 100}%`;
-  if (rends) return `the monster loses another ${percent(rends)} of the damage over ${REND.times * REND.everyMs / 1_000} seconds`;
+  if (rends) return `whoever it hits loses another ${percent(rends)} of the damage over ${REND.times * REND.everyMs / 1_000} seconds`;
   if (repeats) return `a second blow follows at once, for ${percent(repeats)} of its damage`;
-  if (stunMs) return `the monster neither strikes nor moves for ${stunMs / 1_000} seconds`;
+  if (stunMs) return `a monster neither strikes nor moves for ${stunMs / 1_000} seconds, and a player neither strikes nor casts`;
   return `${sure ? 'never misses, and does ' : ''}${percent(adds!)} more damage`;
 }

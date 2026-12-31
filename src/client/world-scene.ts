@@ -4,6 +4,7 @@ import { CONTRACT, isCraftable, makesOf, recipeOf, recycled } from '../shared/cr
 import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place, type Worn } from '../shared/items.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
+import { CRIME_MS, MURDERS, isLawless, type Crime } from '../shared/lawless.ts';
 import { propertyLines } from '../shared/properties.ts';
 import { rankOf } from '../shared/materials.ts';
 import { DRINK_MS } from '../shared/potions.ts';
@@ -11,7 +12,7 @@ import { MONSTERS, strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
 import { MOVES, MOVE_MANA, MOVE_SKILL } from '../shared/moves.ts';
-import { SPELL_RANGE, SPELLS, kindOfSpell } from '../shared/spells.ts';
+import { SPELL_RANGE, SPELLS, isForPeople, kindOfSpell } from '../shared/spells.ts';
 import { ATTRIBUTES, LESSON_MOST, SKILLS, type Attribute, type Sheet as Abilities } from '../shared/skills.ts';
 import { bonusOf, kindOfSet, wornSet } from '../shared/sets.ts';
 import {
@@ -109,6 +110,10 @@ const ARROW_CUT = { x: 256, y: 3, width: 60, height: 14 };
 const FAR = WEAPONS.bow!.range;
 /** The first blow after this long is told in words, also for those who do not see the numbers. */
 const CALM_MS = 10_000;
+/** The server may still send whoever steps over the border back. */
+const CROSS_MS = 700;
+/** Whoever runs against the border as a criminal is told no more often than this. */
+const BARRED_MS = 5_000;
 /** Below this share of its health a character is badly hurt. */
 const LOW_HEALTH = 1 / 3;
 const TARGET_TINT = 0xff9a8a;
@@ -123,6 +128,10 @@ const HEAD_HEIGHT = PERSON.up;
 const FORESTER: Looks = {
   skin: 'tan', hair: 'shoulder', hairColour: 'grey', beard: 'full', top: 'coat', topDye: 'green', legs: 'trousers', legsDye: 'brown',
 };
+const HERMIT: Looks = {
+  skin: 'fair', hair: 'long', hairColour: 'white', beard: 'full', top: 'robe', topDye: 'brown', legs: 'trousers', legsDye: 'brown',
+};
+const GUARD: Worn = (['platehelm', 'platetunic', 'plateleggings', 'platesleeves', 'plategloves', 'spear'] as const).map((kind) => ({ kind }));
 const HERDS: Record<Herd, (where: string) => string> = {
   plenty: (where) => `The woods, ${where}, are full of deer.`,
   scarce: (where) => `Deer are getting scarce in the woods, ${where}. Too many hunters.`,
@@ -163,7 +172,10 @@ const REFUSALS: Record<Refusal, string> = {
   over: 'That trade is over.',
   takeoff: 'Take it off first.',
   crowded: 'The other player has no room for all that. Nothing changed hands.',
-  peaceful: 'You cannot attack other people here.',
+  peaceful: 'You can only harm other players in the Lawless Lands, and only while you both are there.',
+  criminal: 'As a criminal you cannot leave the Lawless Lands.',
+  murderer: 'The healer does not serve murderers. The hermit at Old Varrow does.',
+  stunned: 'You are stunned and cannot cast for a moment.',
   claimed: 'That is for whoever fought hardest.',
   owned: 'Only the one who died can open that.',
   fixed: 'A corpse stays where it is, and nothing can be put into it.',
@@ -325,6 +337,7 @@ interface Other {
   monster?: MonsterKind;
   ghost: boolean;
 }
+type Answer = [text: string, act: () => void];
 type Welcome = Extract<ServerMessage, { type: 'welcome' }>;
 type Health = Extract<ServerMessage, { type: 'health' }>;
 
@@ -357,6 +370,19 @@ export class WorldScene extends Phaser.Scene {
   private ghost = false;
   /** Who is, among those in view and the player's own character. */
   private readonly poisoned = new Set<number>();
+  /** The criminals and murderers among them. */
+  private readonly crimes = new Map<number, Crime>();
+  /** When each player last attacked this one, by id, the last of them at the end. */
+  private readonly attacks = new Map<number, number>();
+  /** Whether the player was last told that it is in the Lawless Lands, and since when that has changed. */
+  private lawless = false;
+  private crossedAt: number | null = null;
+  private barredAt = -Infinity;
+  /** Whether the player has said that it means to become a criminal. */
+  private confirmedCrime = false;
+  private borderQuestion: ItemWindow | null = null;
+  private crimeQuestion: ItemWindow | null = null;
+  private murderQuestion: ItemWindow | null = null;
   /** As last told, to show them again when poison begins or ends. */
   private ownHealth: Health | null = null;
   private foeHealth: Health | null = null;
@@ -397,8 +423,9 @@ export class WorldScene extends Phaser.Scene {
     const { id, name, looks, worn, x, y, direction } = welcome;
     this.connection = connection;
     this.map = new Land(map);
-    this.open = landFor(this.map, (house) => isOpenTo(house, this.remains));
-    const way = landFor(this.map, (house) => isOpenTo(house, this.remains), (tile) => this.furnitureAt(tile)?.fixed !== undefined);
+    const opens = (house: HouseView) => this.crimes.get(this.id) !== 'criminal' && isOpenTo(house, this.remains);
+    this.open = landFor(this.map, opens);
+    const way = landFor(this.map, opens, (tile) => this.furnitureAt(tile)?.fixed !== undefined);
     this.chat = chat;
     this.id = id;
     this.name = name;
@@ -426,6 +453,7 @@ export class WorldScene extends Phaser.Scene {
           mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look, looks, worn),
         };
         this.others.set(id, other);
+        this.setCrime(id, message.crime ?? null);
         this.colour(id);
         if (message.working) this.working.set(id, message);
         if (message.casting) this.magic.begin(id, message.casting);
@@ -505,6 +533,7 @@ export class WorldScene extends Phaser.Scene {
         if (message.died) this.fall(message.id);
         this.others.get(message.id)?.sprite.destroy();
         this.others.delete(message.id);
+        this.setCrime(message.id, null);
         this.working.delete(message.id);
         this.swings.delete(message.id);
         this.arrivals.delete(message.id);
@@ -538,6 +567,29 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'found':
         this.chat.notice(`${capital(MONSTERS[message.on].name)} carried a ${itemLabel({ ...message, amount: 1 })}: ${propertyLines(message.properties).join(', ')}.`);
+        break;
+      case 'crime': {
+        const { id, crime } = message;
+        const before = this.crimes.get(id);
+        this.setCrime(id, crime);
+        if (id !== this.id || before === (crime ?? undefined)) break;
+        this.chat.notice(crime === 'murderer' ? 'You are a murderer. Anyone may attack you in the Lawless Lands, and the guards kill you if you come into town.'
+          : crime ? `You are a criminal for ${CRIME_MS / 60_000} minutes. Anyone may attack you, and you cannot go north or enter a house.`
+            : 'You are innocent again.');
+        break;
+      }
+      case 'border':
+        this.askAtBorder();
+        break;
+      case 'murdered':
+        this.askAboutMurder(message.by);
+        break;
+      case 'murders':
+        this.chat.notice(message.count === 0 ? 'No murder of yours is remembered any more.'
+          : `${message.count === 1 ? '1 murder' : `${message.count} murders`} of yours ${message.count === 1 ? 'is' : 'are'} remembered. From ${MURDERS} on you are a murderer. One is forgotten for every 8 hours you play.`);
+        break;
+      case 'guards':
+        this.chat.notice(message.id === this.id ? 'The guards of the town cut you down. They let no murderer in.' : `The guards of the town cut down ${this.nameOf(message.id) ?? 'a murderer'}.`);
         break;
       case 'mends':
         this.mapView.setBroken(message, false);
@@ -810,14 +862,19 @@ export class WorldScene extends Phaser.Scene {
       case 'refused':
         this.maybeHeavy = false;
         this.inventory.forgetGift();
+        if (message.reason === 'criminal') {
+          if (this.time.now - this.barredAt < BARRED_MS) break;
+          this.barredAt = this.time.now;
+        }
         this.chat.notice(REFUSALS[message.reason]
-          + (message.seconds ? ` ${['sated', 'resting'].includes(message.reason) ? 'Wait' : 'It opens to everyone in'} ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
+          + (message.seconds ? ` ${['sated', 'resting', 'criminal'].includes(message.reason) ? 'Wait' : 'It opens to everyone in'} ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
         break;
       case 'putOut':
         this.chat.notice('You were put out of the house. You stand before its door.');
         break;
       case 'correct':
         this.epoch = message.epoch;
+        this.crossedAt = null;
         this.walker.correct({ x: message.x, y: message.y }, message.direction);
         break;
     }
@@ -863,6 +920,8 @@ export class WorldScene extends Phaser.Scene {
     this.avatar = this.addFigure('player', this.looks, this.worn);
     this.addResident('shopkeeper');
     this.addResident('healer');
+    this.addResident('hermit', 'player', HERMIT);
+    for (const [i, at] of this.map.map.guards.entries()) this.addStanding(at, 'player', { ...FORESTER, beard: i % 2 ? 'full' : 'none' }, GUARD);
     this.addResident('banker');
     this.addResident('forester', 'player');
 
@@ -909,15 +968,23 @@ export class WorldScene extends Phaser.Scene {
     this.magic.update(now, (id) => this.figure(id), (id) => figureOf(this.others.get(id)?.look ?? 'player').up);
     this.bars.showMove(this.ghost ? null : this.inventory.special);
     this.bars.setMage(this.inventory.isMage && !this.ghost);
-    this.ghostPanel.update(this.walker.tile, this.map.healer);
+    this.ghostPanel.update(this.walker.tile, this.crimes.get(this.id) === 'murderer');
     const region = this.map.map.regionAt(this.walker.tile);
     if (region && region !== this.region) this.chat.notice(`${this.region = region}.`);
+
+    const lawless = isLawless(this.map.map, this.walker.tile);
+    if (lawless === this.lawless) this.crossedAt = null;
+    else if (now - (this.crossedAt ??= now) > CROSS_MS) {
+      this.lawless = lawless;
+      this.bars.setLawless(lawless);
+      this.chat.notice(lawless ? 'You are in the Lawless Lands. Anyone may attack you here, and take all you carry if you die.' : 'You are back in the Heartland, where no player can harm you.');
+    }
 
     this.mapView.update(this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM, this.walker.tile);
     this.mist.update(delta, this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM);
     const target = this.target !== null && this.others.get(this.target)?.sprite;
-    // Corpses it may open: its own, and those of what it killed.
-    const corpses = [...this.items.values()].filter(({ item }) => item.corpse?.owner === this.id).map(({ image }) => image);
+    // Corpses it may open: its own, those of what it killed, and all in the Lawless Lands.
+    const corpses = [...this.items.values()].filter(({ item }) => item.corpse && (lawless || item.corpse.owner === this.id)).map(({ image }) => image);
     this.mapView.reveal([this.avatar, ...(target ? [target] : []), ...corpses], delta);
     this.inventory.hover();
   }
@@ -988,7 +1055,7 @@ export class WorldScene extends Phaser.Scene {
       lockAtHand: () => this.nearest(this.breakablesAtHand().filter((tile) => this.map.lockAt(tile))),
       residentUnder: (screen) => {
         const point = worldAt(screen);
-        return (['shopkeeper', 'healer', 'banker', 'forester'] as const)
+        return (['shopkeeper', 'healer', 'hermit', 'banker', 'forester'] as const)
           .find((who) => this.residentAtHand(who) && isOnPerson(point, tileToScreen(this.map[who]!))) ?? null;
       },
       residentAtHand: (who) => this.residentAtHand(who),
@@ -1011,12 +1078,16 @@ export class WorldScene extends Phaser.Scene {
       wayTo: (screen) => this.wayTo(worldAt(screen)),
       isWalking: () => this.input.activePointer.isDown && !this.dragging,
       isOverloaded: () => this.burden.weight > this.burden.limit,
-      monsterUnder: (screen) => {
+      foeUnder: (screen) => {
         const point = worldAt(screen);
-        const [found] = this.monsters().filter(([, { sprite, look }]) => isOnPerson(point, sprite, look))
+        const [found] = [...this.others].filter(([id, { sprite, look, monster }]) => isOnPerson(point, sprite, look) && (monster || this.canAttack(id)))
           .sort((a, b) => b[1].sprite.depth - a[1].sprite.depth);
-        return found ? { id: found[0], name: capital(found[1].name), away: this.strikingDistance(found[1]) } : null;
+        if (!found) return null;
+        const [id, other] = found;
+        return { id, name: capital(other.name), away: this.strikingDistance(other), person: this.people().find((one) => one.id === id) ?? null };
       },
+      attacker: () => [...this.attacks.keys()].reverse().find((id) => this.canAttack(id)) ?? null,
+      harm: (id, act) => this.harm(id, act),
       nearestMonster: () => this.nearestMonster(),
       monsterToCastAt: () => this.target ?? this.nearestMonster(),
       personUnder: (screen) => {
@@ -1058,7 +1129,7 @@ export class WorldScene extends Phaser.Scene {
 
   private people(): (Person & Pick<Other, 'sprite' | 'mover'>)[] {
     return [...this.others].filter(([, { monster }]) => !monster)
-      .map(([id, { name, title, sprite, ghost, mover }]) => ({ id, name, title, sprite, ghost, mover, poisoned: this.poisoned.has(id) }));
+      .map(([id, { name, title, sprite, ghost, mover }]) => ({ id, name, title, sprite, ghost, mover, poisoned: this.poisoned.has(id), crime: this.crimes.get(id) ?? null }));
   }
 
   private peopleAtHand(): (Person & Pick<Other, 'sprite'>)[] {
@@ -1067,6 +1138,67 @@ export class WorldScene extends Phaser.Scene {
 
   private monsters(): [number, Other][] {
     return [...this.others].filter(([, { monster }]) => monster);
+  }
+
+  /** Whether that is a player whom this one may attack, by the land they both stand on. */
+  private canAttack(id: number): boolean {
+    const other = this.others.get(id);
+    return other !== undefined && !other.monster && !other.ghost && !this.ghost && [this.walker, other.mover].every(({ tile }) => isLawless(this.map.map, tile));
+  }
+
+  private setCrime(id: number, crime: Crime | null): void {
+    if (crime) this.crimes.set(id, crime);
+    else this.crimes.delete(id);
+    this.chat.mark(id, this.nameOf(id) ?? '', crime);
+  }
+
+  /** Does something that harms someone, but asks first if it would make the player a criminal and it has not meant to yet. */
+  private harm(id: number, act: () => void): void {
+    const isAnswer = performance.now() - (this.attacks.get(id) ?? -Infinity) < CRIME_MS;
+    if (this.confirmedCrime || !this.canAttack(id) || this.crimes.has(id) || isAnswer) {
+      act();
+      return;
+    }
+    const name = this.nameOf(id)!;
+    this.crimeQuestion?.element.remove();
+    this.crimeQuestion = this.ask('Attack an innocent?', `${name} is innocent. If you attack them, you are a criminal for ${CRIME_MS / 60_000} minutes: anyone may attack you, and you cannot go north or enter a house. If they die, they can report you for murder.`, [
+      [`Attack ${name}`, () => { this.confirmedCrime = true; act(); }],
+      ['No', () => {}],
+    ], 1);
+  }
+
+  private askAtBorder(): void {
+    if (this.borderQuestion?.element.isConnected) return;
+    this.borderQuestion = this.ask('The Lawless Lands', 'Beyond this point anyone may attack you, and take all you carry if you die.', [
+      ['Go on', () => {
+        this.connection.send({ type: 'agree' });
+        this.chat.notice('You may cross the bridge now.');
+      }],
+      ['Stay here', () => {}],
+    ], 1);
+  }
+
+  /** Asks about one after the other. */
+  private askAboutMurder([one, ...rest]: { id: number; name: string }[]): void {
+    this.murderQuestion?.element.remove();
+    if (!one) return;
+    const answer = (yes: boolean) => () => {
+      this.connection.send({ type: 'accuse', id: one.id, yes });
+      this.askAboutMurder(rest);
+    };
+    this.murderQuestion = this.ask('Report a murder?', `${one.name} wounded you just before you died, although you were innocent. Do you report them for murder? Whoever has ${MURDERS} murders on the count is a murderer: anyone may attack them, and they cannot come into town.`, [
+      [`Report ${one.name}`, answer(true)],
+      ['Let them off', answer(false)],
+    ], 1);
+  }
+
+  /** Remembers that another player attacked this one, and tells the player at the first blow. */
+  private attackedBy(id: number): void {
+    const now = performance.now();
+    const last = this.attacks.get(id) ?? -Infinity;
+    this.attacks.delete(id);
+    this.attacks.set(id, now);
+    if (now - last > CALM_MS) this.chat.notice(`${this.nameOf(id)} attacks you!${this.target === id ? '' : ' Press Y or double-click them to strike back.'}`);
   }
 
   private nearestMonster(): number | null {
@@ -1108,10 +1240,14 @@ export class WorldScene extends Phaser.Scene {
     return at !== null && canReach(this.map, this.walker.tile, at, SHOP_REACH);
   }
 
-  private addResident(who: Resident, look: Look = who as Exclude<Resident, 'forester'>): void {
-    if (!this.map[who]) return;
-    const at = tileToScreen(this.map[who]);
-    const sprite = this.addFigure(look, FORESTER).setPosition(at.x, at.y).setDepth(at.y);
+  private addResident(who: Resident, look: Look = who as Exclude<Resident, 'forester' | 'hermit'>, looks = FORESTER): void {
+    if (this.map[who]) this.addStanding(this.map[who], look, looks);
+  }
+
+  /** Someone who never moves. */
+  private addStanding(tile: Point, look: Look, looks: Looks, worn: Worn = []): void {
+    const at = tileToScreen(tile);
+    const sprite = this.addFigure(look, looks, worn).setPosition(at.x, at.y).setDepth(at.y);
     const facing = directionToward(tileToScreen({ x: 0, y: 1 }))!; // towards the door
     if (this.drawn.has(look)) sprite.play(`${look}-idle-${facing}`);
   }
@@ -1152,7 +1288,8 @@ export class WorldScene extends Phaser.Scene {
   private showSwing({ id, direction, target, damage, shot, blocked, move }: Extract<ServerMessage, { type: 'swing' }>): void {
     const now = performance.now();
     this.swings.set(id, { action: shot && (this.others.get(id)?.look ?? 'player') === 'player' ? 'shoot' : 'strike', direction });
-    if (target === this.id && damage > 0) {
+    if (target === this.id && id > 0 && this.others.has(id) && !this.others.get(id)!.monster) this.attackedBy(id);
+    else if (target === this.id && damage > 0) {
       const foe = this.others.get(id);
       if (foe && now - this.lastHurtAt > CALM_MS) this.chat.notice(`${capital(foe.name)} hits you!`);
       this.lastHurtAt = now;
@@ -1192,6 +1329,7 @@ export class WorldScene extends Phaser.Scene {
     if (heals && result === 'works' && [id, target].includes(this.id)) {
       this.chat.notice(`${id === this.id ? `Your ${name}` : `The ${name} of ${this.nameOf(id) ?? 'someone'}`} gives back ${amount} health.`);
     }
+    if (target === this.id && id !== this.id && !isForPeople(spell) && result !== 'fails') this.attackedBy(id);
     const [from, to] = [this.figure(id), this.figure(target)];
     if (result === 'fails') {
       if (from) this.bars.float('fails', 'miss', { x: from.x, y: from.y - HEAD_HEIGHT }, 0);
@@ -1257,22 +1395,35 @@ export class WorldScene extends Phaser.Scene {
       this.connection.send({ type: 'answer', yes });
       this.showLifeOffer(null);
     };
-    const offer = new ItemWindow(document.querySelector<HTMLElement>('#windows')!, 'Return to life', () => answer(false), this.closing.signal);
+    this.lifeOffer = this.ask('Return to life', `${name} wants to bring you back to life. It takes 10 seconds, and you must stay close.`, [
+      ['Return to life', () => answer(true)],
+      ['No', () => answer(false)],
+    ], 0);
+    this.chat.notice(`${name} wants to bring you back to life.`);
+  }
+
+  /** Asks something that the player may answer at any time. To close the window is the last answer. The keyboard is on the one at `focus`. */
+  private ask(title: string, text: string, answers: Answer[], focus: number): ItemWindow {
+    const choose = (act: () => void) => () => {
+      asked.element.remove();
+      act();
+    };
+    const asked = new ItemWindow(document.querySelector<HTMLElement>('#windows')!, title, choose(answers.at(-1)![1]), this.closing.signal);
     const question = document.createElement('p');
-    question.textContent = `${name} wants to bring you back to life. It takes 10 seconds, and you must stay close.`;
-    offer.content.className = 'life';
-    offer.content.append(question, ...([['Return to life', true], ['No', false]] as const).map(([text, yes]) => {
+    question.textContent = text;
+    const buttons = answers.map(([label, act], i) => {
       const button = document.createElement('button');
       button.type = 'button';
-      if (yes) button.className = 'primary';
-      button.textContent = text;
-      button.addEventListener('click', () => answer(yes));
+      if (i === 0) button.className = 'primary';
+      button.textContent = label;
+      button.addEventListener('click', choose(act));
       return button;
-    }));
-    offer.moveTo(window.innerWidth / 2 - 156, 140);
-    this.lifeOffer = offer;
-    this.chat.notice(`${name} wants to bring you back to life.`);
-    offer.content.querySelector('button')!.focus();
+    });
+    asked.content.className = 'life';
+    asked.content.append(question, ...buttons);
+    asked.moveTo(window.innerWidth / 2 - 156, 140);
+    buttons[focus]!.focus();
+    return asked;
   }
 
   /** Every place of a kind the character can work at from here, the frontmost first. */

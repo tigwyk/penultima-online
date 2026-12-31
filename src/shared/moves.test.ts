@@ -18,6 +18,6 @@ test('each move adds its own to the damage', () => {
 });
 
 test('a weapon tells what its move does', () => {
-  expect(weaponDetails('sword')).toContain('\nRend, from 60 Swordsmanship: the monster loses another 75% of the damage over 8 seconds');
+  expect(weaponDetails('sword')).toContain('\nRend, from 60 Swordsmanship: whoever it hits loses another 75% of the damage over 8 seconds');
   expect(weaponDetails('bow')).toContain('\nAimed Shot, from 60 Archery: never misses, and does 25% more damage');
 });

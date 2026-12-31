@@ -1,6 +1,7 @@
 import { isDrawnSize, type Chart, type DrawnSize } from './charts.ts';
 import { CRAFTS, RECIPES, choicesFor, type Craftable, type Craft } from './crafting.ts';
 import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MAX_PRICE, MAX_RENT, MOST_WEEKS, NEGLECT_MS, VENDORS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle, type Sale } from './houses.ts';
+import type { Crime } from './lawless.ts';
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
 import type { MonsterKind } from './monsters.ts';
@@ -67,7 +68,7 @@ export type ClientMessage =
   | { type: 'accept'; version: number }
   /** Ends the trade, or says no to whoever asked. */
   | { type: 'cancel' }
-  /** Fights a monster until it is dead or out of sight, or something else begins. */
+  /** Fights a monster, or in the Lawless Lands a character, until it is dead or out of sight, or something else begins. */
   | { type: 'attack'; id: number }
   /** Lets the next blow or shot that hits be the special move of the weapon in hand, or takes that back. */
   | { type: 'ready'; on: boolean }
@@ -77,7 +78,7 @@ export type ClientMessage =
   | { type: 'takeAll'; id: number }
   /** Puts a bandage on a character, which may be the sender's own. */
   | { type: 'bandage'; id: number }
-  /** Casts a spell from the spellbook at a monster or on a character, which may be the sender's own. */
+  /** Casts a spell from the spellbook at whom `attack` can fight, or on a character, which may be the sender's own. */
   | { type: 'cast'; spell: Spell; id: number }
   /** Drinks a potion directly in the backpack. */
   | { type: 'drink'; id: number }
@@ -91,7 +92,7 @@ export type ClientMessage =
   | { type: 'look'; id: number }
   /** Whether a ghost lets the one who asked bring it back. */
   | { type: 'answer'; yes: boolean }
-  /** Asks the healer for life. */
+  /** Asks the healer or the hermit for life, whoever is near. */
   | { type: 'healer' }
   /** Asks the forester how the deer are. */
   | { type: 'forester' }
@@ -134,6 +135,10 @@ export type ClientMessage =
   | { type: 'demolish' }
   /** Sets whether a skill or attribute may rise, gives way at the cap, or stays as it is. */
   | { type: 'lock'; what: Skill | Attribute; lock: Lock }
+  /** Knows what may happen in the Lawless Lands, and may enter them until the sender leaves the world. */
+  | { type: 'agree' }
+  /** Reports someone whom `murdered` named, or lets them off. */
+  | { type: 'accuse'; id: number; yes: boolean }
   /** Ends work, a spell and a fight. */
   | { type: 'stop' };
 
@@ -147,6 +152,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'spellbook' | 'noHerbs' | 'mana' | 'unlearned' | 'casting' | 'unseen' | 'inhuman' | 'lifeless'
   | 'unpoisoned' | 'immune' | 'useless' | 'sated' | 'blunt' | 'coated'
   | 'moveless' | 'untrained' | 'resting' | 'steadfast'
+  | 'criminal' | 'murderer' | 'stunned'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
   | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle;
 
@@ -197,6 +203,7 @@ export type ServerMessage =
     /** What it is casting, if it is. */
     casting?: Spell;
     monster?: MonsterKind; ghost?: boolean; poisoned?: boolean;
+    crime?: Crime;
     /** What its highest skill makes it, if that is high enough. */
     title?: string;
   } & Position)
@@ -204,6 +211,16 @@ export type ServerMessage =
   | { type: 'worn'; id: number; worn: Worn }
   /** The title of someone in view changed. */
   | { type: 'title'; id: number; title: string | null }
+  /** What everyone sees of the crimes of someone in view, or of the receiver, changed. */
+  | { type: 'crime'; id: number; crime: Crime | null }
+  /** The receiver was stopped at the border of the Lawless Lands, because it has not agreed yet. */
+  | { type: 'border' }
+  /** The receiver died innocent. These wounded it, and it can `accuse` each of them. */
+  | { type: 'murdered'; by: { id: number; name: string }[] }
+  /** How many murders of the receiver are remembered. */
+  | { type: 'murders'; count: number }
+  /** The guards of the town are killing this murderer. */
+  | { type: 'guards'; id: number }
   /** A monster that died leaves in its own way. */
   | { type: 'leave'; id: number; died?: boolean }
   | ({ type: 'step'; id: number; direction: Direction; run: boolean } & Position)
@@ -220,13 +237,13 @@ export type ServerMessage =
   | ({ type: 'mends' } & Point)
   /** Where the receiver works there is something better, which it is not skilled enough to get out. */
   | { type: 'better'; material: Material; skill: Skill }
-  /** The health of the receiver, or of what it is fighting. */
+  /** The health of the receiver, or of whom it is fighting. */
   | { type: 'health'; id: number; health: number; maximum: number }
   /** What the receiver fights now, if anything. */
   | { type: 'target'; id: number | null }
   /** Someone struck or shot at someone, facing this way. Without damage, it missed or a shield `blocked` it. With a `move`, that worked. */
   | { type: 'swing'; id: number; direction: Direction; target: number; damage: number; shot: boolean; blocked: boolean; move?: Move }
-  /** A monster in view lost so much to an earlier Rend. */
+  /** Someone in view lost so much to an earlier Rend. */
   | { type: 'torn'; id: number; damage: number }
   /** Whether the receiver's next hit is a special move, and how many milliseconds must still pass before it can ready another. */
   | { type: 'ready'; on: boolean; rest: number }
@@ -364,7 +381,7 @@ export function isValidName(name: string): boolean {
 
 const RESERVED = new Set([
   'admin', 'admins', 'administrator', 'moderator', 'mod', 'gm', 'gamemaster', 'staff', 'support', 'official', 'system', 'server',
-  'penultima', 'healer', 'shopkeeper', 'banker', 'forester',
+  'penultima', 'healer', 'shopkeeper', 'banker', 'forester', 'hermit', 'guard', 'guards',
 ]);
 
 /** Whether a name could pass for the game itself, or for that of another player, because two spaces look like one. */
@@ -495,7 +512,11 @@ export function parseClientMessage(text: string): ClientMessage | null {
     return isWhole(id, 1, MAX_ID) && isWhole(on, 1, MAX_ID) && isDrawnSize(size) ? { type: 'draw', id, on, size } : null;
   }
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
-  if (message.type === 'healer' || message.type === 'forester') return { type: message.type };
+  if (message.type === 'healer' || message.type === 'forester' || message.type === 'agree') return { type: message.type };
+  if (message.type === 'accuse') {
+    const { id, yes } = message;
+    return isWhole(id, 1, MAX_ID) && typeof yes === 'boolean' ? { type: 'accuse', id, yes } : null;
+  }
   if (message.type === 'lock') {
     const { what, lock } = message;
     return typeof what === 'string' && (Object.hasOwn(SKILLS, what) || Object.hasOwn(ATTRIBUTES, what)) && LOCKS.includes(lock as Lock)

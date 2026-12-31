@@ -27,8 +27,9 @@ const store = (w: World, kind: string) => [...w.known.values()].filter((one) => 
   .reduce<Record<string, number>>((sums, { material, amount }) => ({ ...sums, [material ?? 'plain']: (sums[material ?? 'plain'] ?? 0) + amount }), {});
 const reasons = (w: World, ms = GATHER_MS + TICK_MS) => told(w.run(ms), ANN, 'rest').map(({ reason }) => reason);
 
-test.each(['rock', 'tree'] as const)('over the whole map, what each %s area holds has the shares it should, at first and after hundreds of draws', async (source) => {
-  const better = materialsFor(source === 'rock' ? 'ore' : 'log');
+test.each([['rock', false], ['rock', true], ['tree', false]] as const)('over the whole map, what each %s area holds has the shares it should, at first and after hundreds of draws, lawless: %s', async (source, lawless) => {
+  const better = materialsFor(source === 'rock' ? 'ore' : 'log').filter((material) => lawless || material !== 'starmetal');
+  const plain = lawless ? 0.55 : 0.65;
   const map = await loadMap();
   const areas = new Map<string, Point>();
   for (let y = 0; y < map.size; y++) {
@@ -43,7 +44,7 @@ test.each(['rock', 'tree'] as const)('over the whole map, what each %s area hold
     for (let round = from; round < from + rounds; round++) {
       for (const tile of areas.values()) {
         const holds = new Set<string>();
-        for (let took; (took = resources.take(source, tile, round * 2 * REGROW_MS));) holds.add(took.holds ?? 'plain');
+        for (let took; (took = resources.take(source, tile, round * 2 * REGROW_MS, lawless));) holds.add(took.holds ?? 'plain');
         expect(holds.size).toBe(1); // the same for an hour
         found[[...holds][0]!] = (found[[...holds][0]!] ?? 0) + 1 / rounds / areas.size;
       }
@@ -52,11 +53,12 @@ test.each(['rock', 'tree'] as const)('over the whole map, what each %s area hold
   };
   // Five standard deviations of a single round, so that chance fails this once in a million runs.
   const first = shares(1, 1);
-  for (const [material, share] of [['plain', 0.65], ...better.map((metal) => [metal, propertiesOf(metal).found!.share])] as [string, number][]) {
+  for (const [material, share] of [['plain', plain], ...better.map((metal) => [metal, propertiesOf(metal).found!.share])] as [string, number][]) {
     expect(Math.abs((first[material] ?? 0) - share)).toBeLessThan(5 * Math.sqrt(share * (1 - share) / areas.size));
   }
   const later = shares(200, 2);
-  expect(later.plain).toBeCloseTo(0.65, 1);
+  expect(later.plain).toBeCloseTo(plain, 1);
+  expect(later.starmetal !== undefined).toBe(lawless);
   for (const metal of better) expect(Math.abs(later[metal]! - propertiesOf(metal).found!.share)).toBeLessThan(0.01);
 });
 

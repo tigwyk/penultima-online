@@ -70,9 +70,9 @@ export class Resources {
    * Takes one, and returns from which area and what better material that holds; null when nothing was left.
    * `emptyUntil` is when there will be one again, if this was the last.
    * What the area holds is drawn when a piece is taken and the last draw is too old. Nobody can tell it was not there
-   * before, nor work it out from this code.
+   * before, nor work it out from this code. `lawless` is whether the tile is in the Lawless Lands.
    */
-  take(source: Source, tile: Point, time: number): { area: string; holds: Material | null; emptyUntil: number | null } | null {
+  take(source: Source, tile: Point, time: number, lawless = false): { area: string; holds: Material | null; emptyUntil: number | null } | null {
     if (!this.has(source, tile, time)) return null;
     const place = { x: tile.x, y: tile.y, source };
     const record = this.recordOf(place);
@@ -81,7 +81,7 @@ export class Resources {
     const area = this.recordOf({ x: Math.floor(tile.x / AREA_SIZE), y: Math.floor(tile.y / AREA_SIZE), source: `${source} area` });
     if (area.full <= time) {
       area.full = time + REGROW_MS;
-      area.holds = drawMaterial(source, this.random()) ?? 'plain';
+      area.holds = drawMaterial(source, this.random(), lawless) ?? 'plain';
       this.changed.add(area);
     }
     const until = this.backAt(source, tile);

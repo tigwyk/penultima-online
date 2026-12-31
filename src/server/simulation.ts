@@ -14,6 +14,7 @@ import {
   type Destination, type ItemKind, type ItemView, type Offer, type Place, type Repairs, type Worn,
 } from '../shared/items.ts';
 import { CHEST_LOCKS, CHEST_PICK_MS, PRACTICE, PRACTICE_BREAKS } from '../shared/locks.ts';
+import { CRIME_MS, FADE_MS, MURDERS, MURDER_MS, isLawless, type Crime } from '../shared/lawless.ts';
 import { looksFrom, randomLooks, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, kindOfMonster, strideOf } from '../shared/monsters.ts';
@@ -98,6 +99,9 @@ export interface CharacterRecord extends Omit<CharacterView, 'looks'>, Sheet {
   /** 0 for a ghost. */
   health: number;
   mana: number;
+  /** How many murders are remembered, and how many milliseconds it must still play until one fewer is. */
+  murders?: number;
+  fades?: number;
   /** Null for characters older than accounts, whom nobody can enter. */
   account: number | null;
 }
@@ -228,11 +232,11 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
+  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
-const GHOST_COMMANDS: Command['type'][] = ['close', 'cancel', 'answer', 'healer', 'forester', 'stop'];
+const GHOST_COMMANDS: Command['type'][] = ['close', 'cancel', 'answer', 'healer', 'forester', 'agree', 'accuse', 'stop'];
 
 /** A bandage being put on someone. */
 interface Healing {
@@ -261,13 +265,22 @@ interface Poisoning {
   by: Character | null;
 }
 
-/** What a monster still loses to a Rend, for whom that counts, and how often and when next. */
+/** What someone still loses to a Rend, for whom that counts, and how often and when next. */
 interface Tear {
-  monster: Monster;
+  who: Fighter;
   by: Character;
   damage: number;
   left: number;
   due: number;
+}
+
+/** What one character lately did to another. */
+interface Assault {
+  /** From when on another blow begins a new one. */
+  until: number;
+  /** Whether the other was innocent. That stays as it was at first, so that no fight becomes a crime while it goes on. */
+  crime: boolean;
+  woundedAt: number;
 }
 
 /** A backpack, bank box or bag, as the first part of a place inside it. */
@@ -312,8 +325,8 @@ export interface Character extends Sheet {
   manaAt: number;
   /** What the things it wears add to its most health and mana. */
   added: { health: number; mana: number };
-  /** What it fights. */
-  target: Monster | null;
+  /** Whom it fights. */
+  target: Fighter | null;
   /** The earliest moment of its next swing or shot, whatever happens until then. */
   swingAt: number;
   /** When it last swung or shot, from which a slower weapon taken up since counts its own time. */
@@ -322,6 +335,19 @@ export interface Character extends Sheet {
   readied: number | null;
   /** When it can ready the next move. */
   moveAt: number;
+  /** Until then it neither strikes, by `swingAt`, nor casts. */
+  stunnedUntil: number;
+  /** Whether its player knows what may happen in the Lawless Lands. */
+  agreed: boolean;
+  /** Until when it is a criminal. */
+  criminalUntil: number;
+  murders: number;
+  /** Milliseconds of play until one murder is forgotten, if there is any. */
+  fades: number;
+  /** Who attacked it, without having been attacked by it before. */
+  assaults: Map<Character, Assault>;
+  /** Whom it can still report for its last death. */
+  suspects: Character[];
   /** When it last struck or was struck. */
   foughtAt: number;
   /** Whether its player knows that there are no arrows. */
@@ -445,7 +471,7 @@ export class Simulation {
     this.herbs = new Herbs(map.herbAreas, this.items, (tile) => this.map.isOpen(tile) && !this.map.houseAt(tile), random);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.roster.set(rest.name.toLowerCase(), {
-        ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
+        murders: 0, fades: 0, ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
       });
     }
     this.lastCharacter = characters.reduce((highest, { id }) => Math.max(highest, id), lastCharacter);
@@ -670,6 +696,7 @@ export class Simulation {
   }
 
   private mayEnter(house: HouseRecord, character: Character): boolean {
+    if (isCriminal(character, this.now)) return false;
     const standing = this.standing(house, character);
     if (house.open || standing.yours || standing.friend) return true; // which spares looking for its corpse
     return isOpenTo({ ...house, ...standing }, (this.items.remainsOf(character.id)?.place ?? null) as Point | null);
@@ -1142,7 +1169,7 @@ export class Simulation {
       character = {
         id: ++this.lastCharacter, name, account, looks: null, tint: 0, template: null, skills: noSkills(),
         attributes: { strength: 0, dexterity: 0, intelligence: 0 }, locks: noLocks(),
-        tile: this.spawnTile(), direction: 2, health: 0, mana: 0, ...atRest(),
+        tile: this.spawnTile(), direction: 2, health: 0, mana: 0, murders: 0, fades: 0, ...atRest(),
       };
       this.roster.set(key, character);
     }
@@ -1154,6 +1181,7 @@ export class Simulation {
     character.title = titleOf(character.skills);
     character.epoch = 0;
     character.muted = new Set(muted);
+    character.agreed = false;
     this.interrupt(character);
     character.lingerUntil = null;
     if (this.present.has(character.id)) {
@@ -1225,7 +1253,8 @@ export class Simulation {
     if (character.healer) this.endHealing(character.healer, 'left');
     this.poisoned.delete(character);
     for (const [who, { by }] of this.poisoned) if (by === character) this.cure(who);
-    this.tears = this.tears.filter(({ by }) => by !== character);
+    this.tears = this.tears.filter(({ by, who }) => by !== character && who !== character);
+    this.leaveAlone(character);
     this.present.delete(id);
     this.grid.remove(character);
     for (const other of character.known) {
@@ -1303,7 +1332,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1456,6 +1485,7 @@ export class Simulation {
   tick(now: number): Outgoing[] {
     if (!this.ticked) this.timeOffset -= now; // the clock may have started long before the world
     if (!this.ticked) this.startedAt = now;
+    const passed = this.ticked ? now - this.now : 0;
     this.ticked = true;
     this.now = now;
     this.items.removeExpired(this.time);
@@ -1471,6 +1501,7 @@ export class Simulation {
         this.fight(character);
         this.regain(character);
         this.meditate(character);
+        this.judge(character, passed);
       }
     }
     this.collapseNeglected();
@@ -1684,6 +1715,8 @@ export class Simulation {
         else if (command.type === 'answer') this.answer(character, command.yes);
         else if (command.type === 'healer') this.askHealer(character);
         else if (command.type === 'forester') this.askForester(character);
+        else if (command.type === 'agree') character.agreed = true;
+        else if (command.type === 'accuse') this.accuse(character, command);
         else {
           this.rest(character);
           this.setTarget(character, null);
@@ -1694,6 +1727,10 @@ export class Simulation {
       character.queue.shift();
       const { direction, run } = command;
       if (this.isOverloaded(character) || !canStep(this.wayOf(character), character.tile, direction)) {
+        this.correct(character);
+        return;
+      }
+      if (!this.mayCross(character, neighbour(character.tile, direction))) {
         this.correct(character);
         return;
       }
@@ -1745,17 +1782,40 @@ export class Simulation {
 
   /** Begins a fight, which goes on by itself. Nothing here or later makes the next swing come earlier. */
   private attack(character: Character, id: number): void {
-    const monster = this.monsters.get(id);
-    if (id > 0) this.refuse(character, 'peaceful');
-    else if (!monster || !character.monsters.has(monster)) this.refuse(character, 'gone');
-    else if (character.target !== monster) {
+    const target = this.fighterOf(id);
+    const reason = !target || !this.knows(character, target) ? 'gone'
+      : isMonster(target) ? null : !this.mayHarm(character, target) ? 'peaceful' : target.health === 0 ? 'lifeless' : null;
+    if (reason) this.refuse(character, reason);
+    else if (character.target !== target) {
       this.rest(character);
-      this.setTarget(character, monster);
-      this.tellHealth(monster);
+      this.setTarget(character, target!);
+      this.tellHealth(target!);
     }
   }
 
-  private setTarget(character: Character, target: Monster | null): void {
+  private fighterOf(id: number): Fighter | undefined {
+    return id > 0 ? this.present.get(id) : this.monsters.get(id);
+  }
+
+  private knows(character: Character, other: Fighter): boolean {
+    return other === character || (isMonster(other) ? character.monsters.has(other) : character.known.has(other));
+  }
+
+  /** Whether one character can harm another: only where both stand in the Lawless Lands. */
+  private mayHarm(one: Character, other: Character): boolean {
+    return one !== other && this.isLawless(one) && this.isLawless(other);
+  }
+
+  private isLawless({ tile }: Character): boolean {
+    return isLawless(this.ground, tile);
+  }
+
+  /** Ends every fight against someone who died or left. */
+  private leaveAlone(character: Character): void {
+    for (const other of character.known) if (other.target === character) this.setTarget(other, null);
+  }
+
+  private setTarget(character: Character, target: Fighter | null): void {
     if (character.target === target) return;
     character.target = target;
     character.toldNoArrows = false;
@@ -1787,39 +1847,39 @@ export class Simulation {
   }
 
   /** Why the move that someone readied cannot be done to this one after all. */
-  private whyNoMove(character: Character, move: Move, target: Monster): Refusal | null {
+  private whyNoMove(character: Character, move: Move, target: Fighter): Refusal | null {
     if (character.mana < MOVE_MANA) return 'mana';
-    return kindOfMove(move).stunMs && kindOfMonster(target.kind).steadfast ? 'steadfast' : null;
+    return kindOfMove(move).stunMs && isMonster(target) && kindOfMonster(target.kind).steadfast ? 'steadfast' : null;
   }
 
-  /** Takes what a move costs, and does to a monster what goes on after its blow. */
-  private finishMove(character: Character, move: Move, monster: Monster, damage: number): void {
+  /** Takes what a move costs, and does to the other what goes on after its blow. */
+  private finishMove(character: Character, move: Move, who: Fighter | null, damage: number): void {
     character.readied = null;
     character.moveAt = this.now + MOVE_REST_MS;
     this.setMana(character, character.mana - MOVE_MANA);
     this.tellReady(character);
     const { rends, stunMs } = kindOfMove(move);
-    if (monster.health <= 0) return;
-    if (rends) this.tears.push({ monster, by: character, damage: Math.round(damage * rends), left: REND.times, due: this.now + REND.everyMs });
+    if (!who || who.health <= 0) return;
+    if (rends) this.tears.push({ who, by: character, damage: Math.round(damage * rends), left: REND.times, due: this.now + REND.everyMs });
     if (!stunMs) return;
-    monster.stunnedUntil = this.now + stunMs;
-    monster.busyUntil = Math.max(monster.busyUntil, monster.stunnedUntil);
-    monster.swingAt = Math.max(monster.swingAt, monster.stunnedUntil);
+    who.stunnedUntil = this.now + stunMs;
+    if (isMonster(who)) who.busyUntil = Math.max(who.busyUntil, who.stunnedUntil);
+    who.swingAt = Math.max(who.swingAt, who.stunnedUntil);
   }
 
-  /** Takes from monsters what they lose to a Rend, which is no blow, like poison. */
+  /** Takes from everyone what they lose to a Rend, which is no blow, like poison. */
   private tear(): void {
     // One that went home is as if nothing had happened to it.
-    this.tears = this.tears.filter(({ monster, left }) => left > 0 && monster.health > 0 && !monster.goingHome && monster.damage.size > 0);
+    this.tears = this.tears.filter(({ who, by, left }) => left > 0 && who.health > 0 && (isMonster(who) ? !who.goingHome && who.damage.size > 0 : this.mayHarm(by, who)));
     for (const tear of this.tears) {
-      if (tear.monster.health <= 0 || !this.isDue(tear.due)) continue; // another may just have killed it
-      const damage = Math.min(tear.monster.health, Math.ceil(tear.damage / tear.left));
+      if (tear.who.health <= 0 || !this.isDue(tear.due)) continue; // another may just have killed it
+      const damage = Math.min(tear.who.health, Math.ceil(tear.damage / tear.left));
       tear.damage -= damage;
       tear.left--;
       tear.due += REND.everyMs;
       if (damage === 0) continue;
-      this.tellWitnesses([tear.monster], { type: 'torn', id: tear.monster.id, damage });
-      this.wound(tear.monster, tear.by, damage, false);
+      this.tellWitnesses([tear.who], { type: 'torn', id: tear.who.id, damage });
+      this.harm(tear.who, tear.by, damage, false);
     }
   }
 
@@ -1827,6 +1887,7 @@ export class Simulation {
   private fight(fighter: Fighter): void {
     const { target } = fighter;
     if (!target || !this.isDue(fighter.swingAt) || target.health === 0 || (!isMonster(fighter) && fighter.casting)) return;
+    if (!isMonster(fighter) && !isMonster(target) && !this.mayHarm(fighter, target)) return;
     const stance = this.stanceOf(fighter, target);
     const { weapon } = stance;
     const pace = swingMs(weapon, stance.dexterity, stance.item?.material ?? undefined, stance.item?.properties) * (1 - (stance.haste ?? 0));
@@ -1854,7 +1915,7 @@ export class Simulation {
     for (const one of [fighter, target]) if (!isMonster(one)) one.foughtAt = this.now;
 
     const asked = !isMonster(fighter) && stance.item && fighter.readied === stance.item.id ? weapon.move : undefined;
-    const hindrance = asked ? this.whyNoMove(fighter as Character, asked, target as Monster) : null;
+    const hindrance = asked ? this.whyNoMove(fighter as Character, asked, target) : null;
     const move = hindrance ? undefined : asked;
     const hit = Boolean(move && kindOfMove(move).sure) || this.random() < hitChance(stance.skill, other.skill, stance.item?.properties);
     const shield = isMonster(target) ? undefined : this.wornBy(target).find(({ kind }) => SHIELDS[kind]);
@@ -1865,37 +1926,131 @@ export class Simulation {
       type: 'swing', id: fighter.id, direction: fighter.direction, target: target.id, damage, shot, blocked, ...(hit && move && { move }),
     };
     this.tellWitnesses([fighter, target], message);
+    // Nobody learns from fighting other people, or friends would train in safety.
+    const instructive = isMonster(fighter) || isMonster(target);
+    if (!isMonster(fighter) && !isMonster(target)) this.assail(fighter, target);
 
     if (!isMonster(fighter)) {
       this.changed.add(fighter);
       if (shot && !hit && this.random() < 0.5) this.drop('arrow', 1, target.tile);
-      if (weapon.skill && teaches(stance.skill, other.skill)) {
+      if (instructive && weapon.skill && teaches(stance.skill, other.skill)) {
         this.tellLearned(fighter, learn(fighter, weapon.skill, this.random));
         this.tellLearned(fighter, learn(fighter, 'tactics', this.random));
       }
       // The blow counts, also when the weapon breaks on it.
       if (stance.item && (hit || shot)) this.wearDown(fighter, stance.item, 1);
     }
-    if (isMonster(target)) {
-      if (hit) {
-        this.wound(target, fighter as Character, damage);
-        this.useDose(fighter as Character, target, stance.item);
-        if (move) this.finishMove(fighter as Character, move, target, damage);
-        if (hindrance) {
-          this.unready(fighter as Character);
-          this.refuse(fighter as Character, hindrance);
-        }
-      }
+    if (instructive && shield && teaches((target as Character).skills.parrying, stance.skill)) this.tellLearned(target as Character, learn(target as Character, 'parrying', this.random));
+    // The shield has stopped the blow, also when it breaks on it.
+    if (blocked) this.wearDown(target as Character, shield!, 1);
+    if (isMonster(fighter)) {
+      if (!hit || blocked) return;
+      this.hurt(target as Character, damage);
+      const { poisons } = kindOfMonster(fighter.kind);
+      if (poisons && target.health > 0 && this.random() < poisons) this.poison(target, null);
       return;
     }
-    if (shield && teaches(target.skills.parrying, stance.skill)) this.tellLearned(target, learn(target, 'parrying', this.random));
-    // The shield has stopped the blow, also when it breaks on it.
-    if (blocked) this.wearDown(target, shield!, 1);
-    else if (hit) {
-      this.hurt(target, damage);
-      const { poisons } = kindOfMonster((fighter as Monster).kind);
-      if (poisons && target.health > 0 && this.random() < poisons) this.poison(target, null);
+    if (hit && !blocked) {
+      this.harm(target, fighter, damage);
+      this.useDose(fighter, target, stance.item);
     }
+    // One that a shield stopped is spent too.
+    if (hit && move) this.finishMove(fighter, move, blocked ? null : target, damage);
+    if (hit && hindrance) {
+      this.unready(fighter);
+      this.refuse(fighter, hindrance);
+    }
+  }
+
+  /** Takes health from whoever a character harms. What is no `blow` interrupts nothing and wears nothing. */
+  private harm(who: Fighter, by: Character, damage: number, blow = true): void {
+    if (isMonster(who)) this.wound(who, by, damage, blow);
+    else if (blow) this.hurt(who, damage, by);
+    else this.drain(who, damage, by);
+  }
+
+  private drain(character: Character, damage: number, by: Character | null): void {
+    const assault = by && character.assaults.get(by);
+    if (assault) assault.woundedAt = this.now;
+    this.setHealth(character, character.health - damage);
+    if (character.health === 0) this.die(character);
+  }
+
+  /** Counts a blow or a spell of one character against another, which is a crime when that one is innocent and did not begin. */
+  private assail(by: Character, victim: Character): void {
+    if ((by.assaults.get(victim)?.until ?? 0) > this.now) return;
+    const last = victim.assaults.get(by);
+    const before = last && last.until > this.now ? last : undefined;
+    const crime = !crimeOf(victim, this.now) && (before?.crime ?? true);
+    victim.assaults.set(by, { until: this.now + CRIME_MS, crime, woundedAt: before?.woundedAt ?? -Infinity });
+    if (crime) this.commit(by);
+  }
+
+  private commit(character: Character): void {
+    const before = crimeOf(character, this.now);
+    character.criminalUntil = this.now + CRIME_MS;
+    if (!before) this.tellCrime(character);
+  }
+
+  private tellCrime(character: Character): void {
+    this.tellWitnesses([character], { type: 'crime', id: character.id, crime: crimeOf(character, this.now) });
+  }
+
+  /** Ends what is over of someone's crimes, `passed` milliseconds after the last time, and lets the guards kill murderers. */
+  private judge(character: Character, passed: number): void {
+    if (character.criminalUntil !== -Infinity && !isCriminal(character, this.now)) {
+      character.criminalUntil = -Infinity;
+      this.tellCrime(character);
+    }
+    if (character.murders === 0) return;
+    if (character.lingerUntil === null) {
+      const minute = Math.ceil(character.fades / 60_000);
+      character.fades -= passed;
+      if (character.fades <= 0) {
+        character.fades = FADE_MS;
+        this.setMurders(character, character.murders - 1);
+      } else if (Math.ceil(character.fades / 60_000) !== minute) this.changed.add(character); // often enough to save
+    }
+    if (character.murders < MURDERS || character.health === 0 || !this.map.town || !contains(this.map.town, character.tile)) return;
+    this.tellWitnesses([character], { type: 'guards', id: character.id });
+    this.setHealth(character, 0);
+    this.die(character);
+  }
+
+  private setMurders(character: Character, count: number): void {
+    const before = crimeOf(character, this.now);
+    character.murders = count;
+    this.changed.add(character);
+    if (!this.present.has(character.id)) return;
+    this.send(character, { type: 'murders', count });
+    if (crimeOf(character, this.now) !== before) this.tellCrime(character);
+  }
+
+  /** Reports one of those who wounded a character before it died, or lets them off. */
+  private accuse(character: Character, { id, yes }: Command & { type: 'accuse' }): void {
+    const suspect = character.suspects.find((one) => one.id === id);
+    character.suspects = character.suspects.filter((one) => one !== suspect);
+    // One that was deleted since is not in the roster.
+    if (!suspect || !yes || this.roster.get(suspect.name.toLowerCase()) !== suspect) return;
+    if (suspect.murders === 0) suspect.fades = FADE_MS;
+    this.setMurders(suspect, suspect.murders + 1);
+  }
+
+  private tellSuspects(character: Character): void {
+    if (character.suspects.length > 0) this.send(character, { type: 'murdered', by: character.suspects.map(({ id, name }) => ({ id, name })) });
+  }
+
+  /** Whether someone can step over the border, if that is what it does. If not, its player is told. */
+  private mayCross(character: Character, to: Point): boolean {
+    const from = this.isLawless(character);
+    if (from === isLawless(this.ground, to)) return true;
+    if (from && isCriminal(character, this.now)) {
+      this.refuse(character, 'criminal', Math.ceil((character.criminalUntil - this.now) / 1_000));
+      return false;
+    }
+    if (from || character.agreed) return true;
+    this.send(character, { type: 'border' });
+    return false;
   }
 
   private canStrike(fighter: Fighter, target: Fighter, range: number): boolean {
@@ -1957,13 +2112,13 @@ export class Simulation {
   }
 
   /** Uses the poison on a blade that hit, if there is any and it can do something. That also counts when the blade broke. */
-  private useDose(character: Character, monster: Monster, blade: Item | null): void {
-    if (!blade?.doses || monster.health <= 0 || kindOfMonster(monster.kind).immune || this.poisoned.has(monster)) return;
+  private useDose(character: Character, target: Fighter, blade: Item | null): void {
+    if (!blade?.doses || target.health <= 0 || (isMonster(target) && kindOfMonster(target.kind).immune) || this.poisoned.has(target)) return;
     if (this.items.get(blade.id)) {
       this.items.setDoses(blade, blade.doses - 1);
       if (!blade.doses) this.send(character, { type: 'coated', kind: blade.kind, doses: 0 });
     }
-    this.poison(monster, character);
+    this.poison(target, character);
   }
 
   /** Poisons someone, or renews it. What is already on its way is not put off, or a quick poisoner would do no harm. */
@@ -1981,15 +2136,12 @@ export class Simulation {
   private sicken(): void {
     for (const [who, poison] of this.poisoned) {
       // One that went home is as if nothing had happened to it.
-      if (isMonster(who) && (who.goingHome || who.damage.size === 0)) this.cure(who);
+      if (isMonster(who) ? who.goingHome || who.damage.size === 0 : poison.by && !this.mayHarm(poison.by, who)) this.cure(who);
       else if (this.isDue(poison.due)) {
         poison.due += POISON.everyMs;
         poison.left--;
         if (isMonster(who)) this.wound(who, poison.by!, Math.min(who.health, POISON.damage), false);
-        else {
-          this.setHealth(who, who.health - POISON.damage);
-          if (who.health === 0) this.die(who);
-        }
+        else this.drain(who, POISON.damage, poison.by);
         if (poison.left === 0) this.cure(who);
       }
     }
@@ -2023,15 +2175,14 @@ export class Simulation {
     }
   }
 
-  private hurt(character: Character, damage: number): void {
+  private hurt(character: Character, damage: number, by: Character | null = null): void {
     const place = placeStruck(this.random());
     const struck = this.wornBy(character).find((item) => kindOf(item).slot === place);
     if (struck) this.wearDown(character, struck, 1);
     this.endHealing(character, 'hurt');
     this.endCasting(character, 'hurt');
     if (character.work && isChestJob(character.work.job)) this.rest(character, { reason: 'hurt' });
-    this.setHealth(character, character.health - damage);
-    if (character.health === 0) this.die(character);
+    this.drain(character, damage, by);
   }
 
   private setHealth(character: Character, health: number): void {
@@ -2072,16 +2223,16 @@ export class Simulation {
 
   /** Begins a spell. It must still be possible when it is done, and costs nothing before that. */
   private cast(character: Character, { spell, id }: Command & { type: 'cast' }): void {
-    const target = id > 0 ? this.present.get(id) : this.monsters.get(id);
-    const reason = character.casting ? 'casting' : this.whyNotCast(character, spell, target);
+    const target = this.fighterOf(id);
+    const reason = character.casting ? 'casting' : !this.isDue(character.stunnedUntil) ? 'stunned' : this.whyNotCast(character, spell, target);
     if (reason) {
       this.refuse(character, reason);
       return;
     }
     this.rest(character);
-    if (isMonster(target!) && character.target !== target) {
-      this.setTarget(character, target);
-      this.tellHealth(target);
+    if (!isForPeople(spell) && character.target !== target) {
+      this.setTarget(character, target!);
+      this.tellHealth(target!);
     }
     character.casting = { spell, target: target!, due: Math.max(this.now, character.busyUntil) + kindOfSpell(spell).ms };
     this.tellWitnesses([character], { type: 'casting', id: character.id, spell });
@@ -2090,14 +2241,16 @@ export class Simulation {
   private whyNotCast(character: Character, spell: Spell, target: Fighter | undefined): Refusal | null {
     const { cures, poisons, mana, herbs, task } = kindOfSpell(spell);
     const forPeople = isForPeople(spell);
-    if (!target || !(target === character || (isMonster(target) ? character.monsters.has(target) : character.known.has(target)))) return 'gone';
-    if (isMonster(target) === forPeople) return forPeople ? 'inhuman' : 'peaceful';
+    if (!target || !this.knows(character, target)) return 'gone';
+    if (isMonster(target)) {
+      if (forPeople) return 'inhuman';
+    } else if (!forPeople && !this.mayHarm(character, target)) return 'peaceful';
     if (!isMonster(target) && target.health === 0) return 'lifeless';
     if (this.stacksOf(character, 'spellbook').length === 0) return 'spellbook';
     if (character.skills.magery < task.from * 10) return 'unlearned';
     if (character.mana < mana) return 'mana';
     if (herbs.some((herb) => this.stacksOf(character, herb).length === 0)) return 'noHerbs';
-    if (cures ? !this.poisoned.has(target) : !isMonster(target) && target.health >= mostHealth(target)) return cures ? 'unpoisoned' : 'healthy';
+    if (forPeople && (cures ? !this.poisoned.has(target) : target.health >= mostHealth(target as Character))) return cures ? 'unpoisoned' : 'healthy';
     if (poisons && isMonster(target) && kindOfMonster(target.kind).immune) return 'immune';
     return (isMonster(target) && target.goingHome) || !this.isInRange(character, target, SPELL_RANGE) ? 'unseen' : null;
   }
@@ -2122,7 +2275,8 @@ export class Simulation {
     const { magery } = character.skills; // before this spell teaches any
     const { intelligence } = character.attributes;
     const other = this.stanceOf(target);
-    const works = this.useSkill(character.id, 'magery', task);
+    // Nobody learns from harming other people.
+    const works = isForPeople(spell) || isMonster(target) ? this.useSkill(character.id, 'magery', task) : this.random() < successChance(magery, task);
     const hits = works && (isForPeople(spell) || harms?.sure || this.random() < hitChance(magery, other.skill));
     const amount = !hits || !(harms || heals) ? 0 : harms
       ? Math.min(target.health, damageOfSpell(spell, { intelligence, magery }, other.armour, distance(character.tile, target.tile), this.random()))
@@ -2130,12 +2284,16 @@ export class Simulation {
     this.tellWitnesses([character, target], {
       type: 'spell', id: character.id, spell, target: target.id, direction: character.direction, result: !works ? 'fails' : hits ? 'works' : 'misses', amount,
     });
-    if (isMonster(target)) {
+    if (!isForPeople(spell)) {
       character.foughtAt = this.now;
-      if (hits) this.wound(target, character, amount);
+      if (works && !isMonster(target)) {
+        target.foughtAt = this.now;
+        this.assail(character, target);
+      }
+      if (hits && (harms || isMonster(target))) this.harm(target, character, amount); // poison alone also makes a monster angry
       if (hits && poisons) this.poison(target, character);
     } else if (hits && cures) this.cure(target);
-    else if (hits) this.setHealth(target, target.health + amount);
+    else if (hits) this.setHealth(target as Character, target.health + amount);
   }
 
   /** Ends a spell before it is done. */
@@ -2152,14 +2310,11 @@ export class Simulation {
     for (const witness of witnesses) this.send(witness, message);
   }
 
-  /** Tells whoever is told how healthy someone is: a character itself, and those who fight a monster. */
+  /** Tells whoever is told how healthy someone is: a character itself, and those who fight it. */
   private tellHealth(who: Fighter): void {
     const { id, health } = who;
-    if (!isMonster(who)) {
-      this.send(who, { type: 'health', id, health, maximum: mostHealth(who) });
-      return;
-    }
-    const maximum = MONSTERS[who.kind].health;
+    const maximum = isMonster(who) ? MONSTERS[who.kind].health : mostHealth(who);
+    if (!isMonster(who)) this.send(who, { type: 'health', id, health, maximum });
     for (const other of who.known) if (other.target === who) this.send(other, { type: 'health', id, health, maximum });
   }
 
@@ -2170,10 +2325,17 @@ export class Simulation {
     if (open.size > 0) this.send(character, { type: 'closed', ids: [...open] });
     this.interrupt(character, 'died');
     this.poisoned.delete(character);
+    this.leaveAlone(character);
     if (character.healer) this.endHealing(character.healer, 'left');
     this.tellGhost(character); // before there is a corpse, for whoever sees it fall
-    const corpse = this.items.createCorpse(
-      { of: 'person', name, looks: looksOf(character), worn: this.wornOn(character), direction, owner: id, heir: name, until: null }, { in: 'ground', ...tile }, this.time,
+    const lawless = this.isLawless(character);
+    const innocent = !crimeOf(character, this.now);
+    character.suspects = innocent ? [...character.assaults].flatMap(([who, { crime, woundedAt }]) => (crime && woundedAt > this.now - MURDER_MS ? [who] : [])) : [];
+    character.assaults.clear();
+    const corpse = this.items.createCorpse({
+      of: 'person', name, looks: looksOf(character), worn: this.wornOn(character), direction, owner: id, heir: name,
+      until: lawless ? this.time : null, ...(lawless && innocent && { innocent }),
+    }, { in: 'ground', ...tile }, this.time,
     );
     const inside = { in: 'bag', bag: corpse.id } as const;
     const worn = this.wornBy(character);
@@ -2183,6 +2345,7 @@ export class Simulation {
     for (const item of worn) this.items.move(item, item.amount, this.spotIn(inside), this.time);
     this.sendLoad(character);
     this.tellRemains(character);
+    this.tellSuspects(character);
     if (character.lingerUntil !== null) this.vanish(character);
   }
 
@@ -2205,8 +2368,10 @@ export class Simulation {
   }
 
   private askHealer(character: Character): void {
-    const { healer } = this.map;
-    if (!healer || !canReach(this.map, character.tile, healer, SHOP_REACH)) this.refuse(character, 'far');
+    const { healer, hermit } = this.map;
+    const near = [healer, hermit].find((one) => one && canReach(this.map, character.tile, one, SHOP_REACH));
+    if (!near) this.refuse(character, 'far');
+    else if (near === healer && character.murders >= MURDERS) this.refuse(character, 'murderer');
     else if (this.poisoned.has(character)) this.cure(character);
     else if (character.health > 0) this.send(character, { type: 'well' });
     else {
@@ -2635,7 +2800,7 @@ export class Simulation {
 
   /** Takes a piece out of a rock or tree, which had one left, and returns what it turns out to be of. */
   private dig(character: Character, source: Source, skill: Skill, target: Point): Material | undefined {
-    const { area, holds, emptyUntil } = this.resources.take(source, target, this.time)!;
+    const { area, holds, emptyUntil } = this.resources.take(source, target, this.time, this.isLawless(character))!;
     if (emptyUntil !== null) this.break(target, emptyUntil);
     if (!holds) return undefined;
     if (character.skills[skill] >= rankOf(holds) * 10) return this.random() < BETTER_SHARE ? holds : undefined;
@@ -3020,10 +3185,14 @@ export class Simulation {
 
   private moveItem(character: Character, { id, amount, to }: Command & { type: 'move' }): void {
     const item = this.items.get(id);
+    const corpse = item && this.items.corpseAround(item);
     const reason = !item || amount > item.amount ? 'gone'
       : this.whyNotTouch(character, item) ?? this.tryMove(character, item, amount, to);
     if (reason) this.refuse(character, reason);
-    else this.sendLoad(character);
+    else {
+      this.sendLoad(character);
+      this.rob(character, corpse);
+    }
     // Whoever looked into a bag that moved away was near it, and so near whoever moved it.
     if (item && !reason && kindOf(item).bag) {
       for (const other of this.grid.near(character.tile)) this.closeLost(other);
@@ -3038,12 +3207,18 @@ export class Simulation {
       this.refuse(character, reason);
       return;
     }
-    const left = [...this.items.inBag(id)].map((item) => this.tryMove(character, item, item.amount, { in: 'pack', at: null }))
-      .find((refusal) => refusal !== null);
+    const refusals = [...this.items.inBag(id)].map((item) => this.tryMove(character, item, item.amount, { in: 'pack', at: null }));
+    if (refusals.includes(null)) this.rob(character, corpse);
+    const left = refusals.find((refusal) => refusal !== null);
     if (left) this.refuse(character, left);
     this.sendLoad(character);
     // Bags that were in it may have been open to others.
     for (const other of this.grid.near(character.tile)) this.closeLost(other);
+  }
+
+  /** Something was taken out of a corpse, if it was one, which may be a crime. */
+  private rob(character: Character, corpse: Item | undefined): void {
+    if (corpse?.corpse!.innocent && corpse.corpse!.owner !== character.id) this.commit(character);
   }
 
   /** Moves the item if the rules allow it, and otherwise returns why not. */
@@ -3333,6 +3508,10 @@ export class Simulation {
     this.send(character, { type: 'mana', mana: character.mana, maximum: mostMana(character) });
     if (this.poisoned.has(character)) this.send(character, { type: 'poisoned', id: character.id, poisoned: true });
     if (character.moveAt > this.now) this.tellReady(character);
+    const crime = crimeOf(character, this.now);
+    if (crime) this.send(character, { type: 'crime', id: character.id, crime });
+    if (character.murders > 0) this.send(character, { type: 'murders', count: character.murders });
+    this.tellSuspects(character);
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
     if (items.length > 0) this.send(character, { type: 'items', items: items.map(viewItem) });
     this.tellDeparted(character);
@@ -3396,6 +3575,8 @@ export class Simulation {
       }
       character.known.delete(other);
       other.known.delete(character);
+      if (character.target === other) this.setTarget(character, null);
+      if (other.target === character) this.setTarget(other, null);
       this.send(character, { type: 'leave', id: other.id });
       this.send(other, { type: 'leave', id: character.id });
     }
@@ -3443,8 +3624,9 @@ export class Simulation {
       const { id, kind, direction, tile } = who;
       return { type: 'enter', id, name: MONSTERS[kind].name, direction, working: false, monster: kind, ...(this.poisoned.has(who) && { poisoned: true }), ...tile };
     }
+    const crime = crimeOf(who, this.now);
     return {
-      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.casting && { casting: who.casting.spell }), ...(who.health === 0 && { ghost: true }), ...(this.poisoned.has(who) && { poisoned: true }), ...(who.title && { title: who.title }),
+      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.casting && { casting: who.casting.spell }), ...(who.health === 0 && { ghost: true }), ...(this.poisoned.has(who) && { poisoned: true }), ...(who.title && { title: who.title }), ...(crime && { crime }),
     };
   }
 
@@ -3510,6 +3692,15 @@ function isMonster(fighter: Fighter): fighter is Monster {
   return 'kind' in fighter;
 }
 
+function isCriminal({ criminalUntil }: Character, now: number): boolean {
+  return criminalUntil > now;
+}
+
+/** What everyone sees of someone's crimes. Without any, it is innocent. */
+function crimeOf(character: Character, now: number): Crime | null {
+  return character.murders >= MURDERS ? 'murderer' : isCriminal(character, now) ? 'criminal' : null;
+}
+
 function hasMuted(listener: Character, speaker: Character): boolean {
   return speaker.account !== null && listener.muted.has(speaker.account);
 }
@@ -3520,6 +3711,7 @@ function atRest() {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
     open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, readied: null, moveAt: 0, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
+    stunnedUntil: -Infinity, agreed: false, criminalUntil: -Infinity, assaults: new Map<Character, Assault>(), suspects: [],
     healing: null, healer: null, casting: null, manaAt: 0, added: { health: 0, mana: 0 }, title: null, muted: new Set<number>(),
   };
 }
@@ -3543,6 +3735,6 @@ function describe(character: Character): CharacterView {
 }
 
 function record(character: Character): CharacterRecord {
-  const { looks, tint, template, skills, attributes, locks, health, mana, account } = character;
-  return { ...describe(character), looks, tint, account, template, health, mana, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
+  const { looks, tint, template, skills, attributes, locks, health, mana, account, murders, fades } = character;
+  return { ...describe(character), looks, tint, account, template, health, mana, murders, fades: Math.ceil(fades), skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
 }

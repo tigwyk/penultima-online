@@ -85,11 +85,11 @@ test('a spear and a mace are used as a sword is, and teach their own skills', ()
   }
 });
 
-test('nobody but a monster in view can be attacked', () => {
+test('nobody but a monster in view can be attacked in the Heartland', () => {
   const w = fightWorld({ items: [SWORD], random: always });
   for (const id of [BOB, ANN, 77, -77]) w.do(ANN, { type: 'attack', id });
   const messages = w.run(5_000);
-  expect(told(messages, ANN, 'refused').map(({ reason }) => reason)).toEqual(['peaceful', 'peaceful', 'peaceful', 'gone']);
+  expect(told(messages, ANN, 'refused').map(({ reason }) => reason)).toEqual(['peaceful', 'peaceful', 'gone', 'gone']);
   expect(told(messages, ANN, 'swing').filter(({ id }) => id === ANN)).toEqual([]);
 });
 

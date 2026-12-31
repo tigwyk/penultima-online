@@ -5,7 +5,7 @@ import type { Point } from './tiles.ts';
 import { contains, type Breakable, type Ground, type Rect, type SpawnArea } from './world-map.ts';
 
 /** An empty square map for tests, with obstacles where asked. Everyone starts around `spawn`. */
-export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], breakables = [], locks = [], shopkeeper = null, healer = null, banker = null, forester = null, spawnAreas = [], herbAreas = [], stairs = [], regions = [] }: {
+export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128, y: 128 }, inn, sources = [], breakables = [], locks = [], shopkeeper = null, healer = null, banker = null, forester = null, hermit = null, guards = [], town = null, border = null, spawnAreas = [], herbAreas = [], stairs = [], regions = [] }: {
   size?: number;
   blocked?: [x: number, y: number][];
   walls?: [x: number, y: number, edges: number][];
@@ -15,6 +15,10 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
   healer?: Point | null;
   banker?: Point | null;
   forester?: Point | null;
+  hermit?: Point | null;
+  guards?: Point[];
+  town?: Rect | null;
+  border?: Rect | null;
   spawnAreas?: SpawnArea[];
   herbAreas?: HerbArea[];
   /** These block their tiles. */
@@ -32,7 +36,7 @@ export function testMap({ size = 256, blocked = [], walls = [], spawn = { x: 128
   return {
     size,
     spawn: { ...spawn, width: 1, height: 1 },
-    shopkeeper, healer, banker, forester, spawnAreas, herbAreas, regions,
+    shopkeeper, healer, banker, forester, hermit, guards, town, border, spawnAreas, herbAreas, regions,
     buildings: inn ? [inn] : [],
     isGrass: () => true,
     isOpen: ({ x, y }) => x >= 0 && y >= 0 && x < size && y < size && !closed.has(y * size + x),

@@ -194,6 +194,7 @@ export class Bot {
         if (this.walker && distance(this.walker.tile, message) > MAX_UNTAKEN_STEPS) this.misplaced++;
         this.id = message.id;
         this.welcomed = true;
+        this.send({ type: 'agree' }); // or it would be stopped at the border of the Lawless Lands
         this.epoch = 0;
         this.neighbours.clear();
         this.land = new Land(this.map);

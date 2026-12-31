@@ -8,8 +8,8 @@ interface KindOfMaterial {
   skill: number;
   /** What it comes as before something is made of it. */
   raw: readonly ItemKind[];
-  /** Where it is found, and in what share of those resource areas. Missing on what comes from animals. */
-  found?: { in: Source; share: number };
+  /** Where it is found, and in what share of those resource areas. Missing on what comes from animals. `lawless` is only in the Lawless Lands. */
+  found?: { in: Source; share: number; lawless?: true };
   /** The shares by which it makes things better: how long all last, what weapons do, and what armour and shields keep off. */
   durability?: number;
   damage?: number;
@@ -25,6 +25,7 @@ export const MATERIALS = {
   copper: { name: 'copper', skill: 50, raw: ['ore', 'ingot'], found: { in: 'rock', share: 0.2 }, durability: 0.5 },
   silver: { name: 'silver', skill: 65, raw: ['ore', 'ingot'], found: { in: 'rock', share: 0.1 }, undead: 0.5 },
   steelstone: { name: 'steelstone', skill: 80, raw: ['ore', 'ingot'], found: { in: 'rock', share: 0.05 }, damage: 0.1, protection: 0.1 },
+  starmetal: { name: 'starmetal', skill: 95, raw: ['ore', 'ingot'], found: { in: 'rock', share: 0.1, lawless: true }, durability: 0.25, damage: 0.15, protection: 0.15 },
   oak: { name: 'oak', skill: 50, raw: ['log'], found: { in: 'tree', share: 0.2 }, durability: 0.5 },
   ash: { name: 'ash', skill: 70, raw: ['log'], found: { in: 'tree', share: 0.1 }, speed: 0.05 },
   yew: { name: 'yew', skill: 85, raw: ['log'], found: { in: 'tree', share: 0.05 }, damage: 0.1 },
@@ -58,11 +59,11 @@ export function materialsFor(raw: ItemKind): Material[] {
 }
 
 /** What a resource area holds besides the plain material, if anything. `roll` is random, from 0 up to 1. */
-export function drawMaterial(source: Source, roll: number): Material | null {
+export function drawMaterial(source: Source, roll: number, lawless = false): Material | null {
   let left = 1 - roll;
   for (const material of Object.keys(MATERIALS) as Material[]) {
     const { found } = propertiesOf(material);
-    if (found?.in === source && (left -= found.share) <= 0) return material;
+    if (found?.in === source && (lawless || !found.lawless) && (left -= found.share) <= 0) return material;
   }
   return null;
 }

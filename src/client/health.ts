@@ -19,6 +19,7 @@ export class HealthBars {
   /** When the next move can be readied. */
   private restsUntil = 0;
   private readonly sated = document.createElement('p');
+  private readonly lawless = document.createElement('p');
   private thirst = 0;
   private readonly panel = document.createElement('section');
   private readonly window: ItemWindow;
@@ -34,11 +35,14 @@ export class HealthBars {
     this.mana.element.hidden = true;
     this.sated.className = 'sated';
     this.sated.hidden = true;
+    this.lawless.className = 'lawless';
+    this.lawless.textContent = 'Lawless Lands';
+    this.lawless.hidden = true;
     this.move.type = 'button';
     this.move.className = 'special';
     this.move.hidden = true;
     this.move.addEventListener('click', onMove, { signal });
-    this.panel.append(this.own.element, this.mana.element, this.move, this.sated);
+    this.panel.append(this.lawless, this.own.element, this.mana.element, this.move, this.sated);
     this.window = new ItemWindow(root, 'Target', onStop, signal);
     this.window.element.classList.add('foe');
     this.window.close.ariaLabel = 'Stop fighting';
@@ -57,6 +61,11 @@ export class HealthBars {
   showMana(mana: number, maximum: number): void {
     this.manaNow = mana;
     this.mana.show('Your mana', mana, maximum, 'Mana: ');
+  }
+
+  /** Whether the player is where anyone may attack it. */
+  setLawless(on: boolean): void {
+    this.lawless.hidden = !on;
   }
 
   /** Whether the player has any use for mana. */

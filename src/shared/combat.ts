@@ -108,7 +108,10 @@ export function gearDetails(made: Made): string | null {
     return `Blocks ${least} of blows and arrows completely,\nor up to ${most} at 100 Parrying`;
   }
   const protection = protectionOf(made);
-  if (!protection) return weaponDetails(made.kind);
+  if (!protection) {
+    const weapon = weaponDetails(made.kind);
+    return weapon && made.maker ? `${weapon}\nExceptional: does ${percentOf(EXCEPTIONAL.damage)} more damage` : weapon;
+  }
   const piece = pieceOf(made.kind);
   return [
     `Keeps off ${percentOf(protection)} of the damage`,

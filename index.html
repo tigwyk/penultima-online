@@ -150,6 +150,8 @@
       #log .notice { color: #ffd98a; }
       .criminal { color: #b9b9b9; }
       .murderer { color: #ff7a6a; }
+      .enemy { color: #ffb04a; }
+      #log .guild-talk { color: #9fe0b0; }
       #speech {
         box-sizing: border-box; width: 100%; margin-top: 6px; padding: 8px 10px; font: inherit;
       }
@@ -375,6 +377,16 @@
       .house li button { padding: 2px 8px; }
       .house .lacking { color: #ffb0a0; }
       .house input:focus { outline: 2px solid #ffe28a; }
+      .guild { width: min(330px, calc(100vw - 40px)); max-height: calc(100vh - 270px); padding-right: 8px; }
+      .guild h3 { margin: 0; }
+      .guild > div { display: grid; gap: 6px; justify-items: start; }
+      .guild ul { gap: 8px; }
+      .guild li { flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
+      .guild li p { flex: 1 0 100%; }
+      .guild .member { flex-wrap: nowrap; }
+      .guild .member p { flex: 1; }
+      .guild .away { color: var(--quiet); }
+      .guild small { display: block; font-size: 13px; }
       .vendor { max-height: calc(100vh - 110px); overflow-y: auto; }
       .vendor .rows li { grid-template-columns: 32px 1fr; }
       .vendor form { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
@@ -418,12 +430,13 @@
         #bar { gap: 8px; }
         #bar kbd, .special kbd, .actions kbd { display: none; }
         .trail { left: 50% !important; top: 72px !important; max-width: calc(100vw - 24px); }
-        #panels { gap: 5px; }
-        #panels button { padding: 6px 8px; font-size: 15px; }
+        #panels { gap: 3px; }
+        #panels button { padding: 6px 5px; font-size: 14px; }
         #chat { bottom: calc(150px + var(--lawless, 0px) + var(--unseen, 0px) + var(--mana, 0px) + var(--move, 0px)); }
         #log { max-height: 6em; }
         .ghost { bottom: calc(250px + var(--lawless, 0px) + var(--unseen, 0px)); }
         .house, .vendor { max-height: calc(100vh - 230px); }
+        .guild { max-height: calc(100vh - 290px); }
       }
       [hidden] { display: none !important; }
     </style>
@@ -532,7 +545,7 @@
       </dl>
       <h3>Fight</h3>
       <dl>
-        <dt>Attack</dt><dd>Double-click a monster or animal, or <kbd>R</kbd> for the nearest. In the Lawless Lands also a player, but <kbd>R</kbd> never picks one</dd>
+        <dt>Attack</dt><dd>Double-click a monster or animal, or <kbd>R</kbd> for the nearest. In the Lawless Lands also a player, and anywhere outside the town an enemy in a war of guilds, but <kbd>R</kbd> never picks one</dd>
         <dt>Strike back at a player</dt><dd><kbd>Y</kbd>, or double-click them</dd>
         <dt>Smash</dt><dd>Double-click a barrel, crate, pot or hay bale outside the town, or <kbd>F</kbd> next to it. The chests of a dungeon open in the same way, but not while something is after you</dd>
         <dt>Take the stairs</dt><dd>Walk onto them. Ghosts can too, monsters cannot</dd>
@@ -554,13 +567,23 @@
       </dl>
       <h3>The Lawless Lands</h3>
       <dl>
-        <dt>Where</dt><dd>Everything beyond the bridge south of the town. There players may attack each other, and anyone can take what lies in a corpse. No player can harm another anywhere else</dd>
+        <dt>Where</dt><dd>Everything beyond the bridge south of the town. There players may attack each other, and anyone can take what lies in a corpse. Anywhere else no player can harm another, except fighters of guilds at war</dd>
         <dt>What for</dt><dd>Starmetal, the best metal of all, lies only in the rocks there. It takes 95 Mining and Blacksmithing</dd>
         <dt>Become a criminal</dt><dd>By attacking an innocent there, or taking from the corpse of one. For 2 minutes your name is grey, anyone may attack you without a crime, and you can neither go north nor enter a house. To strike back at whoever attacked you is no crime</dd>
         <dt>Become a murderer</dt><dd>If innocents you wounded die within a minute, they can report you. After 5 reports your name is red, the guards kill you if you come into town, and the healer turns you away. One report is forgotten for every 8 hours you play</dd>
         <dt>Fight at the altar</dt><dd>In the Withered Wood, in the south-west, the dead rise at an altar in four waves. A brazier is lit for each that is beaten, and near it you read how many are left. Then the Withered King comes, whom nobody should face alone. Go with four or more, bring bandages, and step back when you are badly hurt</dd>
         <dt>Get your share</dt><dd>When the king falls, whoever fought there, still lives and has not left shares 1,200 gold and 36 ingots of starmetal by the damage each did, from the first wave on. One magic item and his armour go to someone by lot. After ten minutes without a kill it all begins again, and once the king has fallen the altar rests for one or two hours, its flames blue</dd>
         <dt>Return to life there</dt><dd>Click the hermit at Old Varrow, just beyond the bridge. He serves everyone</dd>
+      </dl>
+      <h3>Guilds and wars</h3>
+      <dl>
+        <dt>Found a guild</dt><dd><kbd>P</kbd> or the Guild button, for 1,000 gold. Its sign of 2 to 4 letters stands behind the name of each member</dd>
+        <dt>Invite someone</dt><dd>Right-click them, or by name in the guild window. Only the leader and up to 5 officers can, and nobody joins without saying yes. A guild has 50 members at most</dd>
+        <dt>Talk to your guild</dt><dd>Type /g before what you say. All members who are playing read it, wherever they are</dd>
+        <dt>Go to war</dt><dd>The leader challenges another guild in the guild window, and their leader has a day to accept. Every enemy fighter you fell counts, each once in 10 minutes. The first side with 10 wins, or whoever leads after 7 days. Leaders can also make peace or give up</dd>
+        <dt>Be a fighter</dt><dd>Only members who chose it in the guild window take part. Fighters of guilds at war can attack each other anywhere but in town and in houses, and see "at war" over each other's heads. It is no crime. Double-click one to attack. To stop being a fighter, or to leave the guild as one, takes 10 minutes</dd>
+        <dt>Die in a war</dt><dd>Your things wear a little, and only you can open your corpse. In the Lawless Lands anyone can, as always</dd>
+        <dt>Heal a fighter</dt><dd>For 10 seconds after each blow of a war only fighters of the same guild can, unless you all are in the Lawless Lands</dd>
       </dl>
       <h3>Magic</h3>
       <dl>
@@ -590,6 +613,7 @@
         <button id="show-pack" type="button">Backpack <kbd>I</kbd></button>
         <button id="show-worn" type="button">Worn <kbd>C</kbd></button>
         <button id="show-skills" type="button">Skills <kbd>K</kbd></button>
+        <button id="show-guild" type="button">Guild <kbd>P</kbd></button>
         <button id="show-radar" type="button">Radar <kbd>M</kbd></button>
         <button id="show-help" type="button">Help <kbd>?</kbd></button>
       </div>

@@ -13,6 +13,7 @@ import {
   BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
   type Destination, type ItemKind, type ItemView, type Offer, type Place, type Repairs, type Worn,
 } from '../shared/items.ts';
+import { AID_MS, GUILD_COST, INVITATION_MS, type GuildCommand, type GuildView, type InvitationView } from '../shared/guilds.ts';
 import { CHEST_LOCKS, CHEST_PICK_MS, PRACTICE, PRACTICE_BREAKS } from '../shared/locks.ts';
 import { ALTAR_SIGHT, SPOILS, shareOut, type AltarState } from '../shared/altar.ts';
 import { CRIME_MS, FADE_MS, MURDERS, MURDER_MS, isLawless, type Crime } from '../shared/lawless.ts';
@@ -37,6 +38,7 @@ import { contains, sightOf, tilesIn, type Ground, type Rect, type SpawnArea } fr
 import { ALERT_MS, CALM_MS, HIDE_TASK, MOST_TRACKS, STEP_BACK_MS, TRAIL_MS, TRY_MS, findChance, searchRange, stepsUnseen, trackRange } from '../shared/stealth.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
+import { Guilds, type GuildRecord, type WarRecord } from './guilds.ts';
 import { Herbs } from './herbs.ts';
 import { Altar } from './altar.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
@@ -152,6 +154,8 @@ export interface World {
   /** Rocks, trees and herds that are not full, or were not for a while, and what resource areas hold. */
   resources: ResourceRecord[];
   houses?: HouseRecord[];
+  guilds?: GuildRecord[];
+  wars?: WarRecord[];
   /** The highest id that any character ever had, because deleted ones may live on in logs. */
   lastCharacter?: number;
 }
@@ -161,6 +165,8 @@ export interface Changes extends World {
   removedItems: number[];
   removedCharacters?: number[];
   removedHouses?: number[];
+  removedGuilds?: number[];
+  removedWars?: number[];
   /** Happened since the last snapshot. */
   gold: GoldRecord[];
 }
@@ -366,6 +372,16 @@ export interface Character extends Sheet {
   fades: number;
   /** Who attacked it, without having been attacked by it before. */
   assaults: Map<Character, Assault>;
+  /** The sign of its guild, as others were told. */
+  sign: string | null;
+  /** Who in view is its enemy in a war, as its player was told. */
+  foes: Set<Character>;
+  /** When enemies in a war last wounded it, by their ids. */
+  wounds: Map<number, number>;
+  /** Until then only fighters of its own guild can heal it in the Heartland. */
+  aidUntil: number;
+  /** The guilds that ask it to join, by their ids: who asked, and until what time of the world. Never saved. */
+  invitations: Map<number, { by: number; until: number }>;
   /** Whom it can still report for its last death. */
   suspects: Character[];
   /** When it last struck or was struck. */
@@ -424,6 +440,9 @@ export class Simulation {
   private readonly present = new Map<number, Character>();
   /** Everyone who has ever joined, by lower-case name. */
   private readonly roster = new Map<string, Character>();
+  /** The same by id. */
+  private readonly people = new Map<number, Character>();
+  private readonly guilds: Guilds;
   /** Who is poisoned. Never saved. */
   private readonly poisoned = new Map<Fighter, Poisoning>();
   /** Never saved either. */
@@ -468,7 +487,7 @@ export class Simulation {
   private readonly graceMs: number;
   private lastTradeVersion = 0;
 
-  constructor({ random, map, characters = [], items = [], resources = [], houses = [], time = 0, lastCharacter = 0, graceMs = COLLAPSE_GRACE_MS }: {
+  constructor({ random, map, characters = [], items = [], resources = [], houses = [], guilds = [], wars = [], time = 0, lastCharacter = 0, graceMs = COLLAPSE_GRACE_MS }: {
     random: () => number; map: Ground; graceMs?: number;
   } & Partial<World>) {
     this.timeOffset = time;
@@ -495,12 +514,25 @@ export class Simulation {
     this.sight = sightOf(this.map);
     this.herbs = new Herbs(map.herbAreas, this.items, (tile) => map.isOpen(tile) && !this.map.houseAt(tile), random);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
-      this.roster.set(rest.name.toLowerCase(), {
+      this.enrol({
         murders: 0, fades: 0, ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
       });
     }
     this.lastCharacter = characters.reduce((highest, { id }) => Math.max(highest, id), lastCharacter);
     const world = this;
+    this.guilds = new Guilds({
+      get time() { return world.time; },
+      nameOf: (id) => this.people.get(id)?.name ?? 'Someone',
+      tell: (ids, news, about) => {
+        for (const id of ids) {
+          const character = this.present.get(id);
+          if (character) this.send(character, { type: 'guildNews', news, ...about });
+        }
+      },
+      announce: (winner, loser, how) => {
+        for (const character of this.present.values()) this.send(character, { type: 'warOver', winner: winner.name, loser: loser.name, how });
+      },
+    }, guilds, wars, (id) => this.people.has(id));
     this.monsters = new Monsters({
       map: this.map, random,
       get now() { return world.now; },
@@ -514,6 +546,11 @@ export class Simulation {
       tellHealth: (monster) => this.tellHealth(monster),
     });
     this.altar = map.altar && new Altar(map.altar, this.monsters, random);
+  }
+
+  private enrol(character: Character): void {
+    this.roster.set(character.name.toLowerCase(), character);
+    this.people.set(character.id, character);
   }
 
   private get land(): TreasureLand {
@@ -1077,7 +1114,7 @@ export class Simulation {
     this.changed.add(character);
     for (const other of this.updateKnown(character)) {
       this.send(other, { type: 'leave', id: character.id });
-      this.send(other, this.arrival(character));
+      this.show(other, character);
     }
     const now = this.itemsInView(character.tile);
     const appeared = now.filter((item) => !before.delete(item));
@@ -1137,6 +1174,7 @@ export class Simulation {
       this.interrupt(character);
       this.vanish(character);
     }
+    this.guilds.forget(id);
     this.items.removeAllOf(id, this.time);
     for (const house of [...this.map.houses.values()]) if (house.friends?.includes(id)) this.setHouse({ ...house, friends: house.friends.filter((friend) => friend !== id) });
     for (const vendor of [...this.map.houses.values()].flatMap(({ vendors = [] }) => vendors.filter(({ renter }) => renter === id))) {
@@ -1144,6 +1182,7 @@ export class Simulation {
       this.discharge(vendor.id);
     }
     this.roster.delete(character.name.toLowerCase());
+    this.people.delete(id);
     this.changed.delete(character);
     this.removed.push(id);
   }
@@ -1162,8 +1201,9 @@ export class Simulation {
     this.changed.add(character);
     for (const other of character.seenBy) {
       this.send(other, { type: 'leave', id });
-      this.send(other, this.arrival(character));
+      this.show(other, character);
     }
+    this.guilds.refresh(id);
   }
 
   /** Everyone in the world. `seconds` is how long one stays whose player is gone. */
@@ -1197,7 +1237,7 @@ export class Simulation {
         attributes: { strength: 0, dexterity: 0, intelligence: 0 }, locks: noLocks(),
         tile: this.spawnTile(), direction: 2, health: 0, mana: 0, murders: 0, fades: 0, ...atRest(),
       };
-      this.roster.set(key, character);
+      this.enrol(character);
     }
     if (choice && !character.looks) {
       character.looks = choice.looks;
@@ -1211,11 +1251,14 @@ export class Simulation {
     character.altar = character.trail = null;
     this.interrupt(character);
     character.lingerUntil = null;
+    character.sign = this.guilds.of(character.id)?.sign ?? null;
+    this.guilds.see(character.id);
     if (this.present.has(character.id)) {
       // Messages still waiting were meant for the connection this one replaces.
       this.outbox = this.outbox.filter(({ to }) => to !== character.id);
       this.send(character, { type: 'welcome', ...describe(character), worn: this.wornOn(character) });
-      for (const other of [...character.known, ...character.monsters]) this.send(character, this.arrival(other));
+      for (const other of character.known) this.show(character, other);
+      for (const monster of character.monsters) this.send(character, this.arrival(monster));
       this.introduce(character);
       return character.id;
     }
@@ -1262,6 +1305,7 @@ export class Simulation {
     const safe = (yours || friend || this.map.buildingAt(character.tile)?.name === 'inn') && this.now >= character.foughtAt + FIGHT_MS;
     if (safe || character.health === 0) this.vanish(character);
     else character.lingerUntil = this.now + LINGER_MS;
+    this.guilds.see(id);
   }
 
   /** Ends everything a character is doing or was about to do. */
@@ -1286,10 +1330,12 @@ export class Simulation {
     this.grid.remove(character);
     for (const other of character.seenBy) {
       other.known.delete(character);
+      other.foes.delete(character);
       this.send(other, { type: 'leave', id });
     }
     for (const other of character.known) other.seenBy.delete(character);
     character.known.clear();
+    character.foes.clear();
     character.seenBy.clear();
     character.hidden = character.trail = null;
     character.tracks.clear();
@@ -1446,7 +1492,157 @@ export class Simulation {
 
   private isPlayed(name: string): boolean {
     const character = this.roster.get(name.toLowerCase());
-    return character !== undefined && this.present.has(character.id) && character.lingerUntil === null;
+    return character !== undefined && this.isPlaying(character.id);
+  }
+
+  private isPlaying(id: number): boolean {
+    return this.present.get(id)?.lingerUntil === null;
+  }
+
+  /** Says something to all of the speaker's guild who are playing. The text must be clean and short enough already. */
+  guildSay(id: number, text: string): void {
+    const speaker = this.present.get(id);
+    if (!speaker) return;
+    const guild = this.guilds.of(id);
+    if (!guild) return this.refuse(speaker, 'guildless');
+    if (!this.maySpeak(speaker)) return;
+    const heard = guild.members.flatMap((member) => this.present.get(member.id) ?? []).filter((listener) => listener.lingerUntil === null && !hasMuted(listener, speaker));
+    for (const listener of heard) this.send(listener, { type: 'guildSay', name: speaker.name, text });
+    this.log(speaker, text, `[${guild.sign}]`, heard.map((listener) => listener.id));
+  }
+
+  /** Does at once what a player asks for in the guild window. */
+  guild(id: number, command: GuildCommand): void {
+    const character = this.present.get(id);
+    if (!character) return;
+    const reason = this.changeGuild(character, command);
+    if (reason) this.refuse(character, reason);
+  }
+
+  private changeGuild(character: Character, command: GuildCommand): Refusal | null {
+    const { guilds } = this;
+    const { id } = character;
+    switch (command.do) {
+      case 'found': {
+        const { name, sign } = command;
+        const reason = guilds.whyNotFound(id, name, sign) ?? (sumOf(this.stacksOf(character, 'gold')) < GUILD_COST ? 'poor' : null);
+        if (reason) return reason;
+        this.spend(character, { kind: 'gold', amount: GUILD_COST }, { who: id, reason: 'guild' });
+        this.sendLoad(character);
+        guilds.found(id, name, sign);
+        return null;
+      }
+      case 'invite': return this.invite(character, command.name);
+      case 'answer': {
+        const invitation = character.invitations.get(command.id);
+        if (!invitation || invitation.until <= this.time) return 'uninvited';
+        if (command.yes) {
+          const reason = guilds.join(id, command.id);
+          if (reason) return reason;
+          character.invitations.clear();
+          return null;
+        }
+        character.invitations.delete(command.id);
+        const by = this.present.get(invitation.by);
+        if (by) this.send(by, { type: 'guildNews', news: 'declined', name: character.name });
+        this.tellGuild(character);
+        return null;
+      }
+      case 'leave': return guilds.leave(id);
+      case 'remove': return guilds.remove(id, command.id);
+      case 'rank': return guilds.setRank(id, command.id, command.rank);
+      case 'disband': return guilds.disband(id);
+      case 'fight': return guilds.setFighting(id, command.on);
+      case 'challenge': {
+        if (this.now < character.askAfter) return 'soon';
+        const reason = guilds.challenge(id, command.name);
+        if (!reason) character.askAfter = this.now + ASK_MS;
+        return reason;
+      }
+      case 'war': return guilds.answerWar(id, command.id, command.yes);
+      case 'peace': return guilds.makePeace(id, command.id);
+      case 'giveUp': return guilds.giveUp(id, command.id);
+    }
+  }
+
+  private invite(character: Character, name: string): Refusal | null {
+    const whom = this.roster.get(name.toLowerCase());
+    if (!whom || !this.isPlaying(whom.id)) {
+      this.send(character, { type: 'absent', name: whom?.name ?? name });
+      return null;
+    }
+    const reason = this.guilds.whyNotInvite(character.id, whom.id) ?? (this.now < character.askAfter ? 'soon' : null);
+    if (reason) return reason;
+    character.askAfter = this.now + ASK_MS;
+    this.send(character, { type: 'guildNews', news: 'invited', name: whom.name });
+    if (hasMuted(whom, character)) return null; // the muted are not told
+    whom.invitations.set(this.guilds.of(character.id)!.id, { by: character.id, until: this.time + INVITATION_MS });
+    this.tellGuild(whom);
+    return null;
+  }
+
+  /** Those that still hold. */
+  private invitationsOf(character: Character): InvitationView[] {
+    return [...character.invitations].flatMap(([id, { by, until }]) => {
+      const guild = this.guilds.guilds.get(id);
+      return !guild || until <= this.time ? [] : [{
+        id, name: guild.name, sign: guild.sign, by: this.people.get(by)?.name ?? 'Someone', members: guild.members.length, wars: this.guilds.enemyNames(guild),
+      }];
+    });
+  }
+
+  /** Tells a player how its guild is now. */
+  private tellGuild(character: Character, views = new Map<GuildRecord, GuildView>()): void {
+    const guild = this.guilds.of(character.id);
+    let view = guild && views.get(guild);
+    if (guild && !view) {
+      view = this.guilds.view(guild, (id) => {
+        const { name, skills } = this.people.get(id)!;
+        return { name, title: titleOf(skills), playing: this.isPlaying(id) };
+      });
+      views.set(guild, view);
+    }
+    this.send(character, { type: 'guild', guild: view ?? null, invitations: guild ? [] : this.invitationsOf(character) });
+  }
+
+  /** Tells everyone whom a change in a guild or a war concerns, once for all that happened since the last tick. */
+  private tellGuilds(): void {
+    const stale = this.guilds.takeStale();
+    if (stale.size === 0) return;
+    const views = new Map<GuildRecord, GuildView>();
+    for (const id of stale) {
+      const character = this.present.get(id);
+      if (!character) continue;
+      this.tellGuild(character, views);
+      const sign = this.guilds.of(id)?.sign ?? null;
+      if (sign === character.sign) continue;
+      character.sign = sign;
+      for (const other of character.seenBy) this.send(other, { type: 'sign', id, sign });
+    }
+    for (const character of this.present.values()) {
+      if (character.foes.size === 0 && !this.guilds.isFighter(character.id)) continue;
+      for (const other of character.known) {
+        const enemy = this.guilds.areEnemies(character.id, other.id);
+        if (enemy === character.foes.has(other)) continue;
+        if (enemy) character.foes.add(other);
+        else character.foes.delete(other);
+        this.send(character, { type: 'enemy', id: other.id, enemy });
+      }
+    }
+  }
+
+  /** A guild by its name or sign, for admins. */
+  findGuild(name: string): { id: number; name: string; sign: string } | null {
+    return this.guilds.find(name) ?? null;
+  }
+
+  /** Gives a guild another name and sign, or says why not. */
+  renameGuild(id: number, name: string, sign: string): Refusal | null {
+    const guild = this.guilds.guilds.get(id);
+    if (!guild) return 'gone';
+    const reason = this.guilds.whyNotName(name, sign, guild);
+    if (!reason) this.guilds.rename(guild, name, sign);
+    return reason;
   }
 
   private log({ id, name, tile: { x, y } }: Character, text: string, receiver: string | null, heard: number[]): void {
@@ -1502,6 +1698,7 @@ export class Simulation {
     if (title === character.title) return;
     character.title = title;
     for (const other of character.seenBy) this.send(other, { type: 'title', id: character.id, title });
+    this.guilds.refresh(character.id);
   }
 
   /** Everything that changed since the last call, as it is now. */
@@ -1513,7 +1710,7 @@ export class Simulation {
     const removedHouses = [...this.rebuilt].filter((id) => !this.map.houses.has(id));
     this.rebuilt.clear();
     return {
-      houses, removedHouses,
+      houses, removedHouses, ...this.guilds.takeChanges(),
       time: this.time, characters, removedCharacters: this.removed.splice(0), items, removedItems: removed, resources: this.resources.takeChanges(), gold,
     };
   }
@@ -1557,6 +1754,8 @@ export class Simulation {
     for (const monster of this.monsters.present.values()) this.fight(monster);
     this.sicken();
     this.tear();
+    this.guilds.tick((id) => this.isPlaying(id));
+    this.tellGuilds();
     for (const id of this.redressed) {
       const character = this.present.get(id);
       if (!character) continue;
@@ -1896,7 +2095,7 @@ export class Simulation {
   private attack(character: Character, id: number): void {
     const target = this.fighterOf(id);
     const reason = !target || !this.knows(character, target) ? 'gone'
-      : isMonster(target) ? null : !this.mayHarm(character, target) ? 'peaceful' : target.health === 0 ? 'lifeless' : null;
+      : isMonster(target) ? null : !this.mayHarm(character, target) ? this.whyPeaceful(character, target) : target.health === 0 ? 'lifeless' : null;
     if (reason) this.refuse(character, reason);
     else if (character.target !== target) {
       this.rest(character);
@@ -1913,9 +2112,24 @@ export class Simulation {
     return other === character || (isMonster(other) ? character.monsters.has(other) : character.known.has(other));
   }
 
-  /** Whether one character can harm another: only where both stand in the Lawless Lands. */
+  /** Whether one character can harm another: where both stand in the Lawless Lands, or as enemies in a war outside the town and houses. */
   private mayHarm(one: Character, other: Character): boolean {
-    return one !== other && this.isLawless(one) && this.isLawless(other);
+    if (one === other) return false;
+    return (this.isLawless(one) && this.isLawless(other)) || (this.isExposed(one) && this.isExposed(other) && this.guilds.areEnemies(one.id, other.id));
+  }
+
+  private whyPeaceful(one: Character, other: Character): Refusal {
+    return this.guilds.areEnemies(one.id, other.id) ? 'truce' : 'peaceful';
+  }
+
+  private isExposed({ tile }: Character): boolean {
+    return !(this.map.town && contains(this.map.town, tile)) && !this.map.houseAt(tile);
+  }
+
+  /** Whether someone may not heal another now, since that one fights in a war that is not its own. Or a healer whom nobody may attack would decide every fight. */
+  private isOutsider(healer: Character, patient: Character): boolean {
+    return healer !== patient && patient.aidUntil > this.now && !this.isLawless(patient)
+      && !(this.guilds.isFighter(healer.id) && this.guilds.of(healer.id) === this.guilds.of(patient.id));
   }
 
   private isLawless({ tile }: Character): boolean {
@@ -2084,16 +2298,22 @@ export class Simulation {
   private drain(character: Character, damage: number, by: Character | null): void {
     const assault = by && character.assaults.get(by);
     if (assault) assault.woundedAt = this.now;
+    if (by && this.guilds.areEnemies(by.id, character.id)) {
+      character.wounds.set(by.id, this.now);
+      character.aidUntil = this.now + AID_MS;
+    }
     this.setHealth(character, character.health - damage);
     if (character.health === 0) this.die(character);
   }
 
-  /** Counts a blow or a spell of one character against another, which is a crime when that one is innocent and did not begin. */
+  /** Counts a blow or a spell of one character against another, which is a crime when that one is innocent, no enemy in a war, and did not begin. */
   private assail(by: Character, victim: Character): void {
+    const war = this.guilds.areEnemies(by.id, victim.id);
+    if (war) by.aidUntil = victim.aidUntil = this.now + AID_MS;
     if ((by.assaults.get(victim)?.until ?? 0) > this.now) return;
     const last = victim.assaults.get(by);
     const before = last && last.until > this.now ? last : undefined;
-    const crime = !crimeOf(victim, this.now) && (before?.crime ?? true);
+    const crime = !war && !crimeOf(victim, this.now) && (before?.crime ?? true);
     victim.assaults.set(by, { until: this.now + CRIME_MS, crime, woundedAt: before?.woundedAt ?? -Infinity });
     if (crime) this.commit(by);
   }
@@ -2358,7 +2578,7 @@ export class Simulation {
     if (!target || !this.knows(character, target)) return 'gone';
     if (isMonster(target)) {
       if (forPeople) return 'inhuman';
-    } else if (!forPeople && !this.mayHarm(character, target)) return 'peaceful';
+    } else if (forPeople ? this.isOutsider(character, target) : !this.mayHarm(character, target)) return forPeople ? 'outsider' : this.whyPeaceful(character, target);
     if (!isMonster(target) && target.health === 0) return 'lifeless';
     if (this.stacksOf(character, 'spellbook').length === 0) return 'spellbook';
     if (character.skills.magery < task.from * 10) return 'unlearned';
@@ -2446,9 +2666,12 @@ export class Simulation {
     const innocent = !crimeOf(character, this.now);
     character.suspects = innocent ? [...character.assaults].flatMap(([who, { crime, woundedAt }]) => (crime && woundedAt > this.now - MURDER_MS ? [who] : [])) : [];
     character.assaults.clear();
+    const foes = this.guilds.enemiesOf(id);
+    this.guilds.fell(id, [...character.wounds].filter(([, at]) => at > this.now - MURDER_MS).map(([by]) => by));
+    character.wounds.clear();
     const corpse = this.items.createCorpse({
       of: 'person', name, looks: looksOf(character), worn: this.wornOn(character), direction, owner: id, heir: name,
-      until: lawless ? this.time : null, ...(lawless && innocent && { innocent }),
+      until: lawless ? this.time : null, ...(lawless && innocent && { innocent, ...(foes.length > 0 && { foes }) }),
     }, { in: 'ground', ...tile }, this.time,
     );
     const inside = { in: 'bag', bag: corpse.id } as const;
@@ -2512,6 +2735,7 @@ export class Simulation {
     const patient = this.present.get(id);
     const reason = !patient || (patient !== character && !character.known.has(patient)) ? 'gone'
       : !canReach(this.map, character.tile, patient.tile) ? 'far'
+      : this.isOutsider(character, patient) ? 'outsider'
       : character.healing ? 'healing'
       : patient.healer ? 'tended'
       : this.stacksOf(character, 'bandage').length === 0 ? 'bandage'
@@ -2556,7 +2780,8 @@ export class Simulation {
     if (!canReach(this.map, character.tile, patient.tile)) this.endHealing(character, 'far');
     else if (due === null) {
       if (this.isDue(until)) this.endHealing(character, 'silent');
-    } else if (this.isDue(due)) {
+    } else if (this.isDue(due) && this.isOutsider(character, patient)) this.endHealing(character, 'outsider');
+    else if (this.isDue(due)) {
       this.endHealing(character);
       const { skills } = character;
       const poisoned = this.poisoned.has(patient);
@@ -3333,7 +3558,9 @@ export class Simulation {
 
   /** Something was taken out of a corpse, if it was one, which may be a crime. */
   private rob(character: Character, corpse: Item | undefined): void {
-    if (corpse?.corpse!.innocent && corpse.corpse!.owner !== character.id) this.commit(character);
+    if (!corpse?.corpse!.innocent || corpse.corpse!.owner === character.id) return;
+    const isSpoil = this.guilds.isFighter(character.id) && corpse.corpse!.foes?.includes(this.guilds.of(character.id)!.id);
+    if (!isSpoil) this.commit(character);
   }
 
   /** Moves the item if the rules allow it, and otherwise returns why not. */
@@ -3629,6 +3856,7 @@ export class Simulation {
     if (character.murders > 0) this.send(character, { type: 'murders', count: character.murders });
     this.tellSuspects(character);
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
+    if (character.invitations.size > 0) this.tellGuild(character);
     if (items.length > 0) this.send(character, { type: 'items', items: items.map(viewItem) });
     this.tellDeparted(character);
   }
@@ -3704,11 +3932,19 @@ export class Simulation {
     if (other.hidden || character.known.has(other)) return;
     character.known.add(other);
     other.seenBy.add(character);
+    if (this.guilds.areEnemies(character.id, other.id)) character.foes.add(other);
+    this.show(character, other);
+  }
+
+  /** Tells one character all it may know of another. */
+  private show(character: Character, other: Character): void {
     this.send(character, this.arrival(other));
+    if (character.foes.has(other)) this.send(character, { type: 'enemy', id: other.id, enemy: true });
   }
 
   private forget(character: Character, other: Character): void {
     character.known.delete(other);
+    character.foes.delete(other);
     other.seenBy.delete(character);
     if (character.target === other) this.setTarget(character, null);
     this.send(character, { type: 'leave', id: other.id });
@@ -3885,7 +4121,7 @@ export class Simulation {
     }
     const crime = crimeOf(who, this.now);
     return {
-      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.casting && { casting: who.casting.spell }), ...(who.health === 0 && { ghost: true }), ...(this.poisoned.has(who) && { poisoned: true }), ...(who.title && { title: who.title }), ...(crime && { crime }),
+      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.casting && { casting: who.casting.spell }), ...(who.health === 0 && { ghost: true }), ...(this.poisoned.has(who) && { poisoned: true }), ...(who.title && { title: who.title }), ...(who.sign && { sign: who.sign }), ...(crime && { crime }),
     };
   }
 
@@ -3983,6 +4219,7 @@ function atRest() {
     open: new Set<number>(), work: null, known: new Set<Character>(), seenBy: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, readied: null, moveAt: 0, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
     stunnedUntil: -Infinity, agreed: false, altar: null, criminalUntil: -Infinity, assaults: new Map<Character, Assault>(), suspects: [],
+    sign: null, foes: new Set<Character>(), wounds: new Map<number, number>(), aidUntil: -Infinity, invitations: new Map<number, { by: number; until: number }>(),
     hidden: null, hideAt: 0, searchAt: 0, trackAt: 0, alertUntil: 0, tracks: new Set<Fighter>(), trail: null,
     healing: null, healer: null, casting: null, manaAt: 0, added: { health: 0, mana: 0 }, title: null, muted: new Set<number>(),
   };

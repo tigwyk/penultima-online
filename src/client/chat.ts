@@ -9,7 +9,7 @@ const MARK_HEIGHT = 22;
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
-const COMMANDS = 'Commands: /w Name text (to one player), /r text (answers the last one), /mute Name, /unmute Name, /muted, /report Name. For everything else, press ?.';
+const COMMANDS = 'Commands: /w Name text (to one player), /r text (answers the last one), /g text (to your guild), /mute Name, /unmute Name, /muted, /report Name. For everything else, press ?.';
 const OUTCOMES = {
   reported: 'Thank you. An admin will read your report.',
   tooManyReports: 'You have sent many reports. Wait an hour before the next one.',
@@ -34,8 +34,8 @@ export class Chat {
   private readonly input = $<HTMLInputElement>('#speech');
   private readonly overhead = $('#overhead');
   private readonly bubbles = new Map<number, HTMLElement>();
-  /** The names of criminals and murderers in view, which always show over their heads. */
-  private readonly marks = new Map<number, { crime: Crime; element: HTMLElement }>();
+  /** The names of criminals, murderers and enemies in view, which always show over their heads, and what they are. */
+  private readonly marks = new Map<number, { what: string; style: string; element: HTMLElement }>();
   private readonly listeners = new AbortController();
   private readonly onTyping: (typing: boolean) => void;
   private readonly send: (message: ClientMessage) => void;
@@ -91,7 +91,8 @@ export class Chat {
     else if (command === 'r' && rest) {
       if (this.lastWriter) this.send({ type: 'tell', to: this.lastWriter, text: rest });
       else this.notice('Nobody has written to you yet.');
-    } else if ((command === 'mute' || command === 'unmute') && isValidName(rest)) this.send({ type: command, name: rest });
+    } else if (command === 'g' && rest) this.send({ type: 'guildSay', text: rest });
+    else if ((command === 'mute' || command === 'unmute') && isValidName(rest)) this.send({ type: command, name: rest });
     else if (command === 'muted') this.openDialog(this.muted);
     else if (command === 'report') this.askReport(rest);
     else if (command === 'give') this.give(rest);
@@ -132,6 +133,7 @@ export class Chat {
     } else if (message.type === 'told') this.addLine(`You to ${message.name}: ${message.text}`).className = 'private';
     else if (message.type === 'absent') this.notice(`${message.name} is not in the world.`);
     else if (message.type === 'unknown') this.notice(`You know nobody called ${message.name}.`);
+    else if (message.type === 'guildSay') this.addLine(`[Guild] ${message.name}: ${message.text}`).className = 'guild-talk';
     else if (message.type === 'announce') this.addLine(`From the admins: ${message.text}`).className = 'announcement';
     else if (message.type === 'outcome') this.notice(OUTCOMES[message.of]);
     else if (message.type === 'given') this.notice(`You give yourself ${itemLabel(message)}.`);
@@ -157,12 +159,12 @@ export class Chat {
 
   /** Shows what a character said, over its head and in the log. */
   speech(id: number, name: string, text: string): void {
-    const crime = this.marks.get(id)?.crime;
+    const mark = this.marks.get(id);
     const said = this.addLine(`${name}: ${text}`);
-    if (crime) {
+    if (mark) {
       const who = document.createElement('span');
-      who.className = crime;
-      who.textContent = `${name} (${crime})`;
+      who.className = mark.style;
+      who.textContent = `${name} (${mark.what})`;
       said.replaceChildren(who, `: ${text}`);
     }
     let bubble = this.bubbles.get(id);
@@ -180,16 +182,18 @@ export class Chat {
     }, overheadMs(text));
   }
 
-  /** Shows over someone's head that it is a criminal or murderer, or no longer. */
-  mark(id: number, name: string, crime: Crime | null): void {
+  /** Shows over someone's head that it is a criminal, a murderer or at war with the player, or no longer. */
+  mark(id: number, name: string, crime: Crime | null, enemy: boolean): void {
     this.marks.get(id)?.element.remove();
     this.marks.delete(id);
-    if (!crime) return;
+    if (!crime && !enemy) return;
+    const what = [crime, enemy && 'at war'].filter(Boolean).join(', ');
+    const style = enemy ? 'enemy' : crime!;
     const element = document.createElement('div');
-    element.className = `mark ${crime}`;
-    element.append(paragraph(`${name}, ${crime}`));
+    element.className = `mark ${style}`;
+    element.append(paragraph(`${name}, ${what}`));
     this.overhead.append(element);
-    this.marks.set(id, { crime, element });
+    this.marks.set(id, { what, style, element });
   }
 
   /** Shows a message from the game itself. */

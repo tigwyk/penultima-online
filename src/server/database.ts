@@ -2,6 +2,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
 import { noLocks, noSkills } from '../shared/skills.ts';
+import type { GuildRecord, WarRecord } from './guilds.ts';
 import type { ItemRecord } from './items.ts';
 import type { ResourceRecord } from './resources.ts';
 import type { Changes, CharacterRecord, HouseRecord, World } from './simulation.ts';
@@ -70,6 +71,8 @@ export class ShardDatabase {
     );
     const resources = await this.client.query<ResourceRecord>('SELECT x, y, source, "full", holds, hungry FROM resources');
     const houses = await this.client.query<HouseRecord>('SELECT id, x, y, size, design, door, name, builder, account, open, friends, paid, vendors, departed, spots, rent, earned, farewells FROM houses ORDER BY id');
+    const guilds = await this.client.query<GuildRecord>('SELECT id, name, sign, won, lost, members FROM guilds ORDER BY id');
+    const wars = await this.client.query<WarRecord>('SELECT id, by, against, asked, since, by_count, against_count, fallen, peace FROM wars ORDER BY id');
     // Everyone begins with gold, so the log knows even those who were deleted.
     const last = await this.client.query<{ id: number | null }>(
       'SELECT greatest((SELECT max(id) FROM characters), (SELECT max(who) FROM gold_log)) AS id',
@@ -82,6 +85,8 @@ export class ShardDatabase {
       items: items.rows,
       resources: resources.rows,
       houses: houses.rows,
+      guilds: guilds.rows,
+      wars: wars.rows,
     };
   }
 
@@ -100,7 +105,7 @@ export class ShardDatabase {
   }
 
   /** Writes everything or nothing. */
-  async save({ time, characters, items, removedItems, resources, gold, removedCharacters = [], houses = [], removedHouses = [] }: Changes): Promise<void> {
+  async save({ time, characters, items, removedItems, resources, gold, removedCharacters = [], houses = [], removedHouses = [], guilds = [], removedGuilds = [], wars = [], removedWars = [] }: Changes): Promise<void> {
     const deadline = setTimeout(
       () => this.lose(new Error('Writing a snapshot took too long')), WRITE_TIMEOUT_MS,
     );
@@ -140,6 +145,16 @@ export class ShardDatabase {
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, builder = EXCLUDED.builder, open = EXCLUDED.open, friends = EXCLUDED.friends, paid = EXCLUDED.paid,
             vendors = EXCLUDED.vendors, departed = EXCLUDED.departed, spots = EXCLUDED.spots, rent = EXCLUDED.rent, earned = EXCLUDED.earned, farewells = EXCLUDED.farewells
         `, [JSON.stringify(houses)]);
+        await this.client.query('DELETE FROM wars WHERE id = ANY($1)', [removedWars]);
+        await this.client.query('DELETE FROM guilds WHERE id = ANY($1)', [removedGuilds]);
+        await this.client.query(`
+          INSERT INTO guilds SELECT * FROM jsonb_populate_recordset(NULL::guilds, $1)
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, sign = EXCLUDED.sign, won = EXCLUDED.won, lost = EXCLUDED.lost, members = EXCLUDED.members
+        `, [JSON.stringify(guilds)]);
+        await this.client.query(`
+          INSERT INTO wars SELECT * FROM jsonb_populate_recordset(NULL::wars, $1)
+          ON CONFLICT (id) DO UPDATE SET since = EXCLUDED.since, by_count = EXCLUDED.by_count, against_count = EXCLUDED.against_count, fallen = EXCLUDED.fallen, peace = EXCLUDED.peace
+        `, [JSON.stringify(wars)]);
         await this.client.query(`
           INSERT INTO resources SELECT * FROM jsonb_populate_recordset(NULL::resources, $1)
           ON CONFLICT (x, y, source) DO UPDATE SET "full" = EXCLUDED."full", holds = EXCLUDED.holds, hungry = EXCLUDED.hungry

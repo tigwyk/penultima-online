@@ -143,6 +143,47 @@ test('houses are saved, changed and removed', async () => {
   await shard.close();
 });
 
+test('a guild, its war and the gold paid for it are saved in one snapshot, changed and removed', async () => {
+  const shard = await ShardDatabase.open(database.url);
+  const { sim, run } = fightWorld({ people: ['Ann', 'Bob', 'Cat'], items: [item(1, 'gold', { amount: 1_500 }), item(2, 'gold', { owner: BOB, amount: 1_000 })], map: { spawnAreas: [] } });
+  const save = async () => {
+    const { save: write } = shard;
+    let changes!: Changes;
+    const saver = new Saver(sim, { save: async (all) => { changes = all; await write.call(shard, all); } }, 1e9);
+    expect(await saver.finish()).toBe(true);
+    return changes;
+  };
+  const { characters, items } = await shard.load();
+  expect([characters, items]).toEqual([[], []]);
+  await shard.save({ time: 0, characters: [1, 2, 3].map((id) => character(id, ['Ann', 'Bob', 'Cat'][id - 1]!)), items: [], removedItems: [], resources: [], gold: [] });
+  sim.guild(ANN, { do: 'found', name: 'Oakhearts', sign: 'OAK' });
+  sim.guild(BOB, { do: 'found', name: 'Elm Watch', sign: 'ELM' });
+  sim.guild(ANN, { do: 'challenge', name: 'ELM' });
+  const changes = await save();
+  expect([changes.guilds?.length, changes.wars?.length, changes.gold.length]).toEqual([2, 1, 2]);
+  sim.guild(BOB, { do: 'war', id: 1, yes: true });
+  sim.guild(ANN, { do: 'fight', on: true });
+  sim.guild(ANN, { do: 'fight', on: false });
+  sim.guild(ANN, { do: 'peace', id: 1 });
+  Object.assign(sim['guilds'].wars.get(1)!, { by_count: 3, fallen: { [BOB]: 1.5 } });
+  await save();
+  const loaded = await shard.load();
+  expect(loaded.guilds).toEqual([...sim['guilds'].guilds.values()]);
+  expect(loaded.wars).toEqual([...sim['guilds'].wars.values()]);
+  expect(loaded.wars).toMatchObject([{ by_count: 3, against_count: 0, fallen: { [BOB]: 1.5 }, peace: 1 }]);
+  new Simulation({ random: Math.random, map: testMap(), ...loaded });
+  sim.guild(BOB, { do: 'disband' });
+  await save();
+  expect(await shard.load()).toMatchObject({ guilds: [{ name: 'Oakhearts', won: 1 }], wars: [] });
+  // Founded and gone between two snapshots.
+  sim.guild(ANN, { do: 'fight', on: true });
+  run();
+  sim.guild(ANN, { do: 'disband' });
+  await save();
+  expect(await shard.load()).toMatchObject({ guilds: [], wars: [] });
+  await shard.close();
+});
+
 test('a crash can cost at most a minute', () => {
   expect(SNAPSHOT_MS + WRITE_TIMEOUT_MS).toBeLessThanOrEqual(60_000);
 });

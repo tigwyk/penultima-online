@@ -223,6 +223,8 @@ export function startServer({
         if (id === null) return refuse('Log in first');
         if (message.type === 'say') simulation.say(id, message.text);
         else if (message.type === 'tell') simulation.tell(id, message.text, message.to);
+        else if (message.type === 'guildSay') simulation.guildSay(id, message.text);
+        else if (message.type === 'guild') simulation.guild(id, message);
         else if (message.type === 'mute' || message.type === 'unmute' || message.type === 'report' || message.type === 'give') {
           const player = players.get(id)!;
           moderate(player, message).catch((error: unknown) => {

@@ -6,6 +6,7 @@ import { TreasureLand } from '../server/treasure-land.ts';
 import { TREASURE_MAP_SIZE } from '../shared/charts.ts';
 import { middleOf } from '../shared/altar.ts';
 import { repairCost } from '../shared/crafting.ts';
+import { GUILD_COST } from '../shared/guilds.ts';
 import { DAY_MS, HOUSE_SIZES, Land, WEEK_MS, areaOf, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
 import { isLawless } from '../shared/lawless.ts';
 import { ITEM_KINDS, kindOf, type ItemKind, type Slot } from '../shared/items.ts';
@@ -14,6 +15,7 @@ import type { Point } from '../shared/tiles.ts';
 import { contains, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { maxHealth } from '../shared/skills.ts';
 import { distance, distancesTo } from '../shared/world.ts';
+import type { GuildRecord, WarRecord } from '../server/guilds.ts';
 import type { Kept, Work } from './life.ts';
 
 const HOUSES = 120;
@@ -157,7 +159,7 @@ export function mapWith(map: WorldMap, { sites }: Village): WorldMap {
   return Object.create(map, { wallsAt: { value: (tile: Point) => land.wallsAt(tile) }, buildingAt: { value: (tile: Point) => land.buildingAt(tile) } }) as WorldMap;
 }
 
-const builtBy = ({ sites, firstBot }: Village) => sites.slice(-BUILT).map((site, i) => ({ site, bot: firstBot + 2 * KEPT + i }));
+export const builtBy = ({ sites, firstBot }: Village) => sites.slice(-BUILT).map((site, i) => ({ site, bot: firstBot + 2 * KEPT + i }));
 
 /** The camp of one of the last bots, two of which share each. */
 const campOf = ({ camps, firstBot }: Village, bot: number) => camps[(bot - firstBot - 2 * KEPT - BUILT - MENDERS) >> 1];
@@ -180,12 +182,21 @@ export function homeIn(village: Village, bot: number, smithy: Point): Point | nu
   return { x, y: y + 2 };
 }
 
+/** The two guilds, at war from the beginning, that share the robbers. Others who fight are too far apart to meet often. */
+export function feud(first: number, count: number): { guilds: GuildRecord[]; wars: WarRecord[] } {
+  const side = (id: number, sign: string): GuildRecord => ({
+    id, name: `Side ${sign}`, sign, won: 0, lost: 0,
+    members: Array.from({ length: count / 2 }, (_, n) => ({ id: first + 2 * n + id, rank: n ? 'member' : 'leader', since: 0, seen: 0, fights: true })),
+  });
+  return { guilds: [side(1, 'ONE'), side(2, 'TWO')], wars: [{ id: 1, by: 1, against: 2, asked: 0, since: 0, by_count: 0, against_count: 0, fallen: {}, peace: null }] };
+}
+
 export function workIn(village: Village, bot: number, kept: Kept): Partial<Work> {
   const n = bot - village.firstBot;
   if (n < 0) return {};
   if (campOf(village, bot)) return n % 2 ? { seeker: 'opens' } : { seeker: 'digs', role: 'warrior', favourite: 'sword' };
   const far = southerner(village, bot);
-  if (far >= 0) return far < ROBBERS ? robber(far) : far < ROBBERS + MINERS ? { miner: true } : slayer;
+  if (far >= 0) return far < ROBBERS ? { ...robber(far), guild: { silent: true } } : far < ROBBERS + MINERS ? { miner: true } : slayer;
   const built = builtBy(village).find((one) => one.bot === bot);
   return n < 2 * KEPT ? { keeper: kept, slower: 10 } : built ? { site: built.site, slower: 10 } : { mender: true };
 }
@@ -194,7 +205,7 @@ export function workIn(village: Village, bot: number, kept: Kept): Partial<Work>
 export const isTaken = ({ sites }: Village, tile: Point) => sites.some((site) => contains(yardOf(site), tile));
 
 /** Everything in the houses and on those who live there. Items are numbered from `firstItem`. */
-export function fillVillage(village: Village, nameOf: (bot: number) => string, smithy: Point, firstItem: number): { characters: CharacterRecord[]; houses: HouseRecord[]; items: ItemRecord[] } {
+export function fillVillage(village: Village, nameOf: (bot: number) => string, smithy: Point, firstItem: number): { characters: CharacterRecord[]; houses: HouseRecord[]; items: ItemRecord[]; guilds: GuildRecord[]; wars: WarRecord[] } {
   const items: ItemRecord[] = [];
   const add = (kind: ItemKind, amount: number, change: Partial<ItemRecord>) => {
     const durability = (ITEM_KINDS[kind] as { durability?: number }).durability ?? null;
@@ -254,6 +265,7 @@ export function fillVillage(village: Village, nameOf: (bot: number) => string, s
     for (let n = 0; n < 100; n++) add(site.size === 'small' ? 'smalldeed' : 'mediumdeed', 1, { owner: bot + 1 });
     add('log', 10_000, { owner: bot + 1 });
     add('ingot', 5_000, { owner: bot + 1 });
+    add('gold', 20 * GUILD_COST, { owner: bot + 1 });
   }
   const bots = Array.from({ length: 2 * KEPT + BUILT + MENDERS }, (_, i) => village.firstBot + i);
   const seekers = village.camps.map((camp, i) => {
@@ -279,5 +291,5 @@ export function fillVillage(village: Village, nameOf: (bot: number) => string, s
     return { ...one, account: bot + 1, ...homeIn(village, bot, smithy)!, ...(isStrong(bot) && seekerBody), skills: { ...one.skills, ...skillsOf(bot) } };
   });
   if (vendors !== VENDORS) throw new Error(`${vendors} vendors instead of ${VENDORS}`);
-  return { characters, houses, items };
+  return { characters, houses, items, ...feud(southerners[0]!, ROBBERS) };
 }

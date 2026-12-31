@@ -2,6 +2,7 @@ import { isDrawnSize, type Chart, type DrawnSize } from './charts.ts';
 import { CRAFTS, RECIPES, choicesFor, type Craftable, type Craft } from './crafting.ts';
 import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MAX_PRICE, MAX_RENT, MOST_WEEKS, NEGLECT_MS, VENDORS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle, type Sale } from './houses.ts';
 import type { AltarState } from './altar.ts';
+import { RANKS, isGuildName, isGuildSign, type GuildCommand, type GuildNews, type GuildView, type InvitationView, type Rank, type Victory } from './guilds.ts';
 import type { Crime } from './lawless.ts';
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
@@ -35,6 +36,10 @@ export type ClientMessage =
   | { type: 'say'; text: string }
   /** Says something to one player anywhere. Without `to`, the text begins with the name. */
   | { type: 'tell'; to?: string; text: string }
+  /** Says something to all in the sender's guild who are playing. */
+  | { type: 'guildSay'; text: string }
+  /** Founds, joins or leaves a guild, or changes something in it. */
+  | ({ type: 'guild' } & GuildCommand)
   /** Hears no more from whoever plays this character, or hears them again. */
   | { type: 'mute'; name: string }
   | { type: 'unmute'; name: string }
@@ -166,7 +171,9 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'criminal' | 'murderer' | 'stunned'
   | 'weary' | 'fighting' | 'watched' | 'engaged' | 'strangeHouse'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
-  | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle;
+  | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle
+  | 'guilded' | 'guildless' | 'rank' | 'belongs' | 'guildFull' | 'officersFull' | 'uninvited' | 'reservedName' | 'nameTaken' | 'signTaken' | 'leaving'
+  | 'unknownGuild' | 'ownGuild' | 'atWar' | 'warsFull' | 'theirWarsFull' | 'outsider' | 'truce';
 
 /** Why a character cannot be entered or made. */
 export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crowded';
@@ -195,7 +202,7 @@ export type Herd = 'plenty' | 'scarce' | 'gone';
 /** How a trade ended. Only `done` moved anything. */
 export type TradeEnd = 'done' | 'declined' | 'cancelled' | 'far' | 'left' | 'died';
 /** Why a bandage came to nothing. */
-export type HealingEnd = 'hurt' | 'far' | 'declined' | 'silent' | 'bandage' | 'left';
+export type HealingEnd = 'hurt' | 'far' | 'declined' | 'silent' | 'bandage' | 'left' | 'outsider';
 
 export type ServerMessage =
   /** The login did not work, and the connection ends. `name` plays instead, for so many seconds after it was left. */
@@ -233,6 +240,8 @@ export type ServerMessage =
     crime?: Crime;
     /** What its highest skill makes it, if that is high enough. */
     title?: string;
+    /** Of its guild. */
+    sign?: string;
   } & Position)
   /** Someone in view, or the receiver, now wears and holds this. */
   | { type: 'worn'; id: number; worn: Worn }
@@ -240,6 +249,17 @@ export type ServerMessage =
   | { type: 'title'; id: number; title: string | null }
   /** What everyone sees of the crimes of someone in view, or of the receiver, changed. */
   | { type: 'crime'; id: number; crime: Crime | null }
+  /** Someone in view joined the guild with this sign, or left one. */
+  | { type: 'sign'; id: number; sign: string | null }
+  /** Someone in view is, or no longer is, a fighter of a guild at war with that of the receiver, who is a fighter too. */
+  | { type: 'enemy'; id: number; enemy: boolean }
+  /** The guild of the receiver as it is now, or none, and which guilds ask it to join. */
+  | { type: 'guild'; guild: GuildView | null; invitations: InvitationView[] }
+  /** Something happened in the guild of the receiver, to this character or with this other guild. */
+  | { type: 'guildNews'; news: GuildNews; name?: string; id?: number }
+  | { type: 'guildSay'; name: string; text: string }
+  /** Everyone in the world is told. */
+  | { type: 'warOver'; winner: string; loser: string; how: Victory }
   /** The receiver is hidden and can walk so many steps unseen, or can be seen, with what became of it unless it did something itself. */
   | { type: 'hidden'; steps: number; most: number }
   | { type: 'hidden'; steps: null; why?: 'failed' | 'found' }
@@ -473,6 +493,8 @@ export function parseClientMessage(text: string): ClientMessage | null {
     const { to, text } = message;
     return isSpeech(text) && (to === undefined || isName(to)) ? { type: 'tell', text, ...(to !== undefined && { to }) } : null;
   }
+  if (message.type === 'guildSay') return isSpeech(message.text) ? { type: 'guildSay', text: message.text } : null;
+  if (message.type === 'guild') return parseGuildCommand(message);
   if (message.type === 'mute' || message.type === 'unmute') {
     return isName(message.name) ? { type: message.type, name: message.name } : null;
   }
@@ -646,6 +668,19 @@ export function isHouseName(value: unknown): value is string {
 
 function isSpeech(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_SPEECH && value === cleanSpeech(value);
+}
+
+function parseGuildCommand({ do: what, name, sign, id, yes, on, rank }: Record<string, unknown>): ClientMessage | null {
+  const type = 'guild';
+  if (what === 'leave' || what === 'disband') return { type, do: what };
+  if (what === 'found') return isGuildName(name) && isGuildSign(sign) ? { type, do: what, name, sign } : null;
+  if (what === 'invite') return isName(name) ? { type, do: what, name } : null;
+  if (what === 'challenge') return isGuildName(name) || isGuildSign(name) ? { type, do: what, name } : null;
+  if (what === 'fight') return typeof on === 'boolean' ? { type, do: what, on } : null;
+  if (!isWhole(id, 1, MAX_ID)) return null;
+  if (what === 'answer' || what === 'war') return typeof yes === 'boolean' ? { type, do: what, id, yes } : null;
+  if (what === 'rank') return RANKS.includes(rank as Rank) ? { type, do: what, id, rank: rank as Rank } : null;
+  return what === 'remove' || what === 'peace' || what === 'giveUp' ? { type, do: what, id } : null;
 }
 
 function parseChoice(value: unknown): Choice | null {

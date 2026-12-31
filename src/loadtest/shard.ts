@@ -114,7 +114,7 @@ if (village) {
   const filled = fillVillage(village, botName, findTown(map).smithy.tile, items.length + 1);
   items.push(...filled.items);
   const amount = items.reduce((sum, item) => sum + (item.kind === 'gold' ? item.amount : 0), 0);
-  await database.save({ time: 0, characters: filled.characters, houses: filled.houses, items, removedItems: [], resources, gold: [{ time: 0, who: null, reason: 'start', amount }] });
+  await database.save({ time: 0, characters: filled.characters, houses: filled.houses, guilds: filled.guilds, wars: filled.wars, items, removedItems: [], resources, gold: [{ time: 0, who: null, reason: 'start', amount }] });
   world = { random: Math.random, map, ...await database.load() };
 }
 hurryAltar(3, 5_000);

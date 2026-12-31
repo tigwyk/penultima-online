@@ -5,6 +5,7 @@ import { maxHealth, maxMana } from '../shared/skills.ts';
 import { TEMPLATES, gearOf, type Template } from '../shared/templates.ts';
 import { testMap } from '../shared/test-map.ts';
 import type { Ground } from '../shared/world-map.ts';
+import type { GuildRecord, WarRecord } from './guilds.ts';
 import type { ItemRecord } from './items.ts';
 import type { ResourceRecord } from './resources.ts';
 import { Simulation, TICK_MS, type CharacterRecord, type Outgoing } from './simulation.ts';
@@ -23,7 +24,7 @@ export const item = (id: number, kind: ItemKind, change: Partial<ItemRecord> = {
 export const lair = (x = 129, y = 128, monster: MonsterKind = 'skeleton', limit = 1) =>
   ({ monster, limit, x, y, width: limit, height: 1 });
 
-export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random = Math.random, map = {}, ground = testMap({ spawnAreas: [lair()], ...map }), time = 0, resources = [] }: {
+export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random = Math.random, map = {}, ground = testMap({ spawnAreas: [lair()], ...map }), time = 0, resources = [], guilds = [], wars = [] }: {
   items?: ItemRecord[];
   people?: string[];
   /** Makes the characters what the test needs. */
@@ -34,12 +35,17 @@ export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random
   ground?: Ground;
   time?: number;
   resources?: ResourceRecord[];
+  guilds?: GuildRecord[];
+  wars?: WarRecord[];
 } = {}) {
   const characters = people.map((name, i) => character(i + 1, name));
   change?.(characters);
-  const sim = new Simulation({ random, characters, items, map: ground, time, resources });
+  const sim = new Simulation({ random, characters, items, map: ground, time, resources, guilds, wars });
   const known = new Map(items.map((record) => [record.id, record]));
   const saved = new Map(characters.map((record) => [record.id, record]));
+  const guildsNow = new Map(guilds.map((record) => [record.id, record]));
+  const warsNow = new Map(wars.map((record) => [record.id, record]));
+  let worldTime = time;
   let gold = 0;
   let now = 0;
   const run = (ms = TICK_MS): Outgoing[] => {
@@ -53,6 +59,11 @@ export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random
     for (const record of changes.items) known.set(record.id, record);
     for (const id of changes.removedItems) known.delete(id);
     for (const record of changes.characters) saved.set(record.id, record);
+    for (const record of changes.guilds ?? []) guildsNow.set(record.id, record);
+    for (const id of changes.removedGuilds ?? []) guildsNow.delete(id);
+    for (const record of changes.wars ?? []) warsNow.set(record.id, record);
+    for (const id of changes.removedWars ?? []) warsNow.delete(id);
+    worldTime = changes.time;
     gold += changes.gold.reduce((sum, { amount }) => sum + amount, 0);
   };
   for (const name of people) sim.join(name);
@@ -62,7 +73,8 @@ export function fightWorld({ items = [], people = ['Ann', 'Bob'], change, random
     .reduce((sum, { amount }) => sum + amount, 0);
   type Order = ClientMessage & { type: 'attack' | 'ready' | 'smash' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' };
   return {
-    sim, run, known, saved, count, first,
+    sim, run, known, saved, count, first, guilds: guildsNow, wars: warsNow,
+    get time() { return worldTime; },
     do: (id: number, command: Order) => sim.command(id, command),
     get now() { return now; },
     get gold() { return gold; },

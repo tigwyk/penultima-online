@@ -8,7 +8,7 @@ export const ADMIN = 'Warden';
 const MUTE_GRACE_MS = 1_000;
 
 /** How often each thing was really done, by all bots together. */
-export const newTalk = () => ({ told: 0, read: 0, muted: 0, unmuted: 0, reported: 0, kicked: 0 });
+export const newTalk = () => ({ told: 0, read: 0, muted: 0, unmuted: 0, reported: 0, kicked: 0, founded: 0, joined: 0, guildRead: 0, wars: 0, fell: 0 });
 export type Talk = ReturnType<typeof newTalk> & { /** Private messages from someone muted. */ leaked?: number };
 
 export class Talker {

@@ -307,7 +307,9 @@ test('an admin bans, renames, invites and announces, and all of it is logged', a
   await start();
   await createSessions(database.url, ['Ann', 'Bob']);
   await look.query("INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, paid) VALUES (1, 60, 60, 'small', 'log', 'S', 'Nook', 'Ann', 2, true, 1e12)");
+  for (const name of ['Ann', 'Bob']) await enter(name);
   await shard!.stop();
+  await look.query(`INSERT INTO guilds (id, name, sign, won, lost, members) VALUES (1, 'Rudes', 'RUD', 0, 0, '[{"id": 2, "rank": "leader", "since": 0, "seen": 0}]'), (2, 'Oaks', 'OAK', 0, 0, '[{"id": 1, "rank": "leader", "since": 0, "seen": 0}]')`);
   await start({ inviteOnly: true });
   await look.query('UPDATE accounts SET admin = true WHERE id = 1');
   const act = async (action: string, body: object) => (await call(`/api/admin/${action}`, { cookie: testCookie('Ann'), body })).body.error ?? null;
@@ -319,6 +321,12 @@ test('an admin bans, renames, invites and announces, and all of it is logged', a
   for (const [character, name] of [['Ann', 'Hall'], ['Bob', ''], ['Bob', 'x'.repeat(31)]] as const) expect(await renameHouse(character, name)).toContain('who has a house');
   expect(await renameHouse('Bob', 'Hall')).toBeNull();
   await expect.poll(() => bob.all('houses').at(-1)).toMatchObject({ houses: [{ id: 1, name: 'Hall', yours: true }] });
+  const renameGuild = (guild: string, name: string, sign: string) => act('rename-guild', { guild, name, sign, reason: 'Rude' });
+  for (const [guild, name, sign] of [['Nobody', 'Kind', 'KND'], ['RUD', 'K', 'KND'], ['RUD', 'Kind', 'knd']] as const) expect(await renameGuild(guild, name, sign)).not.toBeNull();
+  expect(await renameGuild('RUD', 'The Admins', 'ADM')).toContain('may not have');
+  expect(await renameGuild('RUD', 'Kind', 'OAK')).toContain('Another guild');
+  expect(await renameGuild('RUD', 'Kind', 'KND')).toBeNull();
+  await expect.poll(() => bob.all('guild').at(-1)?.guild).toMatchObject({ name: 'Kind', sign: 'KND' });
   expect(await act('rename', { character: 'Bob', name: 'Rob', reason: 'Rude' })).toBeNull();
   expect(await bob.closed).toBe(4002);
   bob = await play('Rob', testCookie('Bob'));
@@ -338,7 +346,7 @@ test('an admin bans, renames, invites and announces, and all of it is logged', a
   await call('/api/link', { body: { email: 'new@example.com' } });
   await expect.poll(async () => (await look.query('SELECT 1 FROM uninvited')).rowCount).toBe(1);
   const overview = (await call('/api/admin/overview', { cookie: testCookie('Ann') })).body;
-  expect(overview.log.map(({ action }: { action: string }) => action)).toEqual(['uninvite', 'invite', 'unban', 'ban', 'rename', 'rename house', 'announce']);
+  expect(overview.log.map(({ action }: { action: string }) => action)).toEqual(['uninvite', 'invite', 'unban', 'ban', 'rename', 'rename guild', 'rename house', 'announce']);
   expect(overview.present).toMatchObject([{ name: 'Rob', account: 2 }]);
 });
 

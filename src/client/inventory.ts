@@ -26,6 +26,7 @@ import {
 import type { Direction, Point } from '../shared/tiles.ts';
 import { ChartWindow } from './chart-window.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
+import { GuildWindow, type GuildGround } from './guild-window.ts';
 import { HouseWindows, type HouseGround } from './house-windows.ts';
 import { FirstSteps } from './first-steps.ts';
 import { drawItem } from './item-art.ts';
@@ -49,6 +50,10 @@ export interface Person {
   ghost: boolean;
   poisoned: boolean;
   crime: Crime | null;
+  /** Of its guild. */
+  sign: string | null;
+  /** Whether it is a fighter of a guild at war with that of the player, who is one too. */
+  enemy: boolean;
 }
 
 /** Those who are always there and answer a click. */
@@ -58,7 +63,7 @@ export type Resident = 'shopkeeper' | 'healer' | 'banker' | 'forester' | 'hermit
 type Goal = Destination | { in: 'offer'; person?: Person };
 
 /** What the windows need from the world behind them. Places on the screen are in CSS pixels. */
-export interface Ground extends HouseGround, VendorGround {
+export interface Ground extends HouseGround, VendorGround, Pick<GuildGround, 'confirm'> {
   itemAt(screen: Point): ItemView | null;
   /** The world without players' houses. */
   map: WorldMap;
@@ -110,7 +115,7 @@ export interface Ground extends HouseGround, VendorGround {
   /** Whether the mouse is walking the character. */
   isWalking(): boolean;
   isOverloaded(): boolean;
-  /** The monster drawn at a point, or in the Lawless Lands the player, and how many tiles away it is: far more where something is in the way. */
+  /** The monster drawn at a point, or the player whom the character may attack, and how many tiles away it is: far more where something is in the way. */
   foeUnder(screen: Point): { id: number; name: string; away: number; person: Person | null } | null;
   /** Whoever attacked the character last, if it can strike back. */
   attacker(): number | null;
@@ -153,8 +158,8 @@ interface Drag {
  * by mouse and keyboard. Nothing moves here until the server says so: a drag only shows a picture, and
  * dropping it only asks.
  */
-function nameWithTitle({ name, title, crime }: Pick<Person, 'name' | 'title' | 'crime'>): string {
-  return [name, title, crime].filter(Boolean).join(', ');
+function nameWithTitle({ name, title, crime, sign, enemy }: Pick<Person, 'name' | 'title' | 'crime' | 'sign' | 'enemy'>): string {
+  return [sign ? `${name} [${sign}]` : name, title, crime, enemy && 'at war'].filter(Boolean).join(', ');
 }
 
 /** For a person, in the pixels of the pieces. The page shows it larger. */
@@ -267,6 +272,7 @@ export class Inventory {
   private splitting: { item: ItemView; to: Goal } | null = null;
   private readonly trade: TradeWindow;
   readonly houses: HouseWindows;
+  readonly guild: GuildWindow;
   private readonly vendor: VendorWindow;
   /** To be offered once the person it was dropped on agrees to trade. */
   private gift: { item: number; amount: number; person: number } | null = null;
@@ -341,6 +347,14 @@ export class Inventory {
     this.radar = new Radar(this.root, ground.land, () => ground.ownPosition(), (width) => ({ x: window.innerWidth - width - (this.pack.element.offsetWidth && this.pack.element.offsetWidth + 12), y: 12 }), signal);
     this.trade = new TradeWindow(this.root, () => ground.worn(), send, signal);
     this.houses = new HouseWindows(this.root, ground, send, signal);
+    this.guild = new GuildWindow(this.root, {
+      ...ground,
+      openMenu: (choices, under) => {
+        const { left, bottom } = under.getBoundingClientRect();
+        this.openMenu(choices, { x: left, y: bottom });
+      },
+    }, send, signal);
+    $('#show-guild').addEventListener('click', () => this.guild.toggle(), { signal });
     this.vendor = new VendorWindow(this.root, ground, () => [...this.items.values()].flatMap(({ item }) => (item.place.in === 'pack' && !this.isOffered(item.id) ? [item] : [])), send, signal);
     this.menu.className = 'menu';
     this.menu.hidden = true;
@@ -542,7 +556,7 @@ export class Inventory {
         all.className = 'all';
         all.textContent = 'Take all';
         all.addEventListener('click', () => this.send({ type: 'takeAll', id }));
-        if (corpse.innocent && corpse.owner !== this.ground.ownId()) {
+        if (corpse.innocent && corpse.owner !== this.ground.ownId() && !this.guild.isSpoil(corpse)) {
           const warning = document.createElement('p');
           warning.className = 'warning';
           warning.textContent = `${corpse.name} died innocent. To take from here is a crime.`;
@@ -1530,6 +1544,7 @@ export class Inventory {
       [`Look at ${name}`, () => this.lookAt(person)],
       [`Trade with ${name}`, () => this.send({ type: 'trade', id })],
       [`Message ${name}`, () => this.ground.writeTo(name)],
+      ...(this.guild.mayInvite && !person.sign ? [[`Invite ${name} to your guild`, () => this.guild.invite(name)] satisfies Choices[number]] : []),
       [`Mute ${name}`, () => this.send({ type: 'mute', name })],
       [`Report ${name}`, () => this.ground.askReport(name)],
       ...(this.ground.isInOwnHouse(person) ? [[`Put ${name} out of your house`, () => this.send({ type: 'evict', id })] satisfies Choices[number]] : []),
@@ -1694,7 +1709,7 @@ export class Inventory {
       this.cast(spell, isForPeople(spell) ? this.ground.ownId() : this.ground.monsterToCastAt());
       return;
     }
-    if (!'ickefqtrhxbgmvyzuj?'.includes(key)) return;
+    if (!'ickefqtrhxbgmvyzujp?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -1717,6 +1732,9 @@ export class Inventory {
         break;
       case 'm':
         this.radar.toggle();
+        break;
+      case 'p':
+        this.guild.toggle();
         break;
       case 'e': {
         const item = this.ground.itemsAtHand().find((near) => !stays(near));

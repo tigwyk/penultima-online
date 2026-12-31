@@ -147,6 +147,21 @@ test.each([
   expect(parseClientMessage(text)).toBeNull();
 });
 
+test('what is asked for in the guild window is checked', () => {
+  const parse = (command: object) => parseClientMessage(JSON.stringify({ type: 'guild', ...command }));
+  for (const command of [
+    { do: 'found', name: "Ann's Own-Guild", sign: 'OAK' }, { do: 'invite', name: 'Ann' }, { do: 'answer', id: 1, yes: true }, { do: 'leave' }, { do: 'remove', id: 2 }, { do: 'rank', id: 2, rank: 'officer' },
+    { do: 'disband' }, { do: 'fight', on: false }, { do: 'challenge', name: 'OAK' }, { do: 'challenge', name: 'Oakhearts' }, { do: 'war', id: 3, yes: false }, { do: 'peace', id: 3 }, { do: 'giveUp', id: 3 },
+  ]) expect(parse(command)).toEqual({ type: 'guild', ...command });
+  for (const command of [
+    {}, { do: 'fly' }, { do: 'fly', id: 1 }, { do: 'found', name: 'Oa', sign: 'OAK' }, { do: 'found', name: 'x'.repeat(25), sign: 'OAK' }, { do: 'found', name: '<b>Oak</b>', sign: 'OAK' }, { do: 'found', name: 'Oakhearts', sign: 'oak' },
+    { do: 'found', name: 'Oakhearts', sign: 'O' }, { do: 'found', name: 'Oakhearts', sign: 'OAKEN' }, { do: 'found', name: 'Oakhearts' }, { do: 'invite', name: 5 }, { do: 'answer', id: 1 }, { do: 'answer', id: -1, yes: true },
+    { do: 'rank', id: 2, rank: 'king' }, { do: 'fight', on: 1 }, { do: 'remove' }, { do: 'peace', id: 1.5 }, { do: 'challenge' },
+  ]) expect(parse(command)).toBeNull();
+  expect(parseClientMessage('{"type":"guildSay","text":"Hello"}')).toEqual({ type: 'guildSay', text: 'Hello' });
+  for (const text of ['""', '5', '" a"', `"${'x'.repeat(MAX_SPEECH + 1)}"`]) expect(parseClientMessage(`{"type":"guildSay","text":${text}}`)).toBeNull();
+});
+
 test('gifts are whole stacks or single things, and nothing that needs more than a kind', () => {
   const parse = (kind: unknown, amount: unknown) => parseClientMessage(JSON.stringify({ type: 'give', kind, amount }));
   expect(parse('gold', 60_000)).toEqual({ type: 'give', kind: 'gold', amount: 60_000 });

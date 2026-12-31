@@ -10,8 +10,8 @@ const IRON: Paint = { plain: 0xdce0ea, ...METALS };
 const RINGS: Paint = { plain: 0xc4c6cc, ...METALS };
 const CHAIN: Paint = { plain: 0xaab2c4, ...METALS };
 const WOOD: Paint = { plain: 0xb07a48, oak: 0xb8903c, ash: 0xf4e6c0, yew: 0xd8683c };
-const LEATHER: Paint = { plain: 0xb87c4c, thick: 0x7c6454 };
-const STUDDED: Paint = { plain: 0x80563a, thick: 0x5c4a40 };
+const LEATHER: Paint = { plain: 0xb87c4c, thick: 0x7c6454, scaled: 0x7a3a2c };
+const STUDDED: Paint = { plain: 0x80563a, thick: 0x5c4a40, scaled: 0x5e2a22 };
 
 /** The colour of the pieces of a set while all of it is worn. [default] */
 export const SET_COLOURS: Record<SetKind, number> = { gravewatch: 0x9ce8b4, bearskin: 0xa04830 };

@@ -300,6 +300,8 @@ export type ServerMessage =
   | { type: 'target'; id: number | null }
   /** Someone struck or shot at someone, facing this way. Without damage, it missed or a shield `blocked` it. With a `move`, that worked. */
   | { type: 'swing'; id: number; direction: Direction; target: number; damage: number; shot: boolean; blocked: boolean; move?: Move }
+  /** A monster in view draws breath, facing this way. Its fire follows as a `swing`, if its target is still there. */
+  | { type: 'breath'; id: number; direction: Direction; target: number }
   /** Someone in view lost so much to an earlier Rend. */
   | { type: 'torn'; id: number; damage: number }
   /** Whether the receiver's next hit is a special move, and how many milliseconds must still pass before it can ready another. */

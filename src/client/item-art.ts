@@ -23,6 +23,7 @@ const COLOURS: Record<Material, Record<string, string>> = {
   ash: { B: '#d8c8a0', b: '#b09c74', n: '#7d6b4a', t: '#fff6dc', T: '#ebdfc0' },
   yew: { B: '#c0603a', b: '#8c3a22', n: '#5a2012', t: '#f0b080', T: '#d98050' },
   thick: { B: '#6e5a4c', b: '#4c3a30', n: '#2e221c', t: '#94806e', T: '#83705f' },
+  scaled: { B: '#7e3c2c', b: '#54241c', n: '#2c100c', t: '#b8684c', T: '#96503a' },
   steelstone: { G: '#86a8dc', g: '#4a68a4', d: '#283a66', r: '#a9c6f2' },
   starmetal: { G: '#c9a4f4', g: '#8a5cc8', d: '#43286e', r: '#ffe9a8' },
 };

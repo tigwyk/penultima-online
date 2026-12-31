@@ -392,6 +392,14 @@ _Avoid_: Paragon, elite, rare
 The undead lord of a dungeon, who throws fire at whoever it sees. Too strong for one fighter alone, and gone for half an hour after its death.
 _Avoid_: Boss
 
+**Drake**:
+The winged animal on the shore of the Hollow Mere that breathes fire. Too strong for one fighter alone, and gone for half an hour after its death. Its hide is scaled.
+_Avoid_: Dragon, boss
+
+**Breath**:
+The fire of a drake at one person, which everyone sees it draw for a second. A tree or a rock stops it.
+_Avoid_: Fireball, area attack
+
 **Chest**:
 A box in a dungeon with precious materials and gold for whoever opens it, which nobody can do while hunted. Empty for everyone until it fills again. The chest that players build for their houses is furniture.
 _Avoid_: Loot box, treasure node
@@ -413,7 +421,7 @@ Where hungry wolves roam: their own spawn area and part of that of the deer.
 _Avoid_: Territory, aggro zone
 
 **Material**:
-What an item is made of. Iron, plain wood and plain hide are its plain form and are not named; copper, silver, steelstone and starmetal, oak, ash and yew, and thick hide are better, each in its own way.
+What an item is made of. Iron, plain wood and plain hide are its plain form and are not named; copper, silver, steelstone and starmetal, oak, ash and yew, and thick and scaled hide are better, each in its own way.
 _Avoid_: Ore type, quality, tier
 
 **Magic Item**:

@@ -25,7 +25,7 @@ test('on the committed map all of the south is lawless, and nothing else', async
   for (const name of ['Emberwood', 'The Hushwood', 'Greymantle Crags', 'Kingsrest', 'Kingsrest Crypt']) expect(share(name), name).toBe(0);
   expect(share('Fallowmead')).toBeLessThan(0.01); // in the west its rectangle reaches a little across the strait
   const bears = map.spawnAreas.filter(({ x, y, width }) => y > 205 && y < 256 && x + width < 256);
-  expect(bears.map(({ monster }) => monster).sort()).toEqual(['bear', 'bear', 'skeleton', 'wolf']);
+  expect(bears.map(({ monster }) => monster).sort()).toEqual(['bear', 'bear', 'drake', 'skeleton', 'wolf']);
   const newcomers = map.spawnAreas.find(({ x, y }) => x === 112 && y === 176)!;
   expect(tilesIn(newcomers).some((tile) => isLawless(map, tile))).toBe(false);
   expect(isLawless(map, map.hermit!)).toBe(true);

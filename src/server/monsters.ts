@@ -5,6 +5,7 @@ import { CHEST_LOCKS, type ChestLock } from '../shared/locks.ts';
 import { isLawless } from '../shared/lawless.ts';
 import { GILDED, GOLDEN_CHANCE, GOLDEN_HEAL_MS, GOLDEN_NOTICE, kindOfMonster, type MonsterKind } from '../shared/monsters.ts';
 import { MAX_STEP, PROPERTIES, type Properties, type Property } from '../shared/properties.ts';
+import { HERBS } from '../shared/spells.ts';
 import type { Direction, Point, Position } from '../shared/tiles.ts';
 import { contains, sightOf, tilesIn, type Ground, type Rect, type SpawnArea } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, neighbour, type Terrain } from '../shared/world.ts';
@@ -81,6 +82,9 @@ export interface Monster {
   staysUntil: number;
   /** When a golden one next gets back a point of health. */
   healAt: number;
+  /** At whom it is drawing breath, and when its fire comes, or else when it may draw breath again. */
+  burns: Character | null;
+  breathAt: number;
 }
 
 interface Range {
@@ -268,7 +272,7 @@ export class Monsters {
       id: -++this.lastId, kind: place.area.monster, golden, place, range: place.range, home, tile: { ...home, z: 0 },
       direction: Math.floor(random() * 8) as Direction, busyUntil: 0, stunnedUntil: 0, swingAt: 0, swungAt: -Infinity, health: 0, known: new Set(),
       target: null, fears: null, damage: new Map(), goingHome: false, since: 0, lookAt: 0, wanderAt: 0, trail: [],
-      staysUntil: this.world.now + STAY_MS, healAt: 0,
+      staysUntil: this.world.now + STAY_MS, healAt: 0, burns: null, breathAt: 0,
     };
     this.refresh(monster);
     this.present.set(monster.id, monster);
@@ -572,6 +576,12 @@ export function lootOf(kind: MonsterKind, random: () => number, golden = false):
     return [
       { kind: 'gold', amount: between(100, 200) }, { kind: 'ingot', amount: between(6, 10), material: 'steelstone' },
       { kind: BREWS[between(0, BREWS.length - 1)]!, amount: 1 }, { kind: 'ancientmap', amount: 1 }, ...magicFind(kind, random),
+    ];
+  }
+  if (kind === 'drake') {
+    return [
+      { kind: 'gold', amount: between(120, 160) }, { kind: 'fadedmap', amount: 1 }, { kind: HERBS[between(0, HERBS.length - 1)]!, amount: 3 },
+      { kind: 'hide', amount: 10, material: 'scaled' },
     ];
   }
   loot.push({ kind: 'gold', amount: between(40, 80) }, { kind: 'ingot', amount: between(3, 8) });

@@ -28,9 +28,12 @@ const MENDERS = 4;
 const CAMPS = 4;
 /** In the Lawless Lands. */
 const ROBBERS = 8;
-const MINERS = 2;
+/** Enough that some find others who hide, in every run. */
+const MINERS = 6;
 /** At the altar. */
 const SLAYERS = 8;
+/** At the drake. */
+const DRAKE_HUNTERS = 4;
 const VENDORS = 100;
 const GOODS = 40;
 const SWORDS = 200;
@@ -48,8 +51,9 @@ export interface Village {
   south: South;
 }
 
-/** Where robbers live, where others dig starmetal, and where others fight at the altar. */
+/** Where robbers live, where others dig starmetal, and where others fight at the altar or the drake. */
 export interface South {
+  shore: Point;
   altar: Point;
   lair: Point;
   mine: Point;
@@ -64,7 +68,9 @@ export function planSouth(map: WorldMap): South {
     && !map.spawnAreas.some(({ x, y, width, height }) => contains({ x: x - 16, y: y - 16, width: width + 32, height: height + 32 }, tile))).sort((a, b) => away(a) - away(b));
   const lair = calm[0]!;
   const mine = calm.find((tile) => distance(tile, lair) >= 30 && tilesIn({ x: tile.x - 3, y: tile.y - 3, width: 7, height: 7 }).filter((rock) => map.workplaceAt(rock) === 'rock').length > 2)!;
-  return { lair, mine, altar: { x: altar.x, y: altar.y + 2 } };
+  const drakes = map.spawnAreas.find(({ monster }) => monster === 'drake')!;
+  const shore = tilesIn(drakes).filter((tile) => away(tile) >= 0).sort((a, b) => distance(a, middleOf(drakes)) - distance(b, middleOf(drakes)))[0]!;
+  return { lair, mine, shore, altar: { x: altar.x, y: altar.y + 2 } };
 }
 
 /** Whether robbers would bother whoever is there. */
@@ -98,7 +104,7 @@ export function planCamps(map: WorldMap, count: number, isFree: (tile: Point) =>
   for (const home of spots) {
     if (camps.length === count) break;
     if (!isFree(home) || camps.some((other) => distance(other.home, home) < 22)) continue;
-    if (map.spawnAreas.some(({ x, y, width, height }) => contains({ x: x - 20, y: y - 20, width: width + 40, height: height + 40 }, home))) continue;
+    if (map.spawnAreas.some(({ x, y, width, height }) => contains({ x: x - 18, y: y - 18, width: width + 36, height: height + 36 }, home))) continue;
     const crosses = spots.filter((spot) => distance(spot, home) <= 5 && isFree(spot));
     if (crosses.length > 60) camps.push({ home, crosses: crosses.filter((_, i) => i % 6 === 0) });
   }
@@ -149,7 +155,7 @@ export function planVillage(map: WorldMap, start: Point, bots: number): Village 
   for (const tile of corners) if (sites.length < HOUSES) put(tile, 'small');
   if (sites.length < HOUSES) throw new Error(`Only ${sites.length} houses have room`);
   const camps = planCamps(map, CAMPS, (tile) => !isNearLair(south, tile) && !sites.some((site) => contains(yardOf(site), tile)));
-  return { sites, camps, south, firstBot: bots - SLAYERS - ROBBERS - MINERS - 2 * CAMPS - 2 * KEPT - BUILT - MENDERS };
+  return { sites, camps, south, firstBot: bots - DRAKE_HUNTERS - SLAYERS - ROBBERS - MINERS - 2 * CAMPS - 2 * KEPT - BUILT - MENDERS };
 }
 
 /** The map for finding ways, with the walls of all houses except the one that collapses. */
@@ -164,7 +170,7 @@ export const builtBy = ({ sites, firstBot }: Village) => sites.slice(-BUILT).map
 /** The camp of one of the last bots, two of which share each. */
 const campOf = ({ camps, firstBot }: Village, bot: number) => camps[(bot - firstBot - 2 * KEPT - BUILT - MENDERS) >> 1];
 
-/** The number of one of the last bots in the Lawless Lands: robbers first, then miners, then those at the altar. Negative for the others. */
+/** The number of one of the last bots in the Lawless Lands: robbers first, then miners, then those at the altar, then those at the drake. Negative for the others. */
 const southerner = ({ firstBot }: Village, bot: number) => bot - firstBot - 2 * KEPT - BUILT - MENDERS - 2 * CAMPS;
 
 /** Where a bot of the village begins, or null for the others. */
@@ -175,7 +181,7 @@ export function homeIn(village: Village, bot: number, smithy: Point): Point | nu
   const camp = campOf(village, bot);
   if (camp) return camp.home;
   const far = southerner(village, bot);
-  if (far >= 0) return far < ROBBERS ? village.south.lair : far < ROBBERS + MINERS ? village.south.mine : village.south.altar;
+  if (far >= 0) return far < ROBBERS ? village.south.lair : far < ROBBERS + MINERS ? village.south.mine : far < ROBBERS + MINERS + SLAYERS ? village.south.altar : village.south.shore;
   const built = builtBy(village).find((one) => one.bot === bot);
   if (!built) return smithy;
   const { x, y } = doorstepOf(built.site);
@@ -278,7 +284,7 @@ export function fillVillage(village: Village, nameOf: (bot: number) => string, s
     add('ingot', SWORDS * repairCost('sword').amount, { owner: bot + 1 });
     for (let n = 0; n < SWORDS / 2; n++) add('sword', 1, { owner: bot + 1, durability: 10 });
   }
-  const southerners = Array.from({ length: ROBBERS + MINERS + SLAYERS }, (_, i) => village.firstBot + bots.length + seekers.length + i);
+  const southerners = Array.from({ length: ROBBERS + MINERS + SLAYERS + DRAKE_HUNTERS }, (_, i) => village.firstBot + bots.length + seekers.length + i);
   for (const [i, bot] of southerners.entries()) {
     if (i < ROBBERS) equipRobber(add, i, bot + 1);
     else if (i >= ROBBERS + MINERS) equipSlayer(add, bot + 1);

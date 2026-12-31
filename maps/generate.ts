@@ -302,7 +302,7 @@ const GROWTH: Record<Region, { from: number; cover?: string; ground?: string }> 
  * Skeletons live where a newcomer can find one away from the others, and none near the rock straight up from the square. The one
  * newcomers go to is the largest, and the one in Old Varrow keeps away from the bridge. Knights live in the far crags, the graveyard
  * and beyond the lake. Skeleton alchemists live next to the nightshade, further from the deer than a hunted one runs. Harmless animals live around the town, the cows along the road north. Wolves live in the thickest forest and bears at the edge of the world,
- * both out of sight of everything a newcomer is sent to.
+ * both out of sight of everything a newcomer is sent to. The drake lives behind the bears, on the shore of the Hollow Mere.
  */
 const LAIRS = ([
   ['skeleton', 10, 78, 10, 26, 26], ['skeleton', 10, 20, 50, 26, 26], ['skeleton', 10, 130, 44, 26, 26], ['skeleton', 10, 188, 10, 26, 26],
@@ -316,6 +316,7 @@ const LAIRS = ([
   ['deer', 8, 144, 84, 28, 24], ['deer', 8, 166, 148, 24, 19],
   ['wolf', 8, 161, 40, 28, 28], ['wolf', 6, 200, 42, 24, 24], ['wolf', 6, 50, 222, 26, 22],
   ['bear', 4, 224, 66, 20, 20], ['bear', 4, 12, 212, 20, 20], ['bear', 4, 192, 230, 20, 18],
+  ['drake', 1, 217, 230, 18, 16],
 ] as const).map(([name, limit, x, y, width, height]) => ({ name, limit, x, y, width, height }));
 
 /** Each flock of sheep has a shepherd dog, but not always. */
@@ -730,6 +731,9 @@ export function generate(seed: number) {
   put('things', altar.x, altar.y, 'dungeon/Object F1_S');
   for (const { x, y } of braziersOf(ALTAR)) put('things', x, y, 'dungeon/Object F6_S');
   areas.push({ name: 'altar', type: 'altar', ...ALTAR });
+
+  // Cover from the fire of the drake
+  place([219, 232, 'Stone A2_S'], [218, 237, 'Stone A2_E'], [222, 239, 'Stone A2_N'], [228, 231, 'Stone A2_W'], [229, 237, 'Stone A2_S'], [226, 242, 'Stone A2_E'], [219, 243, 'Stone A2_N'], [214, 235, 'Stone A2_W']);
 
   // A jetty on the great lake
   const isWater = (x: number, y: number) => layers.get('ground')![y * MAP_SIZE + x] === tile('water');

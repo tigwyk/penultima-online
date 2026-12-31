@@ -24,9 +24,13 @@ test('one in twenty is golden, only of four kinds and only in the Lawless Lands'
   const map = await loadMap();
   const born: Partial<Record<MonsterKind, { all: number; golden: number }>> = {};
   for (let i = 0; i < 60; i++) {
-    for (const { kind, golden, home } of foes(fightWorld({ people: [], ground: map }))) {
+    for (const { kind, golden, home, place } of foes(fightWorld({ people: [], ground: map }))) {
       if (golden) expect(isLawless(map, home), kind).toBe(true);
       if (!isLawless(map, home)) continue;
+      if (place.isGuarded) { // at the altar
+        expect(golden).toBe(false);
+        continue;
+      }
       const count = born[kind] ??= { all: 0, golden: 0 };
       count.all++;
       if (golden) count.golden++;

@@ -58,7 +58,7 @@ export interface Rect extends Point {
 
 export interface Area extends Rect {
   name: string;
-  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `hermit`, `guard`, `monsters`, `herbs`, `hunting-ground`, `region`, `lock`, on a chest, `stairs`, which lead to those of the same name, `border`, where the Lawless Lands begin, or `town`, where nothing breaks. */
+  /** `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `hermit`, `guard`, `monsters`, `herbs`, `hunting-ground`, `region`, `lock`, on a chest, `stairs`, which lead to those of the same name, `altar`, `border`, where the Lawless Lands begin, or `town`, where nothing breaks. */
   kind: string;
   /** How many live or grow there. Only for `monsters` and `herbs`, whose name is what does. */
   limit?: number;
@@ -94,6 +94,8 @@ export interface Ground extends Terrain {
   readonly town: Rect | null;
   /** The first tiles of the Lawless Lands, across the only way there. */
   readonly border: Rect | null;
+  /** The clearing of the altar where a champion can be woken. */
+  readonly altar: Rect | null;
   readonly spawnAreas: readonly SpawnArea[];
   readonly herbAreas: readonly HerbArea[];
   /** Those of the map itself. */
@@ -138,6 +140,7 @@ export class WorldMap implements Ground {
   readonly guards: readonly Point[];
   readonly town: Rect | null;
   readonly border: Rect | null;
+  readonly altar: Rect | null;
   readonly spawnAreas: readonly SpawnArea[];
   readonly herbAreas: readonly HerbArea[];
   readonly buildings: readonly Area[];
@@ -225,6 +228,7 @@ export class WorldMap implements Ground {
     this.guards = areas.filter((area) => area.kind === 'guard');
     this.town = areas.find((area) => area.kind === 'town') ?? null;
     this.border = areas.find((area) => area.kind === 'border') ?? null;
+    this.altar = areas.find((area) => area.kind === 'altar') ?? null;
     for (const who of ['shopkeeper', 'healer', 'banker', 'forester', 'hermit'] as const) {
       if (this[who] && !this.isOpen(this[who])) throw new Error(`Something stands where the ${who} is`);
     }

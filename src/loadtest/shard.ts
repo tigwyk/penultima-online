@@ -21,6 +21,7 @@ import { reportGold, type GoldReport } from '../server/gold.ts';
 import { WEAPONS } from '../shared/combat.ts';
 import { kindOfSet } from '../shared/sets.ts';
 import { ARMS, findTown } from './life.ts';
+import { hurryAltar } from './hurry-altar.ts';
 import { botName } from './names.ts';
 import { fillVillage, isTaken, type Village } from './village.ts';
 
@@ -116,6 +117,7 @@ if (village) {
   await database.save({ time: 0, characters: filled.characters, houses: filled.houses, items, removedItems: [], resources, gold: [{ time: 0, who: null, reason: 'start', amount }] });
   world = { random: Math.random, map, ...await database.load() };
 }
+hurryAltar(3, 5_000);
 const simulation = new SlowSimulation(world);
 let saving = false;
 /** Stays set until the next tick, which is the one a slow snapshot would delay. */

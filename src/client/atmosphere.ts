@@ -1,4 +1,4 @@
-import type Phaser from 'phaser';
+import Phaser from 'phaser';
 import type { Point } from '../shared/tiles.ts';
 
 /** A soft round spot, for the light of fires and for mist. */
@@ -8,6 +8,7 @@ const SPOT_SIZE = 128;
 const FIRES = {
   torch: { foot: { x: 128, y: 123 }, up: 42, light: 110 },
   campfire: { foot: { x: 128, y: 209 }, up: 0, light: 190 },
+  brazier: { foot: { x: 128, y: 123 }, up: 31, light: 130 },
 };
 type Fire = keyof typeof FIRES;
 const FLAME_PICTURES = 8;
@@ -18,7 +19,8 @@ const ABOVE_ALL = 1e6;
 
 export const isFire = (kind: string | undefined): kind is Fire => kind !== undefined && kind in FIRES;
 const isStill = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const pictures = (fire: Fire) => Array.from({ length: FLAME_PICTURES }, (_, i) => `${fire}-${i}`);
+/** A brazier burns like a torch. */
+const pictures = (fire: Fire) => Array.from({ length: FLAME_PICTURES }, (_, i) => `${fire === 'brazier' ? 'torch' : fire}-${i}`);
 
 export function loadFlames(scene: Phaser.Scene): void {
   for (const fire of Object.keys(FIRES) as Fire[]) {
@@ -42,13 +44,15 @@ export function createAtmosphere(scene: Phaser.Scene): void {
   }
 }
 
-/** The flame and the light of a fire at the foot of its tile. */
-export function addFire(scene: Phaser.Scene, fire: Fire, { x, y }: Point, scale: number): (Phaser.GameObjects.Image | Phaser.GameObjects.Sprite)[] {
+/** The flame and the light of a fire at the foot of its tile, perhaps in another colour. */
+export function addFire(scene: Phaser.Scene, fire: Fire, { x, y }: Point, scale: number, colour?: number): (Phaser.GameObjects.Image | Phaser.GameObjects.Sprite)[] {
   const { foot, up, light } = FIRES[fire];
-  const glow = scene.add.image(x, y - up / 2, SPOT).setDisplaySize(light, light * 0.62).setTint(LIGHT.colour).setAlpha(LIGHT.alpha)
+  const glow = scene.add.image(x, y - up / 2, SPOT).setDisplaySize(light, light * 0.62).setTint(colour ?? LIGHT.colour).setAlpha(LIGHT.alpha)
     .setBlendMode('ADD').setDepth(-2);
-  if (!scene.textures.exists(`${fire}-0`)) return [glow];
-  const flame = scene.add.sprite(x, y - up, `${fire}-0`).setDisplayOrigin(foot.x, foot.y).setScale(scale).setDepth(y + 0.1);
+  const [first] = pictures(fire) as [string];
+  if (!scene.textures.exists(first)) return [glow];
+  const flame = scene.add.sprite(x, y - up, first).setDisplayOrigin(foot.x, foot.y).setScale(scale).setDepth(y + 0.1);
+  if (colour !== undefined) flame.setTint(colour).setTintMode(Phaser.TintModes.FILL);
   if (!isStill()) flame.play({ key: fire, startFrame: Math.floor(Math.random() * FLAME_PICTURES) });
   return [glow, flame];
 }

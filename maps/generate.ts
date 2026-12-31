@@ -6,6 +6,7 @@
  */
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
+import { braziersOf, middleOf } from '../src/shared/altar.ts';
 import { TOWN_STYLES, piecesOf, roofLift, type DoorSide } from '../src/shared/houses.ts';
 import { WorldMap, contains, tilesIn, type Breakable, type TiledMap, type TiledTileset } from '../src/shared/world-map.ts';
 import { distancesTo } from '../src/shared/world.ts';
@@ -156,6 +157,8 @@ const TILES: TileDefinition[] = [
     .map((name) => ({ image: art(`dungeon/${name}`), type: 'prop', blocks: true })),
   // An open chest, which is never part of the map
   { image: art('dungeon/Object A92_E'), type: 'prop', blocks: true },
+  // The altar, its braziers, and the trophy of its champion, which is never part of the map
+  ...['Object F1_S', 'Object F6_S', ...EDGES.map((edge) => `Object D5_${edge}`)].map((name) => ({ image: art(`dungeon/${name}`), type: 'prop', blocks: true })),
 ];
 
 const tileNumbers = new Map(TILES.map((tile, i) => [tile.image, i + 1]));
@@ -323,6 +326,9 @@ const HERB_PLACES = ([
   ['garlic', 108, 90], ['garlic', 153, 132], ['ginseng', 76, 92], ['ginseng', 124, 153],
   ['nightshade', 212, 148], ['nightshade', 132, 12], ['mandrake', 84, 60], ['mandrake', 164, 212],
 ] as const).map(([name, x, y]) => ({ name, limit: 8, x, y, width: 14, height: 14 }));
+
+/** The clearing in the Withered Wood where the dead rise: further from every lair than anything there notices someone. */
+export const ALTAR = { x: 81, y: 210, width: 24, height: 24 };
 
 type Room = [x: number, y: number, width: number, height: number];
 /** Where the crypt begins, in both directions: too far from the land to be seen or heard from there, on a large screen too. */
@@ -710,6 +716,20 @@ export function generate(seed: number) {
   });
   for (let x = 135; x <= 145; x += 2) for (const y of [242, 249]) place([x, y, chance(seed, 27, x, y) < 0.6 ? 'Wall A6_S' : `Wall A8_${turn(5, x, y)}`]);
   place([140, 245, 'Misc C14_S'], [138, 244, 'Misc C7_S'], [138, 247, 'Misc C7_S'], [143, 246, 'Wall A8_E'], [142, 244, 'Misc A3_S'], [137, 246, 'Misc A3_S']);
+
+  // The altar in the Withered Wood
+  fill(ALTAR.x, ALTAR.y, ALTAR.x + ALTAR.width - 1, ALTAR.y + ALTAR.height - 1, (x, y) => {
+    put('things', x, y, null);
+    const { x: mx, y: my } = middleOf(ALTAR);
+    const far = Math.hypot(x - mx, y - my) + (noise(seed, 31, x, y, 6) - 0.5) * 4;
+    if (isRoad(x, y) || far > 9) return;
+    clear(x, y);
+    put('ground', x, y, far < 3.6 ? `Ground H1_${turn(8, x, y)}` : `Ground C3_${turn(7, x, y)}`);
+  });
+  const altar = middleOf(ALTAR);
+  put('things', altar.x, altar.y, 'dungeon/Object F1_S');
+  for (const { x, y } of braziersOf(ALTAR)) put('things', x, y, 'dungeon/Object F6_S');
+  areas.push({ name: 'altar', type: 'altar', ...ALTAR });
 
   // A jetty on the great lake
   const isWater = (x: number, y: number) => layers.get('ground')![y * MAP_SIZE + x] === tile('water');

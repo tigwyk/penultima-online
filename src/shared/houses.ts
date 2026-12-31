@@ -246,6 +246,7 @@ export function whyNotBuild(land: Land, site: Site, builder: Point, people: Iter
   if ([...map.buildings, map.spawn, ...spots].some((other) => shared(grown(area, FROM_TOWN), other) > 0)) return 'town';
   const isCrowded = (place: Rect) => shared(area, place) > 0
     && [site, ...land.houses.values()].reduce((sum, house) => sum + shared(areaOf(house), place), 0) > place.width * place.height * MOST_BUILT_OVER;
+  if (map.altar && shared(grown(area, FROM_DANGER), map.altar) > 0) return 'danger';
   for (const { monster, hunting, ...home } of map.spawnAreas) {
     const attacks = MONSTERS[monster].nature === 'hunts';
     if ([...(attacks ? [home] : []), ...(hunting ? [hunting.ground] : [])].some((other) => shared(grown(area, FROM_DANGER), other) > 0)) return 'danger';
@@ -298,6 +299,7 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
   get guards() { return this.map.guards; }
   get town() { return this.map.town; }
   get border() { return this.map.border; }
+  get altar() { return this.map.altar; }
   get spawnAreas() { return this.map.spawnAreas; }
   get herbAreas() { return this.map.herbAreas; }
   get buildings() { return this.map.buildings; }

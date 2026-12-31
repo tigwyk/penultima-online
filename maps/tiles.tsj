@@ -10,7 +10,7 @@
  },
  "margin": 0,
  "spacing": 0,
- "tilecount": 501,
+ "tilecount": 507,
  "tilewidth": 256,
  "tileheight": 256,
  "tileoffset": {
@@ -5977,6 +5977,90 @@
   {
    "id": 500,
    "image": "../public/placeholder/dungeon/Object A92_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 501,
+   "image": "../public/placeholder/dungeon/Object F1_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 502,
+   "image": "../public/placeholder/dungeon/Object F6_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 503,
+   "image": "../public/placeholder/dungeon/Object D5_N.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 504,
+   "image": "../public/placeholder/dungeon/Object D5_E.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 505,
+   "image": "../public/placeholder/dungeon/Object D5_S.png",
+   "imagewidth": 256,
+   "imageheight": 256,
+   "type": "prop",
+   "properties": [
+    {
+     "name": "blocks",
+     "type": "bool",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": 506,
+   "image": "../public/placeholder/dungeon/Object D5_W.png",
    "imagewidth": 256,
    "imageheight": 256,
    "type": "prop",

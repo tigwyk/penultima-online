@@ -119,6 +119,7 @@ export const ITEM_KINDS = {
   chair: { one: 'chair', many: 'chairs', weight: 1200, furniture: 'Misc B27' },
   table: { one: 'table', many: 'tables', weight: 2000, furniture: 'Misc B28' },
   chest: { one: 'chest', many: 'chests', weight: 4000, bag: true, holds: 80, furniture: 'Chest A1' },
+  kingsarmour: { one: 'withered king’s armour', many: 'withered kings’ armours', weight: 1500, furniture: 'Object D5' },
   treasurechest: { one: 'locked chest', many: 'locked chests', weight: 0, fixed: true, furniture: 'Chest A1' },
   corpse: { one: 'corpse', many: 'corpses', weight: 0, bag: true, fixed: true },
 } as const satisfies Record<string, KindOfItem>;

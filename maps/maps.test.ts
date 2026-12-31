@@ -3,8 +3,10 @@ import { expect, test } from 'vitest';
 import { loadMap } from '../src/server/load-map.ts';
 import { LEASH, NOTICE_RANGE } from '../src/server/monsters.ts';
 import { WorldMap, contains, tilesIn, type Rect, type SpawnArea, type TiledMap } from '../src/shared/world-map.ts';
+import { braziersOf, middleOf } from '../src/shared/altar.ts';
 import { canWorkOn } from '../src/shared/gathering.ts';
 import { MONSTERS, type MonsterKind } from '../src/shared/monsters.ts';
+import { isLawless } from '../src/shared/lawless.ts';
 import { SHOP_REACH } from '../src/shared/shop.ts';
 import { HERBS } from '../src/shared/spells.ts';
 import type { Point } from '../src/shared/tiles.ts';
@@ -220,6 +222,26 @@ test('nobody is attacked while stepping off the bridge into the south', async ()
   const landing: Rect = { x: planks[0]!.x - NOTICE_RANGE, y: end + 1, width: 3 + 2 * NOTICE_RANGE, height: 2 * NOTICE_RANGE };
   for (const area of map.spawnAreas.filter(({ monster }) => MONSTERS[monster].nature === 'hunts')) {
     expect(tilesIn(area).filter((tile) => contains(landing, tile)), `${area.monster} at ${area.x}, ${area.y}`).toEqual([]);
+  }
+});
+
+test('the altar stands in a clearing in the Lawless Lands, away from every lair, where nobody can build', async () => {
+  const map = await loadMap();
+  const altar = map.altar!;
+  const props = [middleOf(altar), ...braziersOf(altar)];
+  const ground = map.layers.find(({ name }) => name === 'ground')!.tiles;
+  const closed = tilesIn(altar).filter((tile) => !map.isOpen(tile) && map.tiles.get(ground[tile.y * map.size + tile.x]!)!.kind !== 'water');
+  expect(closed).toHaveLength(props.length);
+  expect(closed).toEqual(expect.arrayContaining(props));
+  expect(tilesIn(altar).filter((tile) => map.isOpen(tile) && isLawless(map, tile)).length).toBeGreaterThan(530);
+  for (const area of map.spawnAreas) {
+    if (MONSTERS[area.monster].nature !== 'hunts') continue;
+    const gap = { x: altar.x - NOTICE_RANGE, y: altar.y - NOTICE_RANGE, width: altar.width + 2 * NOTICE_RANGE, height: altar.height + 2 * NOTICE_RANGE };
+    expect(tilesIn(area).some((tile) => contains(gap, tile)), `${area.monster} at ${area.x}, ${area.y}`).toBe(false);
+  }
+  const land = new Land(map);
+  for (const at of tilesIn({ x: altar.x - 4, y: altar.y - 4, width: altar.width + 6, height: altar.height + 6 })) {
+    expect(whyNotBuild(land, { ...at, size: 'small', design: 'log', door: 'S', x: at.x, y: at.y }, at, [], () => false), `${at.x}, ${at.y}`).not.toBeNull();
   }
 });
 

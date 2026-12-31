@@ -36,7 +36,7 @@ export class TreasureLand {
       if (steps < 0) continue;
       const tile = { x: i % size, y: Math.floor(i / size) };
       end = Math.max(end, tile.x + 1, tile.y + 1);
-      if (steps >= LEAST_STEPS && isFree(map, tile)) this.spots.push(tile);
+      if (steps >= LEAST_STEPS && isFree(map, tile) && !(map.altar && contains(map.altar, tile))) this.spots.push(tile);
     }
     this.end = end;
   }

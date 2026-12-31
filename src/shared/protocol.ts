@@ -1,6 +1,7 @@
 import { isDrawnSize, type Chart, type DrawnSize } from './charts.ts';
 import { CRAFTS, RECIPES, choicesFor, type Craftable, type Craft } from './crafting.ts';
 import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MAX_PRICE, MAX_RENT, MOST_WEEKS, NEGLECT_MS, VENDORS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle, type Sale } from './houses.ts';
+import type { AltarState } from './altar.ts';
 import type { Crime } from './lawless.ts';
 import { parseLooks, type Looks } from './looks.ts';
 import { isMaterial, type Material } from './materials.ts';
@@ -192,6 +193,13 @@ export type ServerMessage =
   | { type: 'chest'; contents: Pick<ItemView, 'kind' | 'amount' | 'material' | 'properties'>[]; to?: string }
   /** A monster that the receiver may search carried this magic item. */
   | { type: 'found'; on: MonsterKind; kind: ItemKind; properties: Properties }
+  /** How the altar stands that the receiver is near, after every change, or null once it is no longer near. */
+  | { type: 'altar'; state: AltarState | null }
+  /** The champion of the altar has come, or fell to those named. Everyone in the world reads it. */
+  | { type: 'champion'; is: 'risen' }
+  | { type: 'champion'; is: 'fallen'; by: string[] }
+  /** What someone at the altar got for the fall of its champion. */
+  | { type: 'spoils'; id: number; name: string; gold: number; starmetal: number; finds: Pick<ItemView, 'kind' | 'properties'>[] }
   /** The receiver was in a house where it may no longer be, and now stands before the door. */
   | { type: 'putOut' }
   /** Monsters have negative ids, so they never equal those of characters. */

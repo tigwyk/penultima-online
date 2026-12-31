@@ -26,7 +26,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 | `things` | Trees, rocks, furniture, and tall wheat, which does not block. |
 | `walls-front` | Walls on the south and east edges, and their corner. |
 | `roof-1`, `roof-2`, `roof-3` | Rings of roof, from the eaves up. |
-| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `hermit`, `guard`, `monsters`, `herbs`, `hunting-ground`, `region`, `stairs`, `lock`, `border` or `town`. |
+| `areas` | Rectangles. Their class is `building`, `spawn`, `shopkeeper`, `healer`, `banker`, `forester`, `hermit`, `guard`, `monsters`, `herbs`, `hunting-ground`, `region`, `stairs`, `lock`, `border`, `altar` or `town`. |
 
 - A picture's ending, `_N`, `_E`, `_S` or `_W`, is the edge a wall stands on. North is the upper right of the screen, east the lower right. For the corner `Wall D10`, `_N` covers north and east, `_E` south and east, `_S` south and west, `_W` north and west.
 - The straight walls of the dungeon pack are named differently: what stands on the north edge ends in `_W`, on the east in `_S`, on the south in `_E` and on the west in `_N`. Go by the property `walls`.
@@ -34,6 +34,7 @@ Use [Tiled](https://www.mapeditor.org), a free map editor.
 - New characters appear on the open tiles of the `spawn` area.
 - The shopkeeper stands on the first tile of the `shopkeeper` area, the healer on that of the `healer` area, the banker on that of the `banker` area, the forester on that of the `forester` area, the hermit on that of the `hermit` area, and a guard on that of each `guard` area.
 - The area of class `border` lies across the only way to the Lawless Lands. Whatever cannot be reached without crossing it is lawless. The area of class `town` is also where the guards kill murderers.
+- The area of class `altar` is the clearing where the champion can be woken. The altar stands in its middle and the braziers two tiles from there (`src/shared/altar.ts`). Nothing else in it may be in the way, except water.
 - An area of class `monsters` is named after what lives there, such as `skeleton`, `wolf` or `sheep` (the names in `src/shared/monsters.ts`), and has a number property `limit`: how many.
 - An area of class `herbs` is named after what grows there: `garlic`, `ginseng`, `nightshade` or `mandrake`. Its number property `limit` says how many plants.
 - An area of class `hunting-ground` is where wolves roam while they are hungry. Its object properties `wolf` and `deer` name the `monsters` area those wolves live in, and that of the deer they live off. It covers all of the wolves' own area.

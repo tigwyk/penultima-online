@@ -30,6 +30,9 @@ test('exceptional weapons hit harder and exceptional armour protects more, but n
   expect(damageBonus({ kind: 'sword' }, true)).toBe(0);
   const bonus = damageBonus({ kind: 'sword', maker: 'Ann' }, true);
   expect(damageOf({ least: 20, most: 20 }, { strength: 0, tactics: 0, bonus }, 0, 0)).toBe(23);
+  expect(gearDetails({ kind: 'sword', maker: 'Ann' })).toBe(`${weaponDetails('sword')}\nExceptional: does 15% more damage`);
+  expect(gearDetails({ kind: 'sword' })).toBe(weaponDetails('sword'));
+  expect(gearDetails({ kind: 'bag', maker: 'Ann' })).toBeNull();
   expect(protectionOf({ kind: 'platetunic', maker: null })).toBe(0.105);
   expect(protectionOf({ kind: 'platetunic', maker: 'Ann' })).toBeCloseTo(0.1155);
   expect(protectionOf({ kind: 'shield' })).toBe(0);

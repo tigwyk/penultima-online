@@ -16,6 +16,7 @@ import { wornSet } from '../shared/sets.ts';
 import { LOTS, SELLS, SHOP_REACH, offerFor, type Ware } from '../shared/shop.ts';
 import { HERBS, SPELL_RANGE, SPELLS, isForPeople, isHerb, type Spell } from '../shared/spells.ts';
 import { LESSON_MOST, noSkills, type Skill } from '../shared/skills.ts';
+import { TRY_MS } from '../shared/stealth.ts';
 import type { Point } from '../shared/tiles.ts';
 import { contains, sightOf, type WorldMap } from '../shared/world-map.ts';
 import { canReach, distance, distancesTo, hasLine, type Terrain } from '../shared/world.ts';
@@ -58,6 +59,7 @@ export type Tally = Record<
   | 'locksPicked' | 'lockpicksBroken'
   | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
   | 'struckInSet' | 'magicWorn'
+  | 'hid' | 'foundHidden' | 'trailsFollowed'
   | 'wavesBeaten' | 'championsRisen' | 'championsFallen' | 'spoilsShared'
   | 'peopleStruck' | 'peopleKilled' | 'crimes' | 'reported' | 'robbed' | 'starmetalDug' | 'broughtBackByHermit', number
 > & { /** Blows and shots with each weapon. */ foughtWith: Record<string, number>; moves: Record<string, number>; refused: Record<string, number>; tradesEnded: Record<string, number> };
@@ -71,6 +73,7 @@ export function newTally(): Tally {
     locksPicked: 0, lockpicksBroken: 0,
     mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
     struckInSet: 0, magicWorn: 0,
+    hid: 0, foundHidden: 0, trailsFollowed: 0,
     wavesBeaten: 0, championsRisen: 0, championsFallen: 0, spoilsShared: 0,
     peopleStruck: 0, peopleKilled: 0, crimes: 0, reported: 0, robbed: 0, starmetalDug: 0, broughtBackByHermit: 0,
     foughtWith: Object.fromEntries(Object.keys(WEAPONS).map((kind) => [kind, 0])), moves: Object.fromEntries(Object.keys(MOVES).map((move) => [move, 0])), refused: {}, tradesEnded: {},
@@ -101,7 +104,7 @@ export interface Work {
   robber?: boolean;
   /** It fights at the altar and never leaves it. */
   slayer?: boolean;
-  /** It works on rocks only. */
+  /** It works on rocks only. In between it hides, and looks for others who do. */
   miner?: boolean;
   /** With a house that will collapse, it waits for that and then takes what it can from there. */
   looter?: { site: Site; taken: number };
@@ -253,6 +256,8 @@ export class Life {
   private readonly mender: boolean;
   private readonly robber: boolean;
   private readonly slayer: boolean;
+  /** Until a miner hides again. */
+  private untilHiding = 0;
   private readonly miner: boolean;
   private wave = 0;
   /** Everyone in view who is dead. */
@@ -333,6 +338,7 @@ export class Life {
     this.tradeLeft -= delta;
     this.untilTown -= delta;
     this.angry -= delta;
+    this.untilHiding -= delta;
     this.thirst -= delta;
     if (this.wait > 0) return;
     this.chase = null;
@@ -493,6 +499,18 @@ export class Life {
         this.wave = wave;
         break;
       }
+      case 'hidden':
+        if (message.steps !== null && message.steps === message.most) tally.hid++;
+        break;
+      case 'searched':
+        tally.foundHidden += message.found;
+        break;
+      case 'tracks':
+        if (message.near[0]) this.send({ type: 'follow', id: message.near[0].id });
+        break;
+      case 'trail':
+        if ('over' in message) tally.trailsFollowed++;
+        break;
       case 'champion':
         if (this.slayer) tally[message.is === 'risen' ? 'championsRisen' : 'championsFallen']++;
         break;
@@ -976,6 +994,12 @@ export class Life {
       return;
     }
     const item = pick(this.goods);
+    if (this.miner && this.untilHiding <= 0) {
+      this.untilHiding = TRY_MS + Math.random() * 6_000;
+      for (const type of ['track', 'search', 'hide'] as const) this.send({ type });
+      this.wait = this.still = 3_000;
+      return;
+    }
     // A good rock is worked until it is empty.
     const choice = this.pack.some(({ kind, material }) => kind === 'ore' && material) ? 1 : Math.random();
     if (choice < 0.35) this.take(tile);

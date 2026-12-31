@@ -4,7 +4,7 @@ import type { WorldMap } from '../shared/world-map.ts';
 import { distance, distancesTo } from '../shared/world.ts';
 
 /** On the screen, not on the map: the first direction is to the right. */
-const WAYS: Record<Direction, string> = {
+export const WAYS: Record<Direction, string> = {
   0: 'right', 1: 'down and right', 2: 'down', 3: 'down and left', 4: 'left', 5: 'up and left', 6: 'up', 7: 'up and right',
 };
 

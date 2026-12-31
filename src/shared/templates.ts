@@ -62,6 +62,8 @@ export const FIRST_STEPS = {
   brew: { what: 'Brew a potion of cure', how: 'The workshop is across the road from the smithy. Double-click the alchemist\'s table, the one with the bottles.' },
   pick: { what: 'Pick a practice lock', how: 'Double-click your lockpicks, then the practice lock in your backpack.' },
   draw: { what: 'Draw a map of the town', how: 'Double-click your pen. Then double-click the map to look at it.' },
+  hide: { what: 'Hide from everyone', how: 'Press Z. If it fails, try again after 10 seconds.' },
+  track: { what: 'Find an animal', how: 'Press U and choose one. An arrow then shows the way.' },
   bandage: { what: 'Bandage your wounds', how: 'Press H when you are hurt. The shopkeeper sells more bandages.' },
   shop: { what: 'Visit the shop', how: 'It is to the right of the square. Click the shopkeeper, who also teaches every skill up to 30.' },
   bank: { what: 'Visit the bank', how: 'It is up and right of the square. Click the banker. What you put in your bank box stays yours when you die.' },
@@ -120,6 +122,8 @@ const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; 
   },
   lockpicking: { gear: [['lockpick', 20], ['practicelock', 1]], steps: ['pick'] },
   cartography: { gear: [['pen', 1], ['paper', 20]], steps: ['draw'] },
+  hiding: { gear: [], steps: ['hide'] },
+  tracking: { gear: [], steps: ['track'] },
 };
 
 const STEPS_FOR_ALL: readonly FirstStep[] = ['greet', 'bandage', 'shop', 'bank'];

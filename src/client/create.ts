@@ -40,6 +40,8 @@ const SKILL_USES: Record<Skill, string> = {
   alchemy: 'Brew potions from herbs.',
   lockpicking: 'Open the locked chests in the crypt.',
   cartography: 'Draw maps, and read those that lead to treasure.',
+  hiding: 'Vanish from the sight of players and monsters.',
+  tracking: 'Find animals and monsters far away, and people who hide.',
 };
 
 /** What the choices are called on the screen. A colour is shown, and called by its own name. */

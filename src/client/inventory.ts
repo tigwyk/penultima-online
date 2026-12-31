@@ -919,7 +919,16 @@ export class Inventory {
       this.rows.set(key, row);
       this.values.append(row.element);
     }
-    content.append(this.skillTitle, this.values, this.caps);
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    for (const [type, name, key] of [['hide', 'Hide', 'Z'], ['track', 'Find tracks', 'U'], ['search', 'Find the hidden', 'J']] as const) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.innerHTML = `${name} <kbd>${key}</kbd>`;
+      button.addEventListener('click', () => this.send({ type }));
+      actions.append(button);
+    }
+    content.append(this.skillTitle, actions, this.values, this.caps);
   }
 
   private fillHelp(): void {
@@ -1685,7 +1694,7 @@ export class Inventory {
       this.cast(spell, isForPeople(spell) ? this.ground.ownId() : this.ground.monsterToCastAt());
       return;
     }
-    if (!'ickefqtrhxbgmvy?'.includes(key)) return;
+    if (!'ickefqtrhxbgmvyzuj?'.includes(key)) return;
     event.preventDefault(); // or the letter would be typed into the box that asks for an amount
     const chosen = [...this.items.values()].find(({ button }) => button === document.activeElement)?.item;
     switch (key) {
@@ -1767,6 +1776,15 @@ export class Inventory {
         break;
       case 't':
         this.pressTrade(chosen, event.shiftKey);
+        break;
+      case 'z':
+        this.send({ type: 'hide' });
+        break;
+      case 'u':
+        this.send({ type: 'track' });
+        break;
+      case 'j':
+        this.send({ type: 'search' });
         break;
       case 'q':
         if (chosen) this.ask(chosen, { in: 'ground', ...this.ground.ownTile() }, event.shiftKey);

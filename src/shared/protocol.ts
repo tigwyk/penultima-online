@@ -216,7 +216,7 @@ export type ServerMessage =
   /** The receiver opened a chest, and has all this now or at its feet. */
   | { type: 'chest'; contents: Pick<ItemView, 'kind' | 'amount' | 'material' | 'properties'>[]; to?: string }
   /** A monster that the receiver may search carried this magic item. */
-  | { type: 'found'; on: MonsterKind; kind: ItemKind; properties: Properties }
+  | { type: 'found'; on: MonsterKind; golden?: true; kind: ItemKind; properties: Properties }
   /** How the altar stands that the receiver is near, after every change, or null once it is no longer near. */
   | { type: 'altar'; state: AltarState | null }
   /** The champion of the altar has come, or fell to those named. Everyone in the world reads it. */
@@ -236,7 +236,7 @@ export type ServerMessage =
     tool?: Worn[number];
     /** What it is casting, if it is. */
     casting?: Spell;
-    monster?: MonsterKind; ghost?: boolean; poisoned?: boolean;
+    monster?: MonsterKind; golden?: true; ghost?: boolean; poisoned?: boolean;
     crime?: Crime;
     /** What its highest skill makes it, if that is high enough. */
     title?: string;

@@ -2404,7 +2404,7 @@ export class Simulation {
   /** How well it fights and what it withstands, against a certain other where that matters. */
   private stanceOf(fighter: Fighter, foe?: Fighter): Stance {
     if (isMonster(fighter)) {
-      const kind = kindOfMonster(fighter.kind);
+      const kind = kindOfMonster(fighter.kind, fighter.golden);
       return { ...kind, weapon: { ...FISTS, least: kind.least, most: kind.most, range: kind.range ?? 1 }, item: null };
     }
     const worn = this.wornBy(fighter);
@@ -2494,16 +2494,16 @@ export class Simulation {
     const { hunting } = monster.place.area;
     if (hunting && this.resources.isHungry(hunting.deer, this.time)) this.resources.spare(hunting.deer, this.time);
     const corpse = this.items.createCorpse({
-      of: monster.kind, name: MONSTERS[monster.kind].name, direction: monster.direction,
+      of: monster.kind, name: nameOf(monster), ...(monster.golden && { golden: true }), direction: monster.direction,
       owner: heir.id, heir: heir.name, until: this.time + CLAIM_MS,
     }, { in: 'ground', ...monster.tile }, this.time);
     if (this.altar?.died(monster, this.now) === 'fallen') this.rewardAt(this.altar.area, this.altar.takeDamage());
     if (monster.place.isGuarded) return;
-    for (const { kind, amount, left, material, properties } of lootOf(monster.kind, this.random)) {
+    for (const { kind, amount, left, material, properties } of lootOf(monster.kind, this.random, monster.golden)) {
       const item = this.items.create(
         kind, amount, this.spotIn({ in: 'bag', bag: corpse.id }), this.time, { material, properties }, { who: heir.id, reason: 'loot' },
       );
-      if (properties) this.send(heir, { type: 'found', on: monster.kind, kind, properties });
+      if (properties) this.send(heir, { type: 'found', on: monster.kind, ...(monster.golden && { golden: true }), kind, properties });
       if (left) this.items.setDurability(item, left, item.maximum!);
     }
   }
@@ -2647,7 +2647,7 @@ export class Simulation {
   /** Tells whoever is told how healthy someone is: a character itself, and those who fight it. */
   private tellHealth(who: Fighter): void {
     const { id, health } = who;
-    const maximum = isMonster(who) ? MONSTERS[who.kind].health : mostHealth(who);
+    const maximum = isMonster(who) ? kindOfMonster(who.kind, who.golden).health : mostHealth(who);
     if (!isMonster(who)) this.send(who, { type: 'health', id, health, maximum });
     for (const other of isMonster(who) ? who.known : who.seenBy) if (other.target === who) this.send(other, { type: 'health', id, health, maximum });
   }
@@ -4053,7 +4053,7 @@ export class Simulation {
     const kinds = new Set<string>();
     const near = [...this.present.values(), ...this.monsters.present.values()].filter((who) => this.isTraceable(character, who))
       .sort((one, other) => away(one) - away(other))
-      .filter((who) => !isMonster(who) || (!kinds.has(who.kind) && kinds.add(who.kind))).slice(0, MOST_TRACKS);
+      .filter((who) => !isMonster(who) || (!kinds.has(nameOf(who)) && kinds.add(nameOf(who)))).slice(0, MOST_TRACKS);
     character.tracks = new Set(near);
     this.send(character, {
       type: 'tracks', near: near.map((who) => ({ id: who.id, name: nameOf(who), ...(isMonster(who) && { monster: who.kind }), away: roughly(away(who)) })),
@@ -4117,7 +4117,7 @@ export class Simulation {
   private arrival(who: Fighter): ServerMessage & { type: 'enter' } {
     if (isMonster(who)) {
       const { id, kind, direction, tile } = who;
-      return { type: 'enter', id, name: MONSTERS[kind].name, direction, working: false, monster: kind, ...(this.poisoned.has(who) && { poisoned: true }), ...tile };
+      return { type: 'enter', id, name: nameOf(who), direction, working: false, monster: kind, ...(who.golden && { golden: true }), ...(this.poisoned.has(who) && { poisoned: true }), ...tile };
     }
     const crime = crimeOf(who, this.now);
     return {
@@ -4190,7 +4190,7 @@ function seenOf({ kind, material }: Item): Worn[number] {
   return { kind, ...(material && { material }) };
 }
 
-const nameOf = (who: Fighter) => (isMonster(who) ? MONSTERS[who.kind].name : who.name);
+const nameOf = (who: Fighter) => (isMonster(who) ? kindOfMonster(who.kind, who.golden).name : who.name);
 
 /** A number of tiles to the next 5, as nobody can tell more from tracks. */
 const roughly = (tiles: number) => Math.ceil(tiles / 5) * 5;

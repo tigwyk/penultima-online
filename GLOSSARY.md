@@ -384,6 +384,10 @@ _Avoid_: Mob, enemy, NPC
 A creature that is not a monster but is fought in the same way. Some run away, some only defend themselves, some hunt. It leaves hides, wool or feathers and no gold.
 _Avoid_: Critter, beast, wildlife
 
+**Golden Creature**:
+One of the monsters or animals of the Lawless Lands that is far stronger than others of its kind, though never faster, and leaves far more. About one in twenty is.
+_Avoid_: Paragon, elite, rare
+
 **Lich**:
 The undead lord of a dungeon, who throws fire at whoever it sees. Too strong for one fighter alone, and gone for half an hour after its death.
 _Avoid_: Boss

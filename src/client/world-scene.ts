@@ -9,7 +9,7 @@ import { CRIME_MS, MURDERS, isLawless, type Crime } from '../shared/lawless.ts';
 import { propertyLines } from '../shared/properties.ts';
 import { rankOf } from '../shared/materials.ts';
 import { DRINK_MS } from '../shared/potions.ts';
-import { MONSTERS, strideOf, type MonsterKind } from '../shared/monsters.ts';
+import { kindOfMonster, strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
 import { MOVES, MOVE_MANA, MOVE_SKILL } from '../shared/moves.ts';
@@ -127,6 +127,10 @@ const BARRED_MS = 5_000;
 const LOW_HEALTH = 1 / 3;
 const TARGET_TINT = 0xff9a8a;
 const POISON_TINT = 0x9be070;
+/** Also brightens, or brown fur would only get darker. */
+const GOLDEN_TINT = 0xffe050, GOLDEN_GLOW = 0x504400;
+const gild = (image: Phaser.GameObjects.Image | Phaser.GameObjects.Sprite) =>
+  image.setTint(GOLDEN_TINT).setTint2(GOLDEN_GLOW).setTintMode(Phaser.TintModes.MULTIPLY_ADD);
 const GHOST_ALPHA = 0.55;
 /** A longer gap between frames, as in a hidden tab, does not count as walking time. */
 const MAX_FRAME_MS = 250;
@@ -370,6 +374,7 @@ interface Other {
   looks?: Looks;
   worn?: Worn;
   monster?: MonsterKind;
+  golden?: true;
   ghost: boolean;
 }
 type Answer = [text: string, act: () => void];
@@ -487,14 +492,15 @@ export class WorldScene extends Phaser.Scene {
     }
     switch (message.type) {
       case 'enter': {
-        const { id, name, looks, worn, monster, ghost = false, title = null, sign = null } = message;
+        const { id, name, looks, worn, monster, golden, ghost = false, title = null, sign = null } = message;
         if (message.poisoned) this.poisoned.add(id);
         else this.poisoned.delete(id);
         const look = monster ?? 'player';
         const other: Other = {
-          name, title, sign, look, looks, worn, monster, ghost,
+          name, title, sign, look, looks, worn, monster, golden, ghost,
           mover: new Follower({ x: message.x, y: message.y }, message.direction, monster ? (run) => strideOf(monster, run) : stepDuration), sprite: this.addFigure(look, looks, worn),
         };
+        if (golden) gild(other.sprite);
         this.others.set(id, other);
         this.enemies.delete(id); // or it is told next
         this.setCrime(id, message.crime ?? null);
@@ -611,7 +617,7 @@ export class WorldScene extends Phaser.Scene {
         this.chat.notice(`In the chest: ${message.contents.map(itemLabel).join(' and ')}.${message.to ? ` It is for ${message.to}, who dug it up.` : ''}`);
         break;
       case 'found':
-        this.chat.notice(`${capital(MONSTERS[message.on].name)} carried a ${itemLabel({ ...message, amount: 1 })}: ${propertyLines(message.properties).join(', ')}.`);
+        this.chat.notice(`${capital(kindOfMonster(message.on, message.golden).name)} carried a ${itemLabel({ ...message, amount: 1 })}: ${propertyLines(message.properties).join(', ')}.`);
         break;
       case 'crime': {
         const { id, crime } = message;
@@ -1387,7 +1393,7 @@ export class WorldScene extends Phaser.Scene {
   private colour(id: number): void {
     const other = this.others.get(id);
     const ghost = other?.ghost ?? this.ghost;
-    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : this.poisoned.has(id) ? POISON_TINT : ghost ? 0xffffff : figureOf(other?.look ?? 'player').tint ?? this.plainColour(other ? other.looks : this.looks))
+    this.figure(id)?.setTint(id === this.target ? TARGET_TINT : this.poisoned.has(id) ? POISON_TINT : ghost ? 0xffffff : other?.golden ? GOLDEN_TINT : figureOf(other?.look ?? 'player').tint ?? this.plainColour(other ? other.looks : this.looks))
       .setAlpha(ghost || (!other && this.hidden) ? GHOST_ALPHA : 1);
   }
 
@@ -1481,7 +1487,9 @@ export class WorldScene extends Phaser.Scene {
     const [from, mover, look] = [this.figure(id), other?.mover ?? this.walker, other?.look ?? 'player'];
     if (!from || !this.drawn.has(look)) return;
     const { looks, worn } = other ?? { looks: this.looks, worn: this.worn };
-    const sprite = this.addFigure(look, looks, worn).setPosition(from.x, from.y).setDepth(from.depth).setTint(from.tintTopLeft);
+    const sprite = this.addFigure(look, looks, worn).setPosition(from.x, from.y).setDepth(from.depth);
+    if (other?.golden) gild(sprite);
+    sprite.setTint(from.tintTopLeft);
     const fallen = { sprite, look, lies: () => {} };
     this.falling.add(fallen);
     // Not before the arrow that does it has arrived.
@@ -1608,6 +1616,7 @@ export class WorldScene extends Phaser.Scene {
         : this.addFigure(look, corpse.looks, corpse.worn).setPosition(at.x, at.y).setTexture(...this.frameOf(look, 'die', (corpse.direction + 1) * FRAMES_PER_ROW - 1))
           .setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)).setDepth(at.y - 0.6)
       : this.furnitureImage(item, at) ?? this.add.image(0, 0, this.textureOf(item));
+    if (corpse?.golden) gild(image);
     if (look) this.showCorpse(image, look);
     this.items.set(item.id, { item: { ...item, place }, image });
     this.layOut(place);

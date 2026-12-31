@@ -124,6 +124,7 @@ export class MapView {
     const place = tile.y * size + tile.x;
     if (broken) this.broken.add(place);
     else this.broken.delete(place);
+    this.land.setBroken(tile, broken);
     const index = Math.floor(tile.y / CHUNK) * this.across + Math.floor(tile.x / CHUNK);
     const chunk = this.chunks.get(index);
     if (!chunk) return;
@@ -231,7 +232,8 @@ export class MapView {
             const thing = this.land.map.tiles.get(id)!;
             const remains = thing.breaks === 'chest' ? this.addPicture(OPEN_CHEST, at) : thing.kind === 'tree' ? hasWrecks(this.scene) && this.addPicture(STUMP, at) : addRemains(this.scene, effectOf(thing), at, ART_SCALE);
             if (remains) {
-              chunk.images.push(remains.setDepth(depthOf(name, at.y)));
+              // Under whoever and whatever is on it, since rubble can be walked on.
+              chunk.images.push(remains.setDepth(thing.kind === 'rock' ? at.y - 0.6 : depthOf(name, at.y)));
               continue;
             }
           }

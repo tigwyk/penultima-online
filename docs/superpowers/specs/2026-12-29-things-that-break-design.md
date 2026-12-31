@@ -11,7 +11,7 @@ Agreed on 2026-12-29, as the second half of the [richer map](2026-12-29-richer-m
 
 **Limits**
 - Everyone sees the same, also those who arrive later.
-- What is broken still blocks steps, as before, and stumps and rubble still block sight. So neither paths nor monsters change, and nothing can return on top of someone.
+- What is broken still blocks steps, and stumps still block sight. Except rocks, since 2026-12-31: everyone, monsters too, can walk, see and shoot over rubble. A rock returns only once nobody and nothing is on its tile, and until then gives no ore. No house can be built on rubble, and no monster or herb has its place there.
 - Nothing drops from what is smashed. Loot would be a new source of goods and needs its own decision.
 - What stands in the town, places to craft at, and houses and furniture of players cannot be smashed.
 - With reduced motion, things change without the animation. Without the purchased art, what is broken is drawn faintly.

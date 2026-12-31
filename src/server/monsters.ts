@@ -571,9 +571,10 @@ function chestOf(random: () => number, piles: number, [few, many]: readonly [num
   return [...materials, { kind: 'gold', amount: between(few, many) }];
 }
 
-/** The open tiles of an area that belong together, without pockets that nothing could leave. */
+/** The open tiles of an area that belong together, without pockets that nothing could leave. Not those of mined-out rocks, which return. */
 function largestPart(map: Ground, area: Rect): Point[] {
-  const left = new Map(tilesIn(area).filter((tile) => map.isOpen(tile) && !map.buildingAt(tile) && !map.stairsAt(tile))
+  const land: Terrain = { isOpen: (tile) => map.isOpen(tile) && map.workplaceAt(tile) !== 'rock', wallsAt: (tile) => map.wallsAt(tile) };
+  const left = new Map(tilesIn(area).filter((tile) => land.isOpen(tile) && !map.buildingAt(tile) && !map.stairsAt(tile))
     .map((tile) => [keyOf(tile), tile]));
   let largest: Point[] = [];
   for (const start of left.values()) {
@@ -582,7 +583,7 @@ function largestPart(map: Ground, area: Rect): Point[] {
     for (const tile of part) {
       for (let direction = 0 as Direction; direction < 8; direction++) {
         const next = neighbour(tile, direction);
-        if (canStep(map, tile, direction) && left.delete(keyOf(next))) part.push(next);
+        if (canStep(land, tile, direction) && left.delete(keyOf(next))) part.push(next);
       }
     }
     if (part.length > largest.length) largest = part;

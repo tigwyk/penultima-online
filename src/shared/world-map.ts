@@ -314,7 +314,7 @@ export class WorldMap implements Ground {
 /** What can be seen through: everything but walls, rock and trees. */
 export function sightOf(ground: Ground): Terrain {
   return {
-    isOpen: (tile) => !['rock', 'tree'].includes(ground.workplaceAt(tile) ?? ''),
+    isOpen: (tile) => !['rock', 'tree'].includes(ground.workplaceAt(tile) ?? '') || ground.isOpen(tile), // a mined-out rock is open
     wallsAt: (tile) => ground.wallsAt(tile),
   };
 }

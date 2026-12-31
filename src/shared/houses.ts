@@ -284,6 +284,8 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
   readonly map: Map_;
   readonly houses = new Map<number, House_>();
   private readonly plots = new Map<number, Plot<House_>>();
+  /** The rocks that are mined out now, which can be walked over. */
+  private readonly rubble = new Set<number>();
 
   constructor(map: Map_) {
     this.map = map;
@@ -306,7 +308,13 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
   get regions() { return this.map.regions; }
 
   isOpen(tile: Point): boolean {
-    return this.map.isOpen(tile);
+    return this.map.isOpen(tile) || this.rubble.has(keyOf(tile));
+  }
+
+  /** Something broke or is whole again. Only a rock gives way; whatever else breaks still blocks. */
+  setBroken(tile: Point, broken: boolean): void {
+    if (!broken) this.rubble.delete(keyOf(tile));
+    else if (this.map.workplaceAt(tile) === 'rock') this.rubble.add(keyOf(tile));
   }
 
   isGrass(tile: Point): boolean {
@@ -351,8 +359,9 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
     return this.isClear(areaOf(site));
   }
 
+  /** Rubble is in the way too, since the rock will return. */
   isClear(area: Rect): boolean {
-    return tilesIn(area).every((tile) => this.isOpen(tile) && this.wallsAt(tile) === 0 && !this.buildingAt(tile));
+    return tilesIn(area).every((tile) => this.map.isOpen(tile) && this.wallsAt(tile) === 0 && !this.buildingAt(tile));
   }
 
   /** Also changes a house that stands there already. */

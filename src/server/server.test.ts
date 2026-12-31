@@ -20,7 +20,7 @@ const accounts = {
     const id = people.findIndex((name) => testSession(name) === session) + 1;
     return id ? { id, email: '', admin: false, agreed: true, ban: null, muted: [], ...changes } : null;
   },
-  mute: async () => {}, unmute: async () => {}, report: async () => {},
+  mute: async () => {}, unmute: async () => {}, report: async () => {}, moderate: async () => {},
 };
 let web: Web;
 let server: GameServer;

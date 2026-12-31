@@ -27,7 +27,7 @@ const GOODBYE_MS = 500;
 
 export interface ServerOptions {
   web: Web;
-  accounts: Pick<Accounts, 'of' | 'mute' | 'unmute' | 'report'>;
+  accounts: Pick<Accounts, 'of' | 'mute' | 'unmute' | 'report' | 'moderate'>;
   chatLog?: ChatLog;
   simulation: Simulation;
   heartbeatMs?: number;
@@ -76,8 +76,16 @@ export function startServer({
   const restartMessage = (): ServerMessage => ({ type: 'restart', seconds: restart && Math.max(0, Math.round((restart.at - performance.now()) / 1_000)) });
 
   /** What only accounts can do: slow, and it may fail without harm. */
-  async function moderate(player: Player, message: ClientMessage & { type: 'mute' | 'unmute' | 'report' }): Promise<void> {
+  async function moderate(player: Player, message: ClientMessage & { type: 'mute' | 'unmute' | 'report' | 'give' }): Promise<void> {
     const { account, character } = player;
+    if (message.type === 'give') {
+      const { kind, amount } = message;
+      // Asked anew, because someone may have stopped being an admin since the login.
+      if (!(await accounts.of(player.session))?.admin) return tell(player, { type: 'outcome', of: 'noCommand' });
+      await accounts.moderate({ admin: account.id, action: 'give', account: account.id, detail: `${amount} ${kind}` });
+      if (players.get(character) === player) simulation.grant(character, kind, amount);
+      return;
+    }
     const sendMutes = () => tell(player, { type: 'mutes', names: account.muted.map(({ name }) => name) });
     if (message.type === 'unmute') {
       const found = account.muted.find(({ name }) => name.toLowerCase() === message.name.toLowerCase());
@@ -215,7 +223,7 @@ export function startServer({
         if (id === null) return refuse('Log in first');
         if (message.type === 'say') simulation.say(id, message.text);
         else if (message.type === 'tell') simulation.tell(id, message.text, message.to);
-        else if (message.type === 'mute' || message.type === 'unmute' || message.type === 'report') {
+        else if (message.type === 'mute' || message.type === 'unmute' || message.type === 'report' || message.type === 'give') {
           const player = players.get(id)!;
           moderate(player, message).catch((error: unknown) => {
             console.error(`${message.type} failed:`, error);

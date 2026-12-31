@@ -189,7 +189,7 @@ _Avoid_: User, player (which means the person), character
 ## Keeping Order
 
 **Admin**:
-A person who may read reports and chat logs, and kick, ban or rename.
+A person who may read reports and chat logs, kick, ban or rename, and give themselves items.
 _Avoid_: Moderator, GM, operator
 
 **Private Message**:

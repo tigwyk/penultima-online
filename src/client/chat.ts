@@ -1,5 +1,6 @@
+import { itemLabel } from '../shared/items.ts';
 import type { Crime } from '../shared/lawless.ts';
-import { cleanSpeech, isValidName, MAX_SPEECH, type ClientMessage, type ServerMessage } from '../shared/protocol.ts';
+import { cleanSpeech, GIFTS, isGift, isValidName, MAX_SPEECH, type ClientMessage, type ServerMessage } from '../shared/protocol.ts';
 
 const MAX_LINES = 100;
 const MAX_OVERHEAD_LINES = 3;
@@ -14,6 +15,7 @@ const OUTCOMES = {
   tooManyReports: 'You have sent many reports. Wait an hour before the next one.',
   tooManyMutes: 'You have muted too many players. Let some of them back first.',
   failed: 'That did not work. Try again in a moment.',
+  noCommand: COMMANDS,
 };
 
 /** How long speech stays over the speaker's head. */
@@ -92,7 +94,16 @@ export class Chat {
     } else if ((command === 'mute' || command === 'unmute') && isValidName(rest)) this.send({ type: command, name: rest });
     else if (command === 'muted') this.openDialog(this.muted);
     else if (command === 'report') this.askReport(rest);
+    else if (command === 'give') this.give(rest);
     else this.notice(COMMANDS);
+  }
+
+  /** Only does something for admins. */
+  private give(what: string): void {
+    const [kind, amount = '1', ...more] = what.toLowerCase().split(' ');
+    const gift = { kind, amount: Number(amount) };
+    if (more.length === 0 && isGift(gift)) this.send({ type: 'give', ...gift });
+    else this.notice(`For admins: /give item amount, such as /give gold 5000. Things that do not stack go one at a time. Items: ${GIFTS.join(', ')}.`);
   }
 
   /** Lets the player write to someone. */
@@ -123,6 +134,7 @@ export class Chat {
     else if (message.type === 'unknown') this.notice(`You know nobody called ${message.name}.`);
     else if (message.type === 'announce') this.addLine(`From the admins: ${message.text}`).className = 'announcement';
     else if (message.type === 'outcome') this.notice(OUTCOMES[message.of]);
+    else if (message.type === 'given') this.notice(`You give yourself ${itemLabel(message)}.`);
     else if (message.type === 'mutes') this.showMuted(message.names);
     else return false;
     return true;

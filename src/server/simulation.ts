@@ -34,6 +34,7 @@ import {
   type House, type HouseView, type Sale, type Vendor, type VendorView,
 } from '../shared/houses.ts';
 import { contains, sightOf, tilesIn, type Ground, type Rect, type SpawnArea } from '../shared/world-map.ts';
+import { ALERT_MS, CALM_MS, HIDE_TASK, MOST_TRACKS, STEP_BACK_MS, TRAIL_MS, TRY_MS, findChance, searchRange, stepsUnseen, trackRange } from '../shared/stealth.ts';
 import { VIEW_RANGE, WALK_MS, canReach, canStep, distance, hasLine, neighbour, stepDuration, type Terrain } from '../shared/world.ts';
 import type { ChatLine } from './accounts.ts';
 import { Herbs } from './herbs.ts';
@@ -234,11 +235,14 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
+  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
 const GHOST_COMMANDS: Command['type'][] = ['close', 'cancel', 'answer', 'healer', 'forester', 'agree', 'accuse', 'stop'];
+
+/** What nobody else notices. All other commands give away whoever is hidden. */
+const QUIET_COMMANDS: Command['type'][] = ['step', 'close', 'ready', 'agree', 'accuse', 'look', 'hide', 'search', 'track', 'follow', 'stop'];
 
 /** A bandage being put on someone. */
 interface Healing {
@@ -314,8 +318,20 @@ export interface Character extends Sheet {
   open: Set<number>;
   /** What it is doing; the next attempt succeeds or fails at `due`. */
   work: { job: Job; due: number; tool?: Worn[number] } | null;
-  /** Characters this one has been told about. Always mutual. */
+  /** Characters this one has been told about, and who has been told about this one: the same, seen from the other side. */
   known: Set<Character>;
+  seenBy: Set<Character>;
+  /** While nobody else sees it: how many steps it can still walk so, and when the next one comes back. Never saved. */
+  hidden: { steps: number; at: number } | null;
+  /** When it can next hide, search and track. */
+  hideAt: number;
+  searchAt: number;
+  trackAt: number;
+  /** Until then it cannot begin a spell, since it was hidden just before. For blows that is in `swingAt`. */
+  alertUntil: number;
+  /** What it last found tracks of, and which of them it follows. */
+  tracks: Set<Fighter>;
+  trail: { who: Fighter; until: number; told: string } | null;
   /** The same for monsters. */
   monsters: Set<Monster>;
   /** 0 for a ghost. */
@@ -1140,7 +1156,7 @@ export class Simulation {
       if (house.builder === builder || house.friends?.includes(id) || house.vendors?.some(({ renter }) => renter === id)) this.setHouse({ ...house, builder: house.builder === builder ? name : house.builder });
     }
     this.changed.add(character);
-    for (const other of character.known) {
+    for (const other of character.seenBy) {
       this.send(other, { type: 'leave', id });
       this.send(other, this.arrival(character));
     }
@@ -1188,7 +1204,7 @@ export class Simulation {
     character.epoch = 0;
     character.muted = new Set(muted);
     character.agreed = false;
-    character.altar = null;
+    character.altar = character.trail = null;
     this.interrupt(character);
     character.lingerUntil = null;
     if (this.present.has(character.id)) {
@@ -1264,11 +1280,15 @@ export class Simulation {
     this.leaveAlone(character);
     this.present.delete(id);
     this.grid.remove(character);
-    for (const other of character.known) {
+    for (const other of character.seenBy) {
       other.known.delete(character);
       this.send(other, { type: 'leave', id });
     }
+    for (const other of character.known) other.seenBy.delete(character);
     character.known.clear();
+    character.seenBy.clear();
+    character.hidden = character.trail = null;
+    character.tracks.clear();
     for (const monster of character.monsters) monster.known.delete(character);
     character.monsters.clear();
     character.prey = null;
@@ -1348,7 +1368,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1440,8 +1460,9 @@ export class Simulation {
   say(id: number, text: string): void {
     const speaker = this.present.get(id);
     if (!speaker || !this.maySpeak(speaker)) return;
+    this.reveal(speaker);
     const understood: number[] = [];
-    for (const listener of [speaker, ...speaker.known]) {
+    for (const listener of [speaker, ...speaker.seenBy]) {
       const away = Math.max(
         Math.abs(listener.tile.x - speaker.tile.x), Math.abs(listener.tile.y - speaker.tile.y),
       );
@@ -1476,7 +1497,7 @@ export class Simulation {
     const title = titleOf(character.skills);
     if (title === character.title) return;
     character.title = title;
-    for (const other of character.known) this.send(other, { type: 'title', id: character.id, title });
+    for (const other of character.seenBy) this.send(other, { type: 'title', id: character.id, title });
   }
 
   /** Everything that changed since the last call, as it is now. */
@@ -1511,6 +1532,8 @@ export class Simulation {
       if (character.lingerUntil !== null && now >= character.lingerUntil) this.vanish(character);
       else {
         this.act(character, now);
+        this.lurk(character);
+        this.followTrail(character);
         this.labour(character);
         this.tend(character);
         this.finishSpell(character);
@@ -1536,7 +1559,7 @@ export class Simulation {
       if (character.readied && !this.wornBy(character).some((item) => item.id === character.readied)) this.unready(character);
       this.refit(character);
       const message: ServerMessage = { type: 'worn', id, worn: this.wornOn(character) };
-      for (const other of [character, ...character.known]) this.send(other, message);
+      for (const other of [character, ...character.seenBy]) this.send(other, message);
     }
     this.redressed.clear();
     const messages = this.outbox;
@@ -1676,6 +1699,7 @@ export class Simulation {
     finds[draw()]!.push({ kind: 'kingsarmour' });
     for (const [i, { who }] of fighters.entries()) {
       const cause: Cause = { who: who.id, reason: 'loot' };
+      this.reveal(who); // everyone reads what it got
       if (gold[i]) this.give(who, 'gold', gold[i], {}, cause);
       if (starmetal[i]) this.give(who, 'ingot', starmetal[i], { material: 'starmetal' }, cause);
       for (const { kind, properties } of finds[i]!) this.give(who, kind, 1, { properties }, cause);
@@ -1726,7 +1750,12 @@ export class Simulation {
     for (let command = character.queue[0]; command; command = character.queue[0]) {
       if (command.type !== 'step') {
         character.queue.shift();
+        if (!this.isQuiet(character, command)) this.reveal(character);
         if (character.health === 0 && !GHOST_COMMANDS.includes(command.type)) this.refuse(character, 'ghost');
+        else if (command.type === 'hide') this.hide(character);
+        else if (command.type === 'search') this.search(character);
+        else if (command.type === 'track') this.track(character);
+        else if (command.type === 'follow') this.follow(character, command.id);
         else if (command.type === 'move') this.moveItem(character, command);
         else if (command.type === 'open') this.openBag(character, command.id);
         else if (command.type === 'close') this.closeBag(character, command.id);
@@ -1795,6 +1824,7 @@ export class Simulation {
         return;
       }
       this.rest(character);
+      this.sneak(character, run);
       character.busyUntil = Math.max(character.busyUntil, now - LATENESS_MS) + stepDuration(run);
       const end = this.map.stairsAt(neighbour(character.tile, direction));
       if (end) {
@@ -1821,6 +1851,12 @@ export class Simulation {
       };
       for (const other of stayed) this.send(other, message);
     }
+  }
+
+  /** Whether nobody would notice someone doing this. */
+  private isQuiet(character: Character, command: Command): boolean {
+    const bag = command.type === 'open' && this.items.get(command.id);
+    return bag ? this.carries(character, bag) : QUIET_COMMANDS.includes(command.type);
   }
 
   private endFarTrade(character: Character): void {
@@ -1872,7 +1908,7 @@ export class Simulation {
 
   /** Ends every fight against someone who died or left. */
   private leaveAlone(character: Character): void {
-    for (const other of character.known) if (other.target === character) this.setTarget(other, null);
+    for (const other of character.seenBy) if (other.target === character) this.setTarget(other, null);
   }
 
   private setTarget(character: Character, target: Fighter | null): void {
@@ -2248,6 +2284,7 @@ export class Simulation {
 
   private setHealth(character: Character, health: number): void {
     const most = mostHealth(character);
+    if (health < character.health) this.reveal(character);
     if (character.health >= most) character.regainAt = this.now + REGAIN_MS;
     character.health = Math.max(0, Math.min(most, health));
     this.changed.add(character);
@@ -2295,7 +2332,7 @@ export class Simulation {
       this.setTarget(character, target!);
       this.tellHealth(target!);
     }
-    character.casting = { spell, target: target!, due: Math.max(this.now, character.busyUntil) + kindOfSpell(spell).ms };
+    character.casting = { spell, target: target!, due: Math.max(this.now, character.busyUntil, character.alertUntil) + kindOfSpell(spell).ms };
     this.tellWitnesses([character], { type: 'casting', id: character.id, spell });
   }
 
@@ -2361,13 +2398,13 @@ export class Simulation {
   private endCasting(character: Character, reason?: 'hurt'): void {
     if (!character.casting) return;
     character.casting = null;
-    for (const other of character.known) this.send(other, { type: 'castingEnded', id: character.id });
+    for (const other of character.seenBy) this.send(other, { type: 'castingEnded', id: character.id });
     this.send(character, { type: 'castingEnded', id: character.id, ...(reason && { reason }) });
   }
 
   /** Tells these and everyone who sees one of them, each once. */
   private tellWitnesses(who: Fighter[], message: ServerMessage): void {
-    const witnesses = new Set(who.flatMap((one) => [...one.known, ...(isMonster(one) ? [] : [one])]));
+    const witnesses = new Set(who.flatMap((one) => isMonster(one) ? [...one.known] : [...one.seenBy, one]));
     for (const witness of witnesses) this.send(witness, message);
   }
 
@@ -2376,7 +2413,7 @@ export class Simulation {
     const { id, health } = who;
     const maximum = isMonster(who) ? MONSTERS[who.kind].health : mostHealth(who);
     if (!isMonster(who)) this.send(who, { type: 'health', id, health, maximum });
-    for (const other of who.known) if (other.target === who) this.send(other, { type: 'health', id, health, maximum });
+    for (const other of isMonster(who) ? who.known : who.seenBy) if (other.target === who) this.send(other, { type: 'health', id, health, maximum });
   }
 
   /** Becomes a ghost, and leaves everything it had in a corpse in the same moment. */
@@ -2412,7 +2449,7 @@ export class Simulation {
 
   private tellGhost(character: Character): void {
     const message: ServerMessage = { type: 'ghost', id: character.id, ghost: character.health === 0 };
-    for (const other of [character, ...character.known]) this.send(other, message);
+    for (const other of [character, ...character.seenBy]) this.send(other, message);
   }
 
   private tellRemains(character: Character): void {
@@ -2492,7 +2529,7 @@ export class Simulation {
     this.sendLoad(character);
     healing.due = this.now + duration;
     const message: ServerMessage = { type: 'healing', id: character.id, patient: healing.patient.id };
-    for (const other of new Set([character, healing.patient, ...character.known])) this.send(other, message);
+    for (const other of new Set([character, healing.patient, ...character.seenBy])) this.send(other, message);
   }
 
   /** Goes on with the bandage under way, if there is one. */
@@ -2512,7 +2549,7 @@ export class Simulation {
       const success = this.useSkill(character.id, 'healing', ghost ? RESURRECT_TASK : HEAL_TASK);
       const cured = success && poisoned && this.useSkill(character.id, 'healing', CURE_TASK);
       const message: ServerMessage = { type: 'healed', id: character.id, patient: patient.id, amount: success ? amount : 0, ...(cured && { cured }) };
-      for (const other of new Set([character, patient, ...character.known])) this.send(other, message);
+      for (const other of new Set([character, patient, ...character.seenBy])) this.send(other, message);
       if (!success) return;
       if (ghost) this.resurrect(patient, RETURN_HEALTH.bandage);
       else this.setHealth(patient, patient.health + amount);
@@ -2975,7 +3012,7 @@ export class Simulation {
     character: Character, message: ServerMessage & { type: 'work' | 'rest' }, forItself = message,
   ): void {
     this.send(character, forItself);
-    for (const other of character.known) this.send(other, message);
+    for (const other of character.seenBy) this.send(other, message);
   }
 
   private carries(character: Character, item: Item): boolean {
@@ -3566,6 +3603,7 @@ export class Simulation {
     this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } });
     this.sendLoad(character);
     this.tellHealth(character);
+    if (character.hidden) this.tellHidden(character);
     this.send(character, { type: 'mana', mana: character.mana, maximum: mostMana(character) });
     if (this.poisoned.has(character)) this.send(character, { type: 'poisoned', id: character.id, poisoned: true });
     if (character.moveAt > this.now) this.tellReady(character);
@@ -3629,29 +3667,172 @@ export class Simulation {
     const near = this.grid.near(character.tile);
     near.delete(character);
     const stayed: Character[] = [];
-    for (const other of character.known) {
-      if (near.has(other)) {
-        stayed.push(other);
-        continue;
-      }
-      character.known.delete(other);
-      other.known.delete(character);
-      if (character.target === other) this.setTarget(character, null);
-      if (other.target === character) this.setTarget(other, null);
-      this.send(character, { type: 'leave', id: other.id });
-      this.send(other, { type: 'leave', id: character.id });
+    for (const other of character.known) if (!near.has(other)) this.forget(character, other);
+    for (const other of character.seenBy) {
+      if (near.has(other)) stayed.push(other);
+      else this.forget(other, character);
     }
     for (const other of near) {
-      if (character.known.has(other)) continue;
-      character.known.add(other);
-      other.known.add(character);
-      this.send(character, this.arrival(other));
-      this.send(other, this.arrival(character));
+      this.notice(character, other);
+      this.notice(other, character);
     }
     const monsters = this.monsters.grid.near(character.tile);
     for (const monster of character.monsters) if (!monsters.has(monster)) this.lose(character, monster);
     for (const monster of monsters) if (!character.monsters.has(monster)) this.meet(character, monster);
     return stayed;
+  }
+
+  /** Tells one character about another that is near, unless it knows of it or cannot see it. */
+  private notice(character: Character, other: Character): void {
+    if (other.hidden || character.known.has(other)) return;
+    character.known.add(other);
+    other.seenBy.add(character);
+    this.send(character, this.arrival(other));
+  }
+
+  private forget(character: Character, other: Character): void {
+    character.known.delete(other);
+    other.seenBy.delete(character);
+    if (character.target === other) this.setTarget(character, null);
+    this.send(character, { type: 'leave', id: other.id });
+  }
+
+  /** Tries to vanish from the sight of everyone. */
+  private hide(character: Character): void {
+    const calmAt = character.foughtAt + CALM_MS;
+    const wait = this.isDue(character.hideAt) ? this.isDue(calmAt) ? null : calmAt : character.hideAt;
+    if (wait) return this.refuse(character, wait === calmAt ? 'fighting' : 'weary', Math.ceil((wait - this.now) / 1_000));
+    const reason = character.trade || character.healing || character.healer ? 'engaged'
+      : this.isStranger(character) ? 'strangeHouse'
+      : [...character.monsters].some((monster) => monster.target === character && hasLine(this.sight, monster.tile, character.tile)) ? 'watched' : null;
+    if (reason) return this.refuse(character, reason);
+    character.hideAt = this.now + TRY_MS;
+    this.rest(character);
+    this.setTarget(character, null);
+    if (!this.useSkill(character.id, 'hiding', HIDE_TASK)) {
+      this.reveal(character);
+      this.send(character, { type: 'hidden', steps: null, why: 'failed' });
+      return;
+    }
+    character.hidden = { steps: this.mostSteps(character), at: this.now + STEP_BACK_MS };
+    for (const other of character.seenBy) this.forget(other, character);
+    for (const monster of character.monsters) {
+      if (monster.target === character) monster.target = null;
+      if (monster.fears === character) monster.fears = null;
+    }
+    this.tellHidden(character);
+  }
+
+  private mostSteps(character: Character): number {
+    return stepsUnseen(character.skills.hiding, wearsMetal(this.wornBy(character)));
+  }
+
+  private tellHidden(character: Character): void {
+    this.send(character, { type: 'hidden', steps: character.hidden!.steps, most: this.mostSteps(character) });
+  }
+
+  /** Whether someone is in a house that is not its own or that of a friend. Nobody listens in there unseen. */
+  private isStranger(character: Character): boolean {
+    const house = this.map.houseAt(character.tile);
+    if (!house) return false;
+    const { yours, friend } = this.standing(house, character);
+    return !yours && !friend;
+  }
+
+  /** Lets everyone near see a character that was hidden. */
+  private reveal(character: Character, why?: 'found'): void {
+    if (!character.hidden) return;
+    character.hidden = null;
+    character.alertUntil = this.now + ALERT_MS;
+    character.swingAt = Math.max(character.swingAt, character.alertUntil);
+    this.send(character, { type: 'hidden', steps: null, ...(why && { why }) });
+    const near = this.grid.near(character.tile);
+    near.delete(character);
+    for (const other of near) this.notice(other, character);
+  }
+
+  /** Counts a step of someone hidden, which may be one too many. */
+  private sneak(character: Character, run: boolean): void {
+    const { hidden } = character;
+    if (!hidden) return;
+    if (run || hidden.steps < 1 || this.mostSteps(character) === 0) return this.reveal(character);
+    hidden.steps--;
+    hidden.at = this.now + STEP_BACK_MS;
+    this.tellHidden(character);
+  }
+
+  /** Gives someone who stands still hidden its steps back. */
+  private lurk(character: Character): void {
+    const { hidden } = character;
+    if (!hidden) return;
+    if (this.isStranger(character)) return this.reveal(character);
+    if (!this.isDue(hidden.at) || hidden.steps >= this.mostSteps(character)) return;
+    hidden.steps++;
+    hidden.at = this.now + STEP_BACK_MS;
+    this.tellHidden(character);
+  }
+
+  /** Looks for people who hide nearby. Only finding one teaches anything, or learning would tell that someone is there. */
+  private search(character: Character): void {
+    if (!this.isDue(character.searchAt)) return this.refuse(character, 'weary', Math.ceil((character.searchAt - this.now) / 1_000));
+    character.searchAt = this.now + TRY_MS;
+    const { tracking } = character.skills;
+    const found = [...this.grid.near(character.tile)].filter((other) => other !== character && other.hidden
+      && this.isInRange(character, other, searchRange(tracking)) && this.random() < findChance(tracking, other.skills.hiding));
+    // Friends could train at home for ever.
+    const teaches = found.some(({ tile }) => !this.map.houseAt(tile));
+    for (const other of found) this.reveal(other, 'found');
+    this.send(character, { type: 'searched', found: found.length });
+    if (teaches) this.tellLearned(character, learn(character, 'tracking', this.random));
+  }
+
+  /** Whether one can find tracks of another: of a person only where both could fight, and never of the hidden or through the ground. */
+  private isTraceable(character: Character, who: Fighter): boolean {
+    return who.health > 0 && distance(character.tile, who.tile) <= trackRange(character.skills.tracking)
+      && (isMonster(who) || (!who.hidden && this.mayHarm(character, who)))
+      && this.land.isUnderground(who.tile) === this.land.isUnderground(character.tile);
+  }
+
+  private track(character: Character): void {
+    if (!this.isDue(character.trackAt)) return this.refuse(character, 'weary', Math.ceil((character.trackAt - this.now) / 1_000));
+    character.trackAt = this.now + TRY_MS;
+    const away = (who: Fighter) => distance(character.tile, who.tile);
+    const kinds = new Set<string>();
+    const near = [...this.present.values(), ...this.monsters.present.values()].filter((who) => this.isTraceable(character, who))
+      .sort((one, other) => away(one) - away(other))
+      .filter((who) => !isMonster(who) || (!kinds.has(who.kind) && kinds.add(who.kind))).slice(0, MOST_TRACKS);
+    character.tracks = new Set(near);
+    this.send(character, {
+      type: 'tracks', near: near.map((who) => ({ id: who.id, name: nameOf(who), ...(isMonster(who) && { monster: who.kind }), away: roughly(away(who)) })),
+    });
+    if (near.length > 0) this.tellLearned(character, learn(character, 'tracking', this.random));
+  }
+
+  private follow(character: Character, id: number | null): void {
+    character.trail = null;
+    if (id === null) return;
+    const who = [...character.tracks].find((one) => one.id === id);
+    if (!who) return this.refuse(character, 'gone');
+    character.trail = { who, until: this.now + TRAIL_MS, told: '' };
+  }
+
+  /** Points the way to the one that is followed, after every change, until it is in view or lost. */
+  private followTrail(character: Character): void {
+    const { trail } = character;
+    if (!trail) return;
+    const { who, until } = trail;
+    const over = character.health === 0 || this.fighterOf(who.id) !== who || !this.isTraceable(character, who) ? 'lost'
+      : this.knows(character, who) ? 'inSight' : this.isDue(until) ? 'lost' : null;
+    if (over) {
+      character.trail = null;
+      this.send(character, { type: 'trail', name: nameOf(who), over });
+      return;
+    }
+    const direction = directionToward(tileToScreen({ x: who.tile.x - character.tile.x, y: who.tile.y - character.tile.y }))!;
+    const away = roughly(distance(character.tile, who.tile));
+    if (trail.told === `${direction} ${away}`) return;
+    trail.told = `${direction} ${away}`;
+    this.send(character, { type: 'trail', name: nameOf(who), direction, away });
   }
 
   /** The same after a monster appeared or took a step. */
@@ -3749,6 +3930,11 @@ function seenOf({ kind, material }: Item): Worn[number] {
   return { kind, ...(material && { material }) };
 }
 
+const nameOf = (who: Fighter) => (isMonster(who) ? MONSTERS[who.kind].name : who.name);
+
+/** A number of tiles to the next 5, as nobody can tell more from tracks. */
+const roughly = (tiles: number) => Math.ceil(tiles / 5) * 5;
+
 function isMonster(fighter: Fighter): fighter is Monster {
   return 'kind' in fighter;
 }
@@ -3770,9 +3956,10 @@ function hasMuted(listener: Character, speaker: Character): boolean {
 function atRest() {
   return {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
-    open: new Set<number>(), work: null, known: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
+    open: new Set<number>(), work: null, known: new Set<Character>(), seenBy: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, readied: null, moveAt: 0, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
     stunnedUntil: -Infinity, agreed: false, altar: null, criminalUntil: -Infinity, assaults: new Map<Character, Assault>(), suspects: [],
+    hidden: null, hideAt: 0, searchAt: 0, trackAt: 0, alertUntil: 0, tracks: new Set<Fighter>(), trail: null,
     healing: null, healer: null, casting: null, manaAt: 0, added: { health: 0, mana: 0 }, title: null, muted: new Set<number>(),
   };
 }

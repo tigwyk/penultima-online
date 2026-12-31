@@ -346,7 +346,7 @@ export class Monsters {
   private graze(monster: Monster): void {
     const { now } = this.world;
     const { fears } = monster;
-    if (fears && now - monster.since <= FRIGHT_MS && fears.health > 0 && monster.known.has(fears)) {
+    if (fears && now - monster.since <= FRIGHT_MS && fears.health > 0 && !fears.hidden && monster.known.has(fears)) {
       this.walk(monster, fears.tile, -1);
       return;
     }
@@ -363,7 +363,7 @@ export class Monsters {
   /** Keeps its target while it can, unless another has done it more harm. */
   private choose(monster: Monster): void {
     const { now } = this.world;
-    const canHunt = (who: Character) => who.health > 0 && monster.known.has(who);
+    const canHunt = (who: Character) => who.health > 0 && !who.hidden && monster.known.has(who);
     if (monster.target && !canHunt(monster.target)) monster.target = null;
     const harm = (who: Character) => monster.damage.get(who) ?? 0;
     for (const enemy of monster.damage.keys()) {

@@ -21,6 +21,7 @@ export class HealthBars {
   private readonly sated = document.createElement('p');
   private readonly lawless = document.createElement('p');
   private readonly altar = document.createElement('p');
+  private readonly hidden = document.createElement('p');
   private thirst = 0;
   private readonly panel = document.createElement('section');
   private readonly window: ItemWindow;
@@ -41,11 +42,13 @@ export class HealthBars {
     this.lawless.hidden = true;
     this.altar.className = 'altar';
     this.altar.hidden = true;
+    this.hidden.className = 'unseen';
+    this.hidden.hidden = true;
     this.move.type = 'button';
     this.move.className = 'special';
     this.move.hidden = true;
     this.move.addEventListener('click', onMove, { signal });
-    this.panel.append(this.lawless, this.altar, this.own.element, this.mana.element, this.move, this.sated);
+    this.panel.append(this.lawless, this.altar, this.hidden, this.own.element, this.mana.element, this.move, this.sated);
     this.window = new ItemWindow(root, 'Target', onStop, signal);
     this.window.element.classList.add('foe');
     this.window.close.ariaLabel = 'Stop fighting';
@@ -75,6 +78,12 @@ export class HealthBars {
   setAltar(text: string | null): void {
     this.altar.hidden = text === null;
     this.altar.textContent = text;
+  }
+
+  /** How many steps the player can walk unseen while nobody sees it, or null while others do. */
+  setHidden(steps: number | null): void {
+    this.hidden.hidden = steps === null;
+    this.hidden.textContent = steps ? `Hidden: ${steps} ${steps === 1 ? 'step' : 'steps'}` : 'Hidden: stand still';
   }
 
   /** Whether the player has any use for mana. */

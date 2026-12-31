@@ -220,16 +220,18 @@
         color: var(--cream); font: 15px/1.4 system-ui, sans-serif;
       }
       .lawless { margin: 0 0 3px; color: #ff8a7a; font-weight: 700; line-height: 21px; text-align: center; }
+      .unseen { margin: 0 0 3px; color: #a8d8ff; line-height: 21px; text-align: center; font-variant-numeric: tabular-nums; }
+      body:has(.unseen:not([hidden])) { --unseen: 24px; }
       .altar { margin: 0 0 3px; color: #ffd08a; line-height: 21px; text-align: center; }
       body:has(.lawless:not([hidden])) { --lawless: 24px; }
       body:has(.altar:not([hidden])) { --lawless: 24px; }
       body:has(.lawless:not([hidden])):has(.altar:not([hidden])) { --lawless: 48px; }
       .health { bottom: 12px; width: 200px; pointer-events: none; }
-      .ghost { bottom: calc(64px + var(--lawless, 0px)); width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
+      .ghost { bottom: calc(64px + var(--lawless, 0px) + var(--unseen, 0px)); width: min(400px, calc(100vw - 40px)); padding: 8px 12px; pointer-events: none; }
       @media (max-width: 1400px) {
         .health, .ghost { left: auto; right: 12px; translate: none; }
-        #bar { bottom: calc(60px + var(--lawless, 0px) + var(--mana, 0px) + var(--move, 0px) + var(--sated, 0px)); }
-        .ghost { bottom: calc(104px + var(--lawless, 0px)); }
+        #bar { bottom: calc(60px + var(--lawless, 0px) + var(--unseen, 0px) + var(--mana, 0px) + var(--move, 0px) + var(--sated, 0px)); }
+        .ghost { bottom: calc(104px + var(--lawless, 0px) + var(--unseen, 0px)); }
         body:has(.mana:not([hidden])) { --mana: 26px; }
         body:has(.special:not([hidden])) { --move: 40px; }
         body:has(.sated:not([hidden])) { --sated: 22px; }
@@ -299,6 +301,16 @@
       .skills dd:not(:has(button)) { padding-right: 32px; }
       .skills dd button { width: 24px; height: 24px; padding: 0; background: none; border: 0; color: var(--gold); font: 12px/1 system-ui, sans-serif; }
       .skills dd button:hover { background: #0006; }
+      .skills .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+      .tracks { width: min(270px, calc(100vw - 60px)); max-height: calc(100vh - 320px); overflow-y: auto; }
+      .tracks ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+      .tracks button { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; text-align: left; }
+      .trail {
+        position: fixed; translate: -50% -50%; display: flex; align-items: center; gap: 8px; padding: 4px 10px; background: var(--stone);
+        border: 2px solid var(--gold); color: var(--cream); font: 14px/1.4 system-ui, sans-serif; white-space: nowrap;
+      }
+      .trail[hidden] { display: none; }
+      .trail i { color: var(--gold); font-size: 20px; font-style: normal; line-height: 1; }
       .skills > p { margin: 6px 0 0; color: var(--cream); font-size: 13px; }
       .craft { width: min(376px, calc(100vw - 46px)); }
       .craft h3 { margin: 12px 0 6px; }
@@ -404,12 +416,13 @@
       /* A phone, which has no keys either: the log above the buttons, and those in two rows. */
       @media (max-width: 600px) {
         #bar { gap: 8px; }
-        #bar kbd, .special kbd { display: none; }
+        #bar kbd, .special kbd, .actions kbd { display: none; }
+        .trail { left: 50% !important; top: 72px !important; max-width: calc(100vw - 24px); }
         #panels { gap: 5px; }
         #panels button { padding: 6px 8px; font-size: 15px; }
-        #chat { bottom: calc(150px + var(--lawless, 0px) + var(--mana, 0px) + var(--move, 0px)); }
+        #chat { bottom: calc(150px + var(--lawless, 0px) + var(--unseen, 0px) + var(--mana, 0px) + var(--move, 0px)); }
         #log { max-height: 6em; }
-        .ghost { bottom: calc(250px + var(--lawless, 0px)); }
+        .ghost { bottom: calc(250px + var(--lawless, 0px) + var(--unseen, 0px)); }
         .house, .vendor { max-height: calc(100vh - 230px); }
       }
       [hidden] { display: none !important; }
@@ -530,6 +543,14 @@
         <dt>Use a special move</dt><dd>With 60 points in the skill of the weapon in your hand, <kbd>V</kbd> or the button at your health readies its move, and again takes it back. Your next hit is that move, and takes 10 mana; a miss costs nothing. Then wait 10 seconds for the next. The details of each weapon tell what its move does</dd>
         <dt>Find magic items</dt><dd>Monsters and chests sometimes hold a weapon, shield or piece of armour with a blue name, which does something better than others. Point at it to read what. Nobody can make them, and the shopkeeper pays nothing more for them, but players may</dd>
         <dt>Poison a blade</dt><dd>Double-click a potion of poison, then a dagger or rapier. Its next 5 hits poison</dd>
+      </dl>
+      <h3>Hiding and Tracking</h3>
+      <dl>
+        <dt>Hide</dt><dd><kbd>Z</kbd>, or the button in the Skills window, every 10 seconds. No player and no monster sees you then. You cannot hide during a fight and for 10 seconds after it, or while a monster that is after you sees you</dd>
+        <dt>Walk unseen</dt><dd>From 30 Hiding, a few steps at a time. Each second of standing still gives one back. In ringmail, chainmail or plate you must stand still</dd>
+        <dt>What gives you away</dt><dd>Running, speaking, fighting, being hurt, and using, taking or dropping anything. Private messages do not. When you can be seen again, you cannot strike for a moment</dd>
+        <dt>Find tracks</dt><dd><kbd>U</kbd> lists the monsters and animals nearby, the further the more Tracking you have. Choose one, and an arrow shows the way for a minute. It finds players only when you both are in the Lawless Lands</dd>
+        <dt>Find the hidden</dt><dd><kbd>J</kbd> looks for people who hide a few steps around you. The better your Tracking and the worse their Hiding, the more likely you find them</dd>
       </dl>
       <h3>The Lawless Lands</h3>
       <dl>

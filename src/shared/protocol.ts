@@ -142,6 +142,14 @@ export type ClientMessage =
   | { type: 'agree' }
   /** Reports someone whom `murdered` named, or lets them off. */
   | { type: 'accuse'; id: number; yes: boolean }
+  /** Tries to hide or, when hidden, to get back all steps unseen. */
+  | { type: 'hide' }
+  /** Looks for people who hide nearby. */
+  | { type: 'search' }
+  /** Asks what is near, also out of sight. */
+  | { type: 'track' }
+  /** Follows one of the latest `tracks`, or none any more. */
+  | { type: 'follow'; id: number | null }
   /** Ends work, a spell and a fight. */
   | { type: 'stop' };
 
@@ -156,6 +164,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'unpoisoned' | 'immune' | 'useless' | 'sated' | 'blunt' | 'coated'
   | 'moveless' | 'untrained' | 'resting' | 'steadfast'
   | 'criminal' | 'murderer' | 'stunned'
+  | 'weary' | 'fighting' | 'watched' | 'engaged' | 'strangeHouse'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
   | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle;
 
@@ -167,6 +176,14 @@ export type Hindrance = 'tool' | 'needed' | 'target' | 'far' | 'empty' | 'heavy'
   | 'unrepairable' | 'spent' | 'whole' | 'unrecyclable' | 'takeoff' | 'locked' | 'craft' | 'beyond' | 'nolock'
   | 'emptied' | 'hunted' | 'tooHard' | 'hurt'
   | 'paper' | 'sheet' | 'underground' | 'unreadable' | 'dugUp' | 'opened' | 'digger' | 'mapless';
+
+/** Someone or something that can be followed, and about how many tiles away it is. */
+export interface Track {
+  id: number;
+  name: string;
+  monster?: MonsterKind;
+  away: number;
+}
 
 /** One side of a trade. */
 export interface TradeSide {
@@ -223,6 +240,16 @@ export type ServerMessage =
   | { type: 'title'; id: number; title: string | null }
   /** What everyone sees of the crimes of someone in view, or of the receiver, changed. */
   | { type: 'crime'; id: number; crime: Crime | null }
+  /** The receiver is hidden and can walk so many steps unseen, or can be seen, with what became of it unless it did something itself. */
+  | { type: 'hidden'; steps: number; most: number }
+  | { type: 'hidden'; steps: null; why?: 'failed' | 'found' }
+  /** How many people the receiver found who were hidden. */
+  | { type: 'searched'; found: number }
+  /** What the receiver found, nearest first: one of each kind of monster, and players only in the Lawless Lands. */
+  | { type: 'tracks'; near: Track[] }
+  /** Which way the one is that the receiver follows, on the screen, or why that is over. */
+  | { type: 'trail'; name: string; direction: Direction; away: number }
+  | { type: 'trail'; name: string; over: 'inSight' | 'lost' }
   /** The receiver was stopped at the border of the Lawless Lands, because it has not agreed yet. */
   | { type: 'border' }
   /** The receiver died innocent. These wounded it, and it can `accuse` each of them. */
@@ -538,7 +565,8 @@ export function parseClientMessage(text: string): ClientMessage | null {
     return isWhole(id, 1, MAX_ID) && isWhole(on, 1, MAX_ID) && isDrawnSize(size) ? { type: 'draw', id, on, size } : null;
   }
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
-  if (message.type === 'healer' || message.type === 'forester' || message.type === 'agree') return { type: message.type };
+  if (message.type === 'healer' || message.type === 'forester' || message.type === 'agree' || message.type === 'hide' || message.type === 'search' || message.type === 'track') return { type: message.type };
+  if (message.type === 'follow') return message.id === null || isWhole(message.id, -MAX_ID, MAX_ID) ? { type: 'follow', id: message.id } : null;
   if (message.type === 'accuse') {
     const { id, yes } = message;
     return isWhole(id, 1, MAX_ID) && typeof yes === 'boolean' ? { type: 'accuse', id, yes } : null;

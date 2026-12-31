@@ -72,6 +72,18 @@ _Avoid_: Instance, raid, level
 A tile that puts whoever steps on it beside the other end, living or ghost. Monsters do not take them.
 _Avoid_: Portal, teleporter, moongate
 
+**Hidden**:
+Seen by no other player and no monster, by the skill of Hiding, until something gives one away. The server tells nobody about someone hidden.
+_Avoid_: Invisible, stealthed, cloaked
+
+**Step Unseen**:
+A step that someone hidden can walk without being given away. Standing still gives them back one by one.
+_Avoid_: Stealth step, stealth charge
+
+**Tracks**:
+What the skill of Tracking finds of monsters, animals and, in the Lawless Lands, players who may be out of sight. An arrow points to the one that is followed.
+_Avoid_: Radar, scan, detection
+
 **Altar**:
 A place in the Withered Wood where the dead rise in waves, and after the last of them a champion. Four braziers around it show how many waves are beaten.
 _Avoid_: Champion spawn, shrine, arena

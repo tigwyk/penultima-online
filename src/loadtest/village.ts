@@ -273,7 +273,7 @@ export function fillVillage(village: Village, nameOf: (bot: number) => string, s
     else for (let n = 0; n < 3; n++) add('pickaxe', 1, { owner: bot + 1 });
   }
   const isStrong = (bot: number) => seekers.includes(bot) || southerner(village, bot) >= ROBBERS + MINERS;
-  const skillsOf = (bot: number) => (isStrong(bot) ? seekerSkills : southerner(village, bot) >= ROBBERS ? { mining: 1_000 } : southerners.includes(bot) ? robberSkills : { blacksmithing: 700 });
+  const skillsOf = (bot: number) => (isStrong(bot) ? seekerSkills : southerner(village, bot) >= ROBBERS ? { mining: 1_000, hiding: 700, tracking: 700 } : southerners.includes(bot) ? robberSkills : { blacksmithing: 700 });
   const characters = [...bots, ...seekers, ...southerners].map((bot) => {
     const one = character(bot + 1, nameOf(bot));
     return { ...one, account: bot + 1, ...homeIn(village, bot, smithy)!, ...(isStrong(bot) && seekerBody), skills: { ...one.skills, ...skillsOf(bot) } };

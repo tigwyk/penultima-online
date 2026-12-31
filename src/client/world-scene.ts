@@ -31,6 +31,7 @@ import type { Connection } from './connection.ts';
 import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cssOf, cutPieces, drawPerson, type Places } from './figures.ts';
 import { GhostPanel, way } from './ghost-panel.ts';
 import { HealthBars } from './health.ts';
+import { Tracks } from './tracks.ts';
 import { Inventory, type Person, type Resident } from './inventory.ts';
 import { ART_SIZE, drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
@@ -182,6 +183,11 @@ const REFUSALS: Record<Refusal, string> = {
   criminal: 'As a criminal you cannot leave the Lawless Lands.',
   murderer: 'The healer does not serve murderers. The hermit at Old Varrow does.',
   stunned: 'You are stunned and cannot cast for a moment.',
+  weary: 'You just tried that.',
+  fighting: 'You cannot hide so soon after a fight.',
+  watched: 'You cannot hide while a monster that is after you sees you.',
+  engaged: 'You cannot hide while you trade, or while a bandage is being applied.',
+  strangeHouse: 'You can only hide in your own house or that of a friend.',
   claimed: 'That is for whoever fought hardest.',
   owned: 'Only the one who died can open that.',
   fixed: 'A corpse stays where it is, and nothing can be put into it.',
@@ -374,6 +380,8 @@ export class WorldScene extends Phaser.Scene {
   private readonly falling = new Set<{ sprite: Phaser.GameObjects.Sprite; look: Look; lies: () => void }>();
   private target: number | null = null;
   private ghost = false;
+  /** Whether nobody else sees the player. */
+  private hidden = false;
   /** Who is, among those in view and the player's own character. */
   private readonly poisoned = new Set<number>();
   /** The criminals and murderers among them. */
@@ -398,6 +406,7 @@ export class WorldScene extends Phaser.Scene {
   private lastHurtAt = -Infinity;
   private bars!: HealthBars;
   private ghostPanel!: GhostPanel;
+  private tracks!: Tracks;
   private lifeOffer: ItemWindow | null = null;
   private readonly closing = new AbortController();
   /** Which way those who work are facing and what tool they use, by their id. */
@@ -588,6 +597,31 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'altar':
         this.showAltar(message.state);
+        break;
+      case 'hidden': {
+        const was = this.hidden;
+        this.hidden = message.steps !== null;
+        this.bars.setHidden(message.steps);
+        this.colour(this.id);
+        if (this.hidden) {
+          this.inventory.firstSteps.did('hide');
+          if (!was) this.chat.notice(message.steps ? 'You are hidden. You can walk a few steps, but do not run.' : 'You are hidden while you stand still.');
+        } else if (message.steps === null) {
+          this.chat.notice(message.why === 'failed' ? 'You find nowhere to hide.' : message.why === 'found' ? 'Someone has found you.' : 'You can be seen again.');
+        }
+        break;
+      }
+      case 'searched':
+        this.chat.notice(message.found === 0 ? 'You find nobody.' : message.found === 1 ? 'You have found someone.' : `You have found ${message.found} people.`);
+        break;
+      case 'tracks':
+        this.tracks.show(message.near.map((track) => ({ ...track, name: capital(track.name) })));
+        if (message.near.length === 0) this.chat.notice('You find no tracks. With more Tracking you find them further away.');
+        break;
+      case 'trail':
+        this.inventory.firstSteps.did('track');
+        this.tracks.point({ ...message, name: capital(message.name) });
+        if ('over' in message) this.chat.notice(message.over === 'inSight' ? `You see ${message.name}.` : `You have lost the tracks of ${message.name}.`);
         break;
       case 'champion':
         this.chat.notice(message.is === 'risen' ? 'The Withered King has risen at the altar in the Withered Wood!'
@@ -891,7 +925,7 @@ export class WorldScene extends Phaser.Scene {
           this.barredAt = this.time.now;
         }
         this.chat.notice(REFUSALS[message.reason]
-          + (message.seconds ? ` ${['sated', 'resting', 'criminal'].includes(message.reason) ? 'Wait' : 'It opens to everyone in'} ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
+          + (message.seconds ? ` ${['sated', 'resting', 'criminal', 'weary', 'fighting'].includes(message.reason) ? 'Wait' : 'It opens to everyone in'} ${message.seconds} ${message.seconds === 1 ? 'second' : 'seconds'}.` : ''));
         break;
       case 'putOut':
         this.chat.notice('You were put out of the house. You stand before its door.');
@@ -957,6 +991,7 @@ export class WorldScene extends Phaser.Scene {
     const windows = document.querySelector<HTMLElement>('#windows')!;
     this.bars = new HealthBars(windows, () => this.connection.send({ type: 'stop' }), () => this.inventory.toggleMove(), this.closing.signal);
     this.ghostPanel = new GhostPanel(windows, this.map.map);
+    this.tracks = new Tracks(windows, (message) => this.connection.send(message), this.closing.signal);
     this.colour(this.id);
     this.events.once(Phaser.Scenes.Events.DESTROY, () => {
       this.closing.abort();
@@ -1293,7 +1328,7 @@ export class WorldScene extends Phaser.Scene {
     const other = this.others.get(id);
     const ghost = other?.ghost ?? this.ghost;
     this.figure(id)?.setTint(id === this.target ? TARGET_TINT : this.poisoned.has(id) ? POISON_TINT : ghost ? 0xffffff : figureOf(other?.look ?? 'player').tint ?? this.plainColour(other ? other.looks : this.looks))
-      .setAlpha(ghost ? GHOST_ALPHA : 1);
+      .setAlpha(ghost || (!other && this.hidden) ? GHOST_ALPHA : 1);
   }
 
   private setPoisoned(id: number, poisoned: boolean): void {

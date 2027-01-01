@@ -24,6 +24,7 @@ import {
   ATTRIBUTES, ATTRIBUTE_CAP, LESSON_MOST, LOCKS, SKILLS, SKILL_CAP, maxHealth, maxMana, maxStamina, noSkills, successChance, titleOf, total, type Attribute, type Lock, type Sheet, type Skill,
 } from '../shared/skills.ts';
 import type { Direction, Point } from '../shared/tiles.ts';
+import { pressWhileOpen } from './bar.ts';
 import { ChartWindow } from './chart-window.ts';
 import { cursor, walkCursor, type Cursor } from './cursors.ts';
 import { GuildWindow, type GuildGround } from './guild-window.ts';
@@ -338,6 +339,7 @@ export class Inventory {
     panels.hidden = false;
     for (const [id, panel] of [['pack', this.pack], ['worn', this.worn], ['skills', this.skills], ['help', this.help]] as const) {
       $(`#show-${id}`).addEventListener('click', () => this.toggle(panel), { signal });
+      pressWhileOpen(id, panel.element, signal);
     }
     $('#show-radar').addEventListener('click', () => this.radar.toggle(), { signal });
     // Or the button would keep the keyboard, and Enter would press it again instead of opening the chat.
@@ -345,6 +347,7 @@ export class Inventory {
     if (window.innerWidth <= 600) this.pack.element.hidden = this.worn.element.hidden = true; // they would cover the whole world
     // Beside the backpack, or in the corner where that is not open.
     this.radar = new Radar(this.root, ground.land, () => ground.ownPosition(), (width) => ({ x: window.innerWidth - width - (this.pack.element.offsetWidth && this.pack.element.offsetWidth + 12), y: 12 }), signal);
+    pressWhileOpen('radar', this.radar.element, signal);
     this.trade = new TradeWindow(this.root, () => ground.worn(), send, signal);
     this.houses = new HouseWindows(this.root, ground, send, signal);
     this.guild = new GuildWindow(this.root, {
@@ -355,6 +358,7 @@ export class Inventory {
       },
     }, send, signal);
     $('#show-guild').addEventListener('click', () => this.guild.toggle(), { signal });
+    pressWhileOpen('guild', this.guild.window.element, signal);
     this.vendor = new VendorWindow(this.root, ground, () => [...this.items.values()].flatMap(({ item }) => (item.place.in === 'pack' && !this.isOffered(item.id) ? [item] : [])), send, signal);
     this.menu.className = 'menu';
     this.menu.hidden = true;

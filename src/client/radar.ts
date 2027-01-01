@@ -82,7 +82,7 @@ export function showsLawless(map: WorldMap, places: Uint8Array, at: Point, reach
 
 /** The land around the player from above, turned like the world on the screen, so that north is up. */
 export class Radar {
-  private readonly element = document.createElement('section');
+  readonly element = document.createElement('section');
   private readonly canvas = document.createElement('canvas');
   private readonly closer = document.createElement('button');
   private readonly wider = document.createElement('button');

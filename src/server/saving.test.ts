@@ -103,9 +103,9 @@ test('houses are saved, changed and removed', async () => {
   const nothing = { time: 0, characters: [], items: [], removedItems: [], resources: [], gold: [] };
   const house = { id: 3, x: 60, y: 60, size: 'small' as const, design: 'log' as const, door: 'E' as const, name: 'Nook', builder: 'Ann', account: 1, open: false, friends: [2, 5], paid: 1_000.5 };
   await shard.save({ ...nothing, houses: [house, { ...house, id: 4, y: 80, account: 2 }] });
-  await shard.save({ ...nothing, houses: [{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5], paid: 2_000 }], removedHouses: [4] });
+  await shard.save({ ...nothing, houses: [{ ...house, name: 'Oak', builder: 'Anna', account: 9, open: true, friends: [5], paid: 2_000 }], removedHouses: [4] });
   const loaded = await shard.load();
-  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', open: true, friends: [5], paid: 2_000, vendors: [], departed: [], spots: 0, rent: 0, earned: 0, farewells: [] }]);
+  expect(loaded.houses).toEqual([{ ...house, name: 'Oak', builder: 'Anna', account: 9, open: true, friends: [5], paid: 2_000, vendors: [], departed: [], spots: 0, rent: 0, earned: 0, farewells: [] }]);
   const vendor = { id: 7, name: 'Bea', looks: looksFrom(3), direction: 2 as const, x: 61, y: 62, idle: true, paid: 2.5, sales: [{ kind: 'log' as const, amount: 5, gold: 10 }], renter: 5, rent: 12, ends: 9.5 };
   const letting = { spots: 1, rent: 12, earned: 36, farewells: [{ renter: 2, name: 'Pat', notice: true }] };
   await shard.save({ ...nothing, houses: [{ ...house, vendors: [vendor], departed: ['Tom'], ...letting }] });

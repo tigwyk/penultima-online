@@ -356,8 +356,11 @@ export class Inventory {
     // Beside the backpack, or in the corner where that is not open.
     this.radar = new Radar(this.root, ground.land, () => ground.ownPosition(), (width) => ({ x: window.innerWidth - width - (this.pack.element.offsetWidth && this.pack.element.offsetWidth + 12), y: 12 }), signal);
     pressWhileOpen('radar', this.radar.element, signal);
-    this.trade = new TradeWindow(this.root, () => ground.worn(), send, signal);
     this.houses = new HouseWindows(this.root, ground, send, signal);
+    this.trade = new TradeWindow(this.root, {
+      worn: () => ground.worn(), ownsHouse: () => ground.ownsHouse(), upkeepOf: (house) => this.houses.upkeepOf(house),
+      ask: (...question) => this.houses.ask(...question),
+    }, send, signal);
     this.guild = new GuildWindow(this.root, {
       ...ground,
       openMenu: (choices, under) => {
@@ -1500,6 +1503,11 @@ export class Inventory {
     if (view.state !== 'open' || !gift) return;
     if (gift.person === view.id) this.send({ type: 'offer', id: gift.item, amount: gift.amount });
     this.gift = null;
+  }
+
+  /** Whether the other side of the present trade gives a house. */
+  get isGettingHouse(): boolean {
+    return this.trade.current?.theirs.house !== undefined;
   }
 
   endTrade(): void {

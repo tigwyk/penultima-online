@@ -142,7 +142,7 @@ export class ShardDatabase {
         await this.client.query(`
           INSERT INTO houses (id, x, y, size, design, door, name, builder, account, open, friends, paid, vendors, departed, spots, rent, earned, farewells)
           SELECT id, x, y, size, design, door, name, builder, account, open, coalesce(friends, '{}'), paid, coalesce(vendors, '[]'), coalesce(departed, '{}'), coalesce(spots, 0), coalesce(rent, 0), coalesce(earned, 0), coalesce(farewells, '[]') FROM jsonb_populate_recordset(NULL::houses, $1)
-          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, builder = EXCLUDED.builder, open = EXCLUDED.open, friends = EXCLUDED.friends, paid = EXCLUDED.paid,
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, builder = EXCLUDED.builder, account = EXCLUDED.account, open = EXCLUDED.open, friends = EXCLUDED.friends, paid = EXCLUDED.paid,
             vendors = EXCLUDED.vendors, departed = EXCLUDED.departed, spots = EXCLUDED.spots, rent = EXCLUDED.rent, earned = EXCLUDED.earned, farewells = EXCLUDED.farewells
         `, [JSON.stringify(houses)]);
         await this.client.query('DELETE FROM wars WHERE id = ANY($1)', [removedWars]);

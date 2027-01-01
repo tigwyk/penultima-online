@@ -242,7 +242,7 @@ export function startServer({
         else if (message.type === 'buy') simulation.buy(id, message.kind, message.amount);
         else if (message.type === 'sell') simulation.sell(id, message.id, message.amount);
         else if (message.type === 'learn') simulation.learn(id, message.skill, message.to);
-        else if (message.type === 'trade' || message.type === 'offer' || message.type === 'accept'
+        else if (message.type === 'trade' || message.type === 'offer' || message.type === 'offerHouse' || message.type === 'accept'
           || message.type === 'cancel') simulation.trade(id, message);
         else if (message.type === 'lock') simulation.setLock(id, message.what, message.lock);
         else if (message.type === 'stop') simulation.stop(id);

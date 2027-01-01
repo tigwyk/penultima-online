@@ -425,7 +425,7 @@ What an item is made of. Iron, plain wood and plain hide are its plain form and 
 _Avoid_: Ore type, quality, tier
 
 **Magic Item**:
-A weapon, shield or piece of armour with one or two properties that nobody can make, found on monsters and in chests. It is of plain material and never exceptional.
+A weapon, shield or piece of armour with one or two properties that nobody can make, found on monsters and in chests. It is of plain material and never exceptional. A blue and white edge moves around its picture.
 _Avoid_: Enchanted item, rare, unique
 
 **Property**:

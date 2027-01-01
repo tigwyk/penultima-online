@@ -35,7 +35,7 @@ import { GhostPanel, way } from './ghost-panel.ts';
 import { HealthBars } from './health.ts';
 import { Tracks } from './tracks.ts';
 import { Inventory, type Person, type Resident } from './inventory.ts';
-import { ART_SIZE, drawItem } from './item-art.ts';
+import { ART_SIZE, drawItem, EDGE, EDGED_SIZE } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
 import { Magic, loadSpells } from './magic.ts';
 import { ART_SCALE, MapView } from './map-view.ts';
@@ -1642,7 +1642,7 @@ export class WorldScene extends Phaser.Scene {
         ? this.layDown(this.add.image(at.x, at.y, `${look}-lie`, corpse.direction * FRAMES_PER_ROW), look)
         : this.addFigure(look, corpse.looks, corpse.worn).setPosition(at.x, at.y).setTexture(...this.frameOf(look, 'die', (corpse.direction + 1) * FRAMES_PER_ROW - 1))
           .setDisplayOrigin(figureOf(look).feet.x, figureOf(look).feet.y)).setDepth(at.y - 0.6)
-      : this.furnitureImage(item, at) ?? this.add.image(0, 0, this.textureOf(item));
+      : this.furnitureImage(item, at) ?? this.smallImage(item);
     if (corpse?.golden) gild(image);
     if (look) this.showCorpse(image, look);
     this.items.set(item.id, { item: { ...item, place }, image });
@@ -1670,11 +1670,19 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  /** The picture of an item, drawn when the first of its kind and material comes into view. */
-  private textureOf({ kind, material }: ItemView): string {
-    const key = `item-${kind}-${material ?? 'plain'}`;
-    if (!this.textures.exists(key)) this.textures.addCanvas(key, drawItem({ kind, material }));
-    return key;
+  /** The picture of an item, drawn when the first of its kind, material and magic comes into view. */
+  private smallImage({ kind, material, properties }: ItemView): Phaser.GameObjects.Image {
+    const key = `item-${kind}-${material ?? 'plain'}${properties ? '-magic' : ''}`;
+    if (!this.textures.exists(key)) {
+      const texture = this.textures.addCanvas(key, drawItem({ kind, material, properties }))!;
+      if (properties) {
+        const frames = EDGE.map((_, step) => texture.add(step, 0, step * EDGED_SIZE, 0, EDGED_SIZE, EDGED_SIZE)!.name);
+        this.anims.create({ key, frames: frames.map((frame) => ({ key, frame })), frameRate: EDGE.length, repeat: -1 });
+      }
+    }
+    if (!properties) return this.add.image(0, 0, key);
+    const sprite = this.add.sprite(0, 0, key, 0);
+    return matchMedia('(prefers-reduced-motion: reduce)').matches ? sprite : sprite.play(key);
   }
 
   private removeItem(id: number): void {

@@ -1,4 +1,4 @@
-import type { ItemKind } from '../shared/items.ts';
+import type { ItemKind, ItemView } from '../shared/items.ts';
 import type { Material } from '../shared/materials.ts';
 
 /** Pictures are 16 x 16 and shown at twice that size, like the characters. */
@@ -1157,8 +1157,36 @@ kbTBTTTTBTTTBTbk
 ................`,
 };
 
-export function drawItem({ kind, material }: { kind: ItemKind; material?: Material }): HTMLCanvasElement {
-  return drawRows(ART[kind], (letter) => (material && !(letter === 'r' && NOT_RUST.includes(kind)) ? COLOURS[material][letter] : undefined));
+/** The colours that move along the edge of a magic item, one step further in each picture. */
+export const EDGE = ['#2f5fd0', '#4f86ea', '#7fb2ff', '#b9dcff', '#ffffff', '#b9dcff', '#7fb2ff', '#4f86ea'];
+/** A picture with an edge is one pixel larger on each side. */
+export const EDGED_SIZE = ART_SIZE + 2;
+
+/** A magic item gets a row of pictures, one for each step of its edge. */
+export function drawItem({ kind, material, properties }: Pick<ItemView, 'kind' | 'material' | 'properties'>): HTMLCanvasElement {
+  const picture = drawRows(ART[kind], (letter) => (material && !(letter === 'r' && NOT_RUST.includes(kind)) ? COLOURS[material][letter] : undefined));
+  return properties ? drawEdge(picture, ART[kind]) : picture;
+}
+
+function drawEdge(picture: HTMLCanvasElement, art: string): HTMLCanvasElement {
+  const rows = art.trim().split('\n');
+  const has = (x: number, y: number) => (rows[y]?.[x] ?? '.') !== '.';
+  const canvas = document.createElement('canvas');
+  canvas.className = 'edged';
+  canvas.width = EDGED_SIZE * EDGE.length;
+  canvas.height = EDGED_SIZE;
+  const context = canvas.getContext('2d')!;
+  EDGE.forEach((_, step) => context.drawImage(picture, step * EDGED_SIZE + 1, 1));
+  for (let y = -1; y <= ART_SIZE; y++) {
+    for (let x = -1; x <= ART_SIZE; x++) {
+      if (has(x, y) || !(has(x - 1, y) || has(x + 1, y) || has(x, y - 1) || has(x, y + 1))) continue;
+      EDGE.forEach((_, step) => {
+        context.fillStyle = EDGE[(x + y + 2 - step + EDGE.length) % EDGE.length]!;
+        context.fillRect(step * EDGED_SIZE + x + 1, y + 1, 1, 1);
+      });
+    }
+  }
+  return canvas;
 }
 
 /** Draws one letter for each pixel, in the colours above or others. */

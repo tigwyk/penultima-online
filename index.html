@@ -330,7 +330,7 @@
       .trail[hidden] { display: none; }
       .trail i { color: var(--gold); font-size: 20px; font-style: normal; line-height: 1; }
       .skills > p { margin: 6px 0 0; color: var(--cream); font-size: 13px; }
-      .craft { width: min(376px, calc(100vw - 46px)); }
+      .craft { width: min(376px, calc(100vw - 46px)); margin-left: -2px; padding-left: 2px; } /* room for the edge of a magic item */
       .craft h3 { margin: 12px 0 6px; }
       .craft li h3 { margin: 6px 0 0; }
       .craft li:has(h3) { display: block; }
@@ -346,6 +346,13 @@
       .choices span::first-letter { text-transform: uppercase; }
       .choices span { display: inline-block; }
       .choices canvas { width: 24px; height: 24px; }
+      /* A row of pictures, of which one shows: the edge of a magic item, around the 32 pixels of any other. */
+      canvas.edged, #dragged.edged {
+        width: 36px; height: 36px; margin: -2px; object-fit: cover; object-position: 0; image-rendering: pixelated;
+        animation: edge 1s steps(8, jump-none) infinite;
+      }
+      @keyframes edge { to { object-position: 100%; } }
+      @media (prefers-reduced-motion: reduce) { canvas.edged, #dragged.edged { animation: none; } }
       .chart { width: min(400px, calc(100vw - 46px)); }
       .chart canvas { display: block; width: 100%; border: 1px solid var(--rim); }
       .chart p { margin: 8px 0; }

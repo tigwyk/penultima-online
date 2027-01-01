@@ -1,5 +1,5 @@
 import type { Chart } from '../shared/charts.ts';
-import { ITEM_KINDS, kindOf, newDurability, type Access, type Corpse, type ItemKind, type ItemView, type Place, type Repairs, type Slot } from '../shared/items.ts';
+import { ITEM_KINDS, kindOf, newDurability, type Access, type Corpse, type ItemKind, type ItemView, type Order, type Place, type Repairs, type Slot } from '../shared/items.ts';
 import { isMaterial, type Material } from '../shared/materials.ts';
 import { isProperty, type Properties } from '../shared/properties.ts';
 import type { Point } from '../shared/tiles.ts';
@@ -43,6 +43,8 @@ export interface ItemRecord {
   doses?: number;
   /** Only for contracts. */
   repairs?: Repairs | null;
+  /** Only for orders. */
+  wants?: Order | null;
   /** Only for maps that show something. */
   chart?: Chart | null;
 }
@@ -62,12 +64,12 @@ export interface Item extends Omit<ItemView, 'chart'> {
 }
 
 /** What sets a new item apart from others of its kind. */
-export type Make = Pick<Item, 'maker' | 'material' | 'properties' | 'repairs' | 'chart'>;
+export type Make = Pick<Item, 'maker' | 'material' | 'properties' | 'repairs' | 'wants' | 'chart'>;
 
 /** Why gold came to be or ceased to exist, and who did it, if anyone. */
 export interface Cause {
   who: number | null;
-  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot' | 'deleted' | 'lesson' | 'upkeep' | 'fee' | 'rent' | 'guild' | 'admin';
+  reason: 'start' | 'purchase' | 'sale' | 'vanished' | 'loot' | 'deleted' | 'lesson' | 'upkeep' | 'fee' | 'rent' | 'guild' | 'order' | 'admin';
 }
 
 /** Gold that came to be, or ceased to exist when the amount is negative. */
@@ -113,14 +115,14 @@ export class Items {
   constructor(records: ItemRecord[], listener: Listener) {
     this.listener = listener;
     for (const record of records.toSorted((a, b) => (a.expires ?? 0) - (b.expires ?? 0))) {
-      const { id, kind, amount, expires, maker, durability, maximum, material, properties, corpse, fixed, turned, repairs, doses, chart } = record;
+      const { id, kind, amount, expires, maker, durability, maximum, material, properties, corpse, fixed, turned, repairs, wants, doses, chart } = record;
       if (!Object.hasOwn(ITEM_KINDS, kind)) throw new Error(`Item ${id} is of unknown kind "${kind}"`);
       if (material && !isMaterial(material)) throw new Error(`Item ${id} is of unknown material "${material}"`);
       const unknown = Object.keys(properties ?? {}).find((property) => !isProperty(property));
       if (unknown) throw new Error(`Item ${id} has the unknown property "${unknown}"`);
       const item: Item = {
         id, kind, amount, place: placeOf(record), expires,
-        ...quality(kind, { maker: maker ?? undefined, material: material ?? undefined, properties: properties ?? undefined, repairs: repairs ?? undefined, chart: chart ?? undefined }),
+        ...quality(kind, { maker: maker ?? undefined, material: material ?? undefined, properties: properties ?? undefined, repairs: repairs ?? undefined, wants: wants ?? undefined, chart: chart ?? undefined }),
         ...(durability !== null && { durability, maximum: maximum! }),
         ...(corpse && { corpse }),
         ...(fixed && { fixed }),
@@ -312,6 +314,13 @@ export class Items {
     this.listener(item, item.place, item.place);
   }
 
+  /** Counts what was handed in for an order. */
+  setFilled(item: Item, filled: number): void {
+    item.wants = { ...item.wants!, filled };
+    this.changed.add(item.id);
+    this.listener(item, item.place, item.place);
+  }
+
   /** Turns an item by a quarter. */
   turn(item: Item): void {
     item.turned = ((item.turned ?? 0) + 1) % 4;
@@ -495,16 +504,16 @@ function placeOf({ owner, bag, slot, x, y, z, banked, vendor, price, each }: Ite
 }
 
 /** What an item is like when it is new. */
-function quality(kind: ItemKind, { maker, material, properties, repairs, chart }: Make): Pick<Item, 'maker' | 'material' | 'properties' | 'repairs' | 'chart' | 'durability' | 'maximum'> {
+function quality(kind: ItemKind, { maker, material, properties, repairs, wants, chart }: Make): Pick<Item, keyof Make | 'durability' | 'maximum'> {
   const durability = newDurability(kind, maker !== undefined, material, properties);
-  return { ...(maker && { maker }), ...(material && { material }), ...(properties && { properties }), ...(repairs && { repairs }), ...(chart && { chart }), ...(durability && { durability, maximum: durability }) };
+  return { ...(maker && { maker }), ...(material && { material }), ...(properties && { properties }), ...(repairs && { repairs }), ...(wants && { wants }), ...(chart && { chart }), ...(durability && { durability, maximum: durability }) };
 }
 
-function record({ id, kind, amount, place, expires, maker, material, properties, durability, maximum, corpse, fixed, turned, repairs, doses, chart }: Item): ItemRecord {
+function record({ id, kind, amount, place, expires, maker, material, properties, durability, maximum, corpse, fixed, turned, repairs, wants, doses, chart }: Item): ItemRecord {
   return {
     id, kind, amount, expires, maker: maker ?? null, material: material ?? null, properties: properties ?? null,
     durability: durability ?? null, maximum: maximum ?? null, corpse: corpse ?? null,
-    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null, vendor: null, price: null, each: false, turned: turned ?? 0, repairs: repairs ?? null, doses: doses ?? 0, chart: chart ?? null,
+    owner: null, bag: null, slot: null, x: 0, y: 0, z: 0, banked: place.in === 'bank', fixed: fixed ?? null, vendor: null, price: null, each: false, turned: turned ?? 0, repairs: repairs ?? null, wants: wants ?? null, doses: doses ?? 0, chart: chart ?? null,
     ...withoutKind(place),
   };
 }

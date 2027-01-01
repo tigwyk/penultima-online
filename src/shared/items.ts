@@ -115,6 +115,7 @@ export const ITEM_KINDS = {
   smalldeed: { one: 'deed for a small house', many: 'deeds for small houses', weight: 10 },
   mediumdeed: { one: 'deed for a medium house', many: 'deeds for medium houses', weight: 10 },
   contract: { one: 'repair contract', many: 'repair contracts', weight: 10 },
+  order: { one: 'order', many: 'orders', weight: 10 },
   crate: { one: 'crate', many: 'crates', weight: 1600, bag: true, holds: 40, furniture: 'Misc B1' },
   chair: { one: 'chair', many: 'chairs', weight: 1200, furniture: 'Misc B27' },
   table: { one: 'table', many: 'tables', weight: 2000, furniture: 'Misc B28' },
@@ -200,6 +201,18 @@ export interface Repairs {
   level: number;
 }
 
+/** What a bulk order asks for, and how far it is filled. */
+export interface Order {
+  kind: ItemKind;
+  amount: number;
+  exceptional?: true;
+  /** Exactly this one. Where missing, any will do. */
+  material?: Material;
+  filled: number;
+  /** Gold, once it is filled. */
+  pays: number;
+}
+
 export interface ItemView {
   id: number;
   kind: ItemKind;
@@ -222,6 +235,8 @@ export interface ItemView {
   turned?: number;
   /** Only for repair contracts. */
   repairs?: Repairs;
+  /** Only for orders. */
+  wants?: Order;
   /** How many hits the poison on a blade still lasts for. Missing when there is none. */
   doses?: number;
   /** Only for maps, and missing on one that nobody has read yet. The rest is only for whoever carries it and looks. */
@@ -269,7 +284,24 @@ export function effectOf({ kind, material }: Pick<ItemView, 'kind' | 'material'>
   ].filter(Boolean).join(', ') || null;
 }
 
-export function itemLabel({ kind, amount, maker, material, properties, repairs, chart }: Pick<ItemView, 'kind' | 'amount' | 'maker' | 'material' | 'properties' | 'repairs' | 'chart'>): string {
+/** What an order asks for: "15 maces", "10 exceptional copper swords". */
+export function askedIn({ kind, amount, exceptional, material }: Order): string {
+  return `${amount} ${exceptional ? 'exceptional ' : ''}${madeOf(ITEM_KINDS[kind].many, material)}`;
+}
+
+/** What else there is to know about an order. */
+export function orderTerms({ exceptional, material, pays }: Order): string[] {
+  return [
+    `New and without magic, ${exceptional ? 'exceptional' : 'ordinary or better'}, ${material ? `of ${propertiesOf(material).name}` : 'of any material'}`,
+    `Pays ${pays.toLocaleString('en')} gold${isHard({ exceptional, material }) ? ' and a sturdy tool, which lasts five times as long' : ''}`,
+  ];
+}
+
+/** Whether an order asks for more than ordinary work, so that a sturdy tool comes with the gold. */
+export const isHard = ({ exceptional, material }: Pick<Order, 'exceptional' | 'material'>) => exceptional === true || material !== undefined;
+
+export function itemLabel({ kind, amount, maker, material, properties, repairs, wants, chart }: Pick<ItemView, 'kind' | 'amount' | 'maker' | 'material' | 'properties' | 'repairs' | 'wants' | 'chart'>): string {
+  if (wants) return `order for ${askedIn(wants)}, ${wants.filled} handed in`;
   if (chart?.of) return `${Object.values(DRAWN).find(({ size }) => size === chart.size)!.name} of ${chart.of}`;
   if (chart) return `${ITEM_KINDS[kind].one}, read`;
   if (repairs) return `repair contract for ${SKILLS[repairs.skill].name} ${(repairs.level / 10).toFixed(1)}, by ${maker}`;
@@ -295,6 +327,7 @@ export interface Offer extends Omit<ItemView, 'place'> {
 export function itemDetails(item: Omit<ItemView, 'place'>): string {
   const { durability, maximum, corpse, doses } = item;
   if (corpse) return `corpse of ${corpse.name}${corpse.of === 'person' ? '' : `, killed by ${corpse.heir}`}`;
+  if (item.wants) return [itemLabel(item), ...orderTerms(item.wants)].join(',\n');
   const effect = effectOf(item);
   return itemLabel(item) + (durability === undefined ? '' : `, durability ${durability} of ${maximum}`) + (effect ? `, ${effect}` : '')
     + propertyLines(item.properties).map((line) => `,\n${line}`).join('')

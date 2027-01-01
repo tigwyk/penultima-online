@@ -10,7 +10,7 @@ import {
 } from '../shared/crafting.ts';
 import { GATHER_MS, canWorkOn, useOf, type Source } from '../shared/gathering.ts';
 import {
-  BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, kindOf, stacksWith,
+  BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, isHard, kindOf, stacksWith,
   type Destination, type ItemKind, type ItemView, type Offer, type Place, type Repairs, type Worn,
 } from '../shared/items.ts';
 import { AID_MS, GUILD_COST, INVITATION_MS, type GuildCommand, type GuildView, type InvitationView } from '../shared/guilds.ts';
@@ -22,6 +22,7 @@ import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, kindOfMonster, strideOf } from '../shared/monsters.ts';
 import { MOVE_MANA, MOVE_REST_MS, REND, damageOfMove, kindOfMove, type Move } from '../shared/moves.ts';
 import { DOSES, DRINK_MS, POISON, healthFor, isPotion, kindOfPotion, takesPoison } from '../shared/potions.ts';
+import { ORDER_EVERY_MS, ORDER_FROM, STURDY, afterOrder, drawOrder, fits, ordersReady } from '../shared/orders.ts';
 import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type HouseOffer, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
 import { attempt, learn, lesson, maxHealth, maxMana, noLocks, noSkills, successChance, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
 import { addedBy } from '../shared/properties.ts';
@@ -109,6 +110,8 @@ export interface CharacterRecord extends Omit<CharacterView, 'looks'>, Sheet {
   /** How many murders are remembered, and how many milliseconds it must still play until one fewer is. */
   murders?: number;
   fades?: number;
+  /** The world time from which its bulk orders are counted. */
+  orders?: number;
   /** Null for characters older than accounts, whom nobody can enter. */
   account: number | null;
 }
@@ -245,7 +248,7 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' })
+  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'askOrder' | 'handIn' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
@@ -374,6 +377,7 @@ export interface Character extends Sheet {
   murders: number;
   /** Milliseconds of play until one murder is forgotten, if there is any. */
   fades: number;
+  orders: number;
   /** Who attacked it, without having been attacked by it before. */
   assaults: Map<Character, Assault>;
   /** The sign of its guild, as others were told. */
@@ -520,7 +524,7 @@ export class Simulation {
     this.herbs = new Herbs(map.herbAreas, this.items, (tile) => map.isOpen(tile) && !this.map.houseAt(tile), random);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.enrol({
-        murders: 0, fades: 0, ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
+        murders: 0, fades: 0, orders: 0, ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
       });
     }
     this.lastCharacter = characters.reduce((highest, { id }) => Math.max(highest, id), lastCharacter);
@@ -1240,7 +1244,7 @@ export class Simulation {
       character = {
         id: ++this.lastCharacter, name, account, looks: null, tint: 0, template: null, skills: noSkills(),
         attributes: { strength: 0, dexterity: 0, intelligence: 0 }, locks: noLocks(),
-        tile: this.spawnTile(), direction: 2, health: 0, mana: 0, murders: 0, fades: 0, ...atRest(),
+        tile: this.spawnTile(), direction: 2, health: 0, mana: 0, murders: 0, fades: 0, orders: this.time - ORDER_EVERY_MS, ...atRest(),
       };
       this.enrol(character);
     }
@@ -1423,7 +1427,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'askOrder' | 'handIn' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1998,11 +2002,12 @@ export class Simulation {
           const reason = command.type === 'buy' ? this.purchase(character, command)
             : command.type === 'sell' ? this.sale(character, command) : this.study(character, command);
           if (reason) this.refuse(character, reason);
-        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'turn' || command.type === 'write' || command.type === 'demolish' || command.type === 'smash') {
+        } else if (command.type === 'build' || command.type === 'house' || command.type === 'evict' || command.type === 'upkeep' || command.type === 'fix' || command.type === 'turn' || command.type === 'write' || command.type === 'askOrder' || command.type === 'handIn' || command.type === 'demolish' || command.type === 'smash') {
           const reason = command.type === 'build' ? this.build(character, command)
             : command.type === 'house' ? this.changeHouse(character, command) : command.type === 'evict' ? this.evict(character, command)
             : command.type === 'upkeep' ? this.payUpkeep(character, command)
             : command.type === 'fix' ? this.fix(character, command) : command.type === 'turn' ? this.turn(character, command.id) : command.type === 'write' ? this.write(character, command.skill)
+            : command.type === 'askOrder' ? this.askOrder(character, command.skill) : command.type === 'handIn' ? this.handIn(character, command)
             : command.type === 'smash' ? this.smash(character, command) : this.demolish(character);
           if (reason) this.refuse(character, reason);
         } else if (isForVendor(command)) {
@@ -3359,6 +3364,49 @@ export class Simulation {
     return null;
   }
 
+  private askOrder(character: Character, skill: Craft): Refusal | null {
+    if (!this.atShop(character)) return 'far';
+    if (character.skills[skill] < ORDER_FROM) return 'unready';
+    if (ordersReady(character.orders, this.time) === 0) return 'noOrder';
+    if (!this.hasRoom(character, { kind: 'order' }, 1, 0)) return 'full';
+    character.orders = afterOrder(character.orders, this.time);
+    this.changed.add(character);
+    this.send(character, { type: 'orders', age: this.time - character.orders });
+    this.give(character, 'order', 1, { wants: drawOrder(character.skills, skill, this.random) });
+    return null;
+  }
+
+  /** Takes what counts for an order out of the backpack. The last of it brings the gold in the same moment, and the order is gone. */
+  private handIn(character: Character, { id, better }: Command & { type: 'handIn' }): Refusal | null {
+    if (!this.atShop(character)) return 'far';
+    const order = this.items.get(id);
+    if (!order?.wants || order.place.in !== 'pack' || order.place.owner !== character.id) return 'gone';
+    if (this.isLocked(character, order)) return 'locked';
+    const { wants } = order;
+    const things = this.stacksOf(character, wants.kind).filter((item) => fits(wants, item) === (better ? 'better' : 'exact')).slice(0, wants.amount - wants.filled);
+    if (things.length === 0) return 'unasked';
+    for (const thing of things) this.items.take(thing, 1, this.time);
+    const filled = wants.filled + things.length;
+    const news = { type: 'handedIn', kind: wants.kind, amount: things.length, left: wants.amount - filled } as const;
+    if (filled < wants.amount) {
+      this.items.setFilled(order, filled);
+      this.sendLoad(character);
+      this.send(character, news);
+      return null;
+    }
+    // At least two things leave the backpack, so there is room for the gold and the tool.
+    this.items.take(order, 1, this.time);
+    const gold = wants.pays;
+    this.give(character, 'gold', gold, {}, { who: character.id, reason: 'order' });
+    const tool = isHard(wants) ? recipeOf(wants.kind as Craftable).tool : undefined;
+    if (tool) {
+      const durability = STURDY * kindOf({ kind: tool }).durability!;
+      this.items.setDurability(this.give(character, tool, 1), durability, durability);
+    }
+    this.send(character, { ...news, gold, ...(tool && { tool }) });
+    return null;
+  }
+
   /** The lesson is paid and learned together, or this returns why neither happens. */
   private study(character: Character, { skill, to }: Command & { type: 'learn' }): Refusal | null {
     if (!this.atShop(character)) return 'far';
@@ -3979,6 +4027,7 @@ export class Simulation {
     if (character.moveAt > this.now) this.tellReady(character);
     const crime = crimeOf(character, this.now);
     if (crime) this.send(character, { type: 'crime', id: character.id, crime });
+    this.send(character, { type: 'orders', age: this.time - character.orders });
     if (character.murders > 0) this.send(character, { type: 'murders', count: character.murders });
     this.tellSuspects(character);
     if (this.items.remainsOf(character.id)) this.tellRemains(character);
@@ -4370,6 +4419,6 @@ function describe(character: Character): CharacterView {
 }
 
 function record(character: Character): CharacterRecord {
-  const { looks, tint, template, skills, attributes, locks, health, mana, account, murders, fades } = character;
-  return { ...describe(character), looks, tint, account, template, health, mana, murders, fades: Math.ceil(fades), skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
+  const { looks, tint, template, skills, attributes, locks, health, mana, account, murders, fades, orders } = character;
+  return { ...describe(character), looks, tint, account, template, health, mana, murders, fades: Math.ceil(fades), orders, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } };
 }

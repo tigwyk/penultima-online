@@ -10,6 +10,7 @@ import { propertyLines } from '../shared/properties.ts';
 import { rankOf } from '../shared/materials.ts';
 import { DRINK_MS } from '../shared/potions.ts';
 import { MONSTERS, kindOfMonster, strideOf, type MonsterKind } from '../shared/monsters.ts';
+import { ORDER_FROM } from '../shared/orders.ts';
 import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
 import { MOVES, MOVE_MANA, MOVE_SKILL } from '../shared/moves.ts';
@@ -263,6 +264,9 @@ const REFUSALS: Record<Refusal, string> = {
   crateFull: 'It holds no more, counting what is inside bags.',
   apart: 'Both of you must stand at the house to hand it over.',
   oneHouse: 'You already have a house, so you cannot take another one.',
+  noOrder: 'The shopkeeper has no order for you yet.',
+  unready: `The shopkeeper only gives you orders for a craft that you know at ${ORDER_FROM / 10} or better.`,
+  unasked: 'You have nothing in your backpack that this order asks for. It must be new and without magic.',
   rented: 'Someone rents a spot in your house. Give notice first, and wait until it has passed.',
   private: 'Only a house that is open to everyone can offer spots.',
   indoors: 'Go inside first, and stand where your vendor should be.',
@@ -915,6 +919,15 @@ export class WorldScene extends Phaser.Scene {
         const { type, amount, gold } = message;
         const goods = amount === 1 ? `the ${nameOf(message)}` : itemLabel(message);
         this.chat.notice(`You ${type === 'bought' ? 'buy' : 'sell'} ${goods} for ${itemLabel({ kind: 'gold', amount: gold })}.`);
+        break;
+      }
+      case 'orders':
+        this.inventory.countOrders(message.age);
+        break;
+      case 'handedIn': {
+        const { kind, amount, left, gold, tool } = message;
+        this.chat.notice(`You hand in ${amount === 1 ? `the ${nameOf({ kind })}` : itemLabel({ kind, amount })}. ${gold === undefined ? `${left} more to go.`
+          : `The order is complete, and you get ${itemLabel({ kind: 'gold', amount: gold })}${tool ? ` and a sturdy ${nameOf({ kind: tool })}, which lasts five times as long` : ''}.`}`);
         break;
       }
       case 'taught':

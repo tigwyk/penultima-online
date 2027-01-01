@@ -40,6 +40,10 @@ _Avoid_: Plot, instance, base
 The paper, bought from the shopkeeper, that lets a character build one house of its size and is used up by it.
 _Avoid_: Licence, blueprint, permit
 
+**Order**:
+A paper on which the shopkeeper asks for a batch of one thing that crafters make, and which pays once all of it is handed in.
+_Avoid_: Quest, bulk order deed, contract, commission
+
 **Sign**:
 The board next to the door of a house that tells its name and builder, and where its owner changes it.
 _Avoid_: Plaque, label, menu

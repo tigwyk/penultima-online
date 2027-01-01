@@ -15,7 +15,9 @@ const FLAME_PICTURES = 8;
 const LIGHT = { colour: 0xff9a3c, alpha: 0.3 };
 /** Banks of mist around the player, faint enough to see everything through all of them. */
 const MIST = { banks: 7, alpha: 0.075, width: 620, height: 230, speed: 7 };
-const ABOVE_ALL = 1e6;
+/** In fog there are more banks, which are thicker and drift faster. */
+const FOG = { banks: 9, alpha: 0.5, speed: 16 };
+export const ABOVE_ALL = 1e6;
 
 export const isFire = (kind: string | undefined): kind is Fire => kind !== undefined && kind in FIRES;
 const isStill = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -57,25 +59,30 @@ export function addFire(scene: Phaser.Scene, fire: Fire, { x, y }: Point, scale:
   return [glow, flame];
 }
 
-/** Mist that drifts past, and comes in again on the other side of the screen. */
+/** Mist that drifts past, and comes in again on the other side of the screen. In fog it is thicker. */
 export class Mist {
   private readonly banks: Phaser.GameObjects.Image[];
   private readonly still = isStill();
+  private placed = false;
 
   constructor(scene: Phaser.Scene) {
-    this.banks = Array.from({ length: MIST.banks }, (_, i) => {
+    this.banks = Array.from({ length: MIST.banks + FOG.banks }, (_, i) => {
       const size = 0.7 + ((i * 5) % MIST.banks) / MIST.banks * 0.7;
-      return scene.add.image(0, 0, SPOT).setDisplaySize(MIST.width * size, MIST.height * size).setAlpha(MIST.alpha).setDepth(ABOVE_ALL)
-        .setPosition(i * 0.381966 * 4000, i * 0.618034 * 4000); // spread evenly by the golden ratio, whatever the size of the screen
+      return scene.add.image(0, 0, SPOT).setDisplaySize(MIST.width * size, MIST.height * size).setDepth(ABOVE_ALL);
     });
   }
 
-  /** Keeps every bank within reach of the view, whose size is in pixels of the map. `delta` is in milliseconds. */
-  update(delta: number, centre: Point, width: number, height: number): void {
+  /** Keeps every bank within reach of the view, whose size is in pixels of the map. `delta` is in milliseconds, and `fog` from 0 to 1. */
+  update(delta: number, fog: number, centre: Point, width: number, height: number): void {
     const [across, down] = [width + MIST.width * 1.5, height + MIST.height * 1.5];
     const wrap = (at: number, middle: number, size: number) => at - Math.round((at - middle) / size) * size;
-    for (const bank of this.banks) {
-      const drift = this.still ? 0 : (MIST.speed * delta) / 1000;
+    // These two numbers spread any count of banks evenly, both across and down.
+    if (!this.placed) this.banks.forEach((bank, i) => bank.setPosition(i * 0.7548777 * across, i * 0.5698403 * down));
+    this.placed = true;
+    const drift = this.still ? 0 : ((MIST.speed + (FOG.speed - MIST.speed) * fog) * delta) / 1000;
+    for (const [i, bank] of this.banks.entries()) {
+      const least = i < MIST.banks ? MIST.alpha : 0;
+      bank.setAlpha(least + (FOG.alpha - least) * fog);
       bank.setPosition(wrap(bank.x + drift, centre.x, across), wrap(bank.y, centre.y, down));
     }
   }

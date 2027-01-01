@@ -24,6 +24,10 @@ _Avoid_: Portal, gate
 A named part of the world with its own ground and creatures, such as Emberwood. It says nothing about law.
 _Avoid_: Zone, biome, area (which is any rectangle marked on the map)
 
+**Weather**:
+Rain, snow or fog in one region for a while, the same for everyone there. It is only to look at. **Mist** is always there, and is no weather.
+_Avoid_: Storm, climate
+
 **Tile**:
 The unit of position in the world; a character always stands on exactly one.
 _Avoid_: Cell, square, grid space

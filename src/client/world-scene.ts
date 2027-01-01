@@ -26,7 +26,7 @@ import { dateOf } from './house-windows.ts';
 import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, VENDOR_ITEMS, distanceToHouse, doorstepOf, isAtHouse, isOpenTo, landFor, mayUse, signOf, whyNotBuild, type HouseView, type Site, type Vendor } from '../shared/houses.ts';
 import { contains, sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
-import { Mist, addFire, createAtmosphere, loadFlames } from './atmosphere.ts';
+import { ABOVE_ALL, Mist, addFire, createAtmosphere, loadFlames } from './atmosphere.ts';
 import { Bursts } from './bursts.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
@@ -43,6 +43,7 @@ import { placeAt, type MusicControls } from './music.ts';
 import { createWrecks, loadWrecks } from './wrecks.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
 import { Follower, Walker, type Step } from './walker.ts';
+import { Sky, Witness } from './weather.ts';
 
 /** Measured in the pictures, whose frames are `frame` wide and high. */
 interface Figure {
@@ -458,6 +459,8 @@ export class WorldScene extends Phaser.Scene {
   private bursts!: Bursts;
   private magic!: Magic;
   private mist!: Mist;
+  private sky!: Sky;
+  private readonly witness = new Witness();
   /** What lies on the ground in view. */
   private readonly items = new Map<number, GroundItem>();
   private readonly looks: Looks;
@@ -1046,6 +1049,7 @@ export class WorldScene extends Phaser.Scene {
     this.mapView = new MapView(this, this.map);
     this.magic = new Magic(this);
     this.mist = new Mist(this);
+    this.sky = new Sky(this, ABOVE_ALL);
     this.bursts = new Bursts(this, this.map);
     this.createAnimations();
     this.avatar = this.addFigure('player', this.looks, this.worn);
@@ -1114,7 +1118,10 @@ export class WorldScene extends Phaser.Scene {
     }
 
     this.mapView.update(this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM, this.walker.tile);
-    this.mist.update(delta, this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM);
+    const { strengths, news } = this.witness.look(region, Date.now());
+    if (news) this.chat.notice(news);
+    this.sky.update(delta, strengths, this.map.buildingAt(this.walker.tile) !== null, this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM);
+    this.mist.update(delta, this.sky.fog, this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM);
     const target = this.target !== null && this.others.get(this.target)?.sprite;
     // Corpses it may open: its own, those of what it killed, and all in the Lawless Lands.
     const corpses = [...this.items.values()].filter(({ item }) => item.corpse && (lawless || item.corpse.owner === this.id)).map(({ image }) => image);

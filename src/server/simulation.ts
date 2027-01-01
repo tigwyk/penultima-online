@@ -1751,7 +1751,10 @@ export class Simulation {
     this.buryTreasures();
     this.watchAltar();
     this.monsters.tick();
-    for (const monster of this.monsters.present.values()) this.fight(monster);
+    for (const monster of this.monsters.present.values()) {
+      this.breathe(monster);
+      this.fight(monster);
+    }
     this.sicken();
     this.tear();
     this.guilds.tick((id) => this.isPlaying(id));
@@ -2207,6 +2210,35 @@ export class Simulation {
       this.tellWitnesses([tear.who], { type: 'torn', id: tear.who.id, damage });
       this.harm(tear.who, tear.by, damage, false);
     }
+  }
+
+  /** Lets a monster that can draw breath, and a moment later burn whom it looked at, unless that one found cover or ran far enough. */
+  private breathe(monster: Monster): void {
+    const { breath } = kindOfMonster(monster.kind);
+    if (!breath || !this.isDue(monster.breathAt)) return;
+    const isThere = (who: Character) => !monster.goingHome && who.health > 0 && !who.hidden && monster.known.has(who);
+    const reaches = (who: Character) => isThere(who) && this.isInRange(monster, who, breath.range);
+    const { burns } = monster;
+    if (!burns) {
+      // Whoever hurts it from a distance cannot do so in peace.
+      const target = [...monster.damage].filter(([who]) => distance(who.tile, monster.tile) > 1 && reaches(who)).sort((a, b) => b[1] - a[1])[0]?.[0] ?? monster.target;
+      if (!target || !reaches(target)) return;
+      monster.burns = target;
+      monster.breathAt = this.now + breath.drawMs;
+      monster.busyUntil = Math.max(monster.busyUntil, monster.breathAt);
+      monster.swingAt = Math.max(monster.swingAt, monster.breathAt);
+      monster.direction = directionToward(tileToScreen({ x: target.tile.x - monster.tile.x, y: target.tile.y - monster.tile.y })) ?? monster.direction;
+      this.tellWitnesses([monster, target], { type: 'breath', id: monster.id, direction: monster.direction, target: target.id });
+      return;
+    }
+    monster.burns = null;
+    monster.breathAt += breath.everyMs - breath.drawMs;
+    monster.since = this.now; // or it would give up on those who only shoot at it
+    if (!isThere(burns)) return;
+    const damage = reaches(burns) ? Math.min(burns.health, damageOf(breath, this.stanceOf(monster), this.stanceOf(burns).armour, this.random())) : 0;
+    burns.foughtAt = this.now;
+    this.tellWitnesses([monster, burns], { type: 'swing', id: monster.id, direction: monster.direction, target: burns.id, damage, shot: true, blocked: false });
+    if (damage > 0) this.hurt(burns, damage);
   }
 
   /** Strikes or shoots at the target as soon as that is possible. The same rules hold for monsters. */

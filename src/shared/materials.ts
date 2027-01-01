@@ -30,6 +30,7 @@ export const MATERIALS = {
   ash: { name: 'ash', skill: 70, raw: ['log'], found: { in: 'tree', share: 0.1 }, speed: 0.05 },
   yew: { name: 'yew', skill: 85, raw: ['log'], found: { in: 'tree', share: 0.05 }, damage: 0.1 },
   thick: { name: 'thick', skill: 60, raw: ['hide'], protection: 0.1 },
+  scaled: { name: 'scaled', skill: 90, raw: ['hide'], durability: 0.5, protection: 0.15 },
 } as const satisfies Record<string, KindOfMaterial>;
 export type Material = keyof typeof MATERIALS;
 

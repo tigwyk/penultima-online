@@ -133,6 +133,25 @@ test('starmetal is the best against everything but the undead, and never by far'
   console.table(report);
 });
 
+test('scaled leather is at least as good as thick, and behind plain plate', () => {
+  const report: Record<string, Record<string, string>> = {};
+  for (const [monster, count] of [['knight', 2], ['bear', 2]] as const) {
+    const share = (name: string, worn: Made[]) => {
+      const won = wins('sword', monster, count, 'High', 0, { weapon: made('steelstone', 'sword')[0]!, shield: made('steelstone', 'shield')[0]!, worn });
+      (report[name] ??= {})[`${count} ${monster}`] = `${Math.round(won * 100)}%`;
+      return won;
+    };
+    const parts = ['tunic', 'leggings', 'sleeves', 'gloves'];
+    // With a gorget of plain leather in it, thick is no Bearskin, whose bonus is worth more than the material.
+    const studded = (material: Material) => made(material, 'leathercap', 'leathergorget', ...parts.map((part) => `studded${part}` as ItemKind));
+    const [scaled, thick] = [share('Studded, scaled', studded('scaled')), share('Studded, thick', studded('thick'))];
+    const plain = share('Plain plate', ['helm', 'gorget', ...parts].map((part) => ({ kind: `plate${part}` as ItemKind })));
+    expect(scaled, monster).toBeGreaterThan(thick - 0.03); // what chance alone can do
+    expect(scaled, monster).toBeLessThan(plain);
+  }
+  console.table(report);
+});
+
 test('no magic weapon beats the best that a smith makes, except slayers of animals against those', () => {
   const pairs: Properties[] = [{ damage: 5, speed: 5 }, { damage: 5, accuracy: 5 }, { accuracy: 5, speed: 5 }, { undead: 1, damage: 5 }, { undead: 1, speed: 5 }, { animals: 1, damage: 5 }];
   const report: Record<string, Record<string, string>> = {};

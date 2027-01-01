@@ -9,7 +9,7 @@ import { CRIME_MS, MURDERS, isLawless, type Crime } from '../shared/lawless.ts';
 import { propertyLines } from '../shared/properties.ts';
 import { rankOf } from '../shared/materials.ts';
 import { DRINK_MS } from '../shared/potions.ts';
-import { kindOfMonster, strideOf, type MonsterKind } from '../shared/monsters.ts';
+import { MONSTERS, kindOfMonster, strideOf, type MonsterKind } from '../shared/monsters.ts';
 import type { ClientMessage, HealingEnd, Herd, Hindrance, Refusal, ServerMessage, TradeEnd } from '../shared/protocol.ts';
 import { SHOP_REACH } from '../shared/shop.ts';
 import { MOVES, MOVE_MANA, MOVE_SKILL } from '../shared/moves.ts';
@@ -66,6 +66,7 @@ const ANIMALS: Partial<Record<Look, Figure>> = {
   dog: { frame: 64, feet: { x: 32, y: 41 }, up: 16, side: 14 },
   wolf: { frame: 64, feet: { x: 32, y: 41 }, up: 20, side: 18 },
   bear: { frame: 96, feet: { x: 48, y: 65 }, up: 32, side: 26 },
+  drake: { frame: 176, feet: { x: 88, y: 122 }, up: 66, side: 40 },
 };
 /** In the pictures of the skeleton alchemist. */
 const LICH: Figure = { ...PERSON, up: 64, side: 19, scale: 1.35, tint: 0x66ccff };
@@ -88,6 +89,7 @@ const SHEETS = {
   dog: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
   wolf: { idle: 'Idle', walk: 'Run', strike: 'Attack1', die: 'Die' },
   bear: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
+  drake: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', shoot: 'Breath', die: 'Die' },
   shopkeeper: { idle: 'Idle' },
   healer: { idle: 'Idle' },
   banker: { idle: 'Idle' },
@@ -99,6 +101,10 @@ type Action = Sheet | 'work';
 const FRAME_RATES: Record<Action, number> = { idle: 8, walk: 19, run: 25, work: 9, strike: 14, shoot: 16, die: 15, lie: 1 };
 /** An animal strikes with its whole body, in more frames. */
 const LUNGE = { rate: 24, frames: [2, 14] } as const;
+/** The drake breathes for as long as the server says it draws breath, up to the frame in which `scripts/draw-drake.ts` lets the fire out. */
+const BREATH_RATE = 11_000 / MONSTERS.drake.breath.drawMs;
+/** How far above its feet its mouth is, compared with those who throw fire by hand. */
+const MOUTH = 30;
 const TIP_MS = 350;
 /** The frames that follow in these sheets have a slash or ring drawn in. */
 const FRAMES: Partial<Record<Action, [first: number, last: number]>> = { work: [0, 6], strike: [0, 6], shoot: [1, 8] };
@@ -117,6 +123,8 @@ const ARROW_CUT = { x: 256, y: 3, width: 60, height: 14 };
 const FAR = WEAPONS.bow!.range;
 /** The first blow after this long is told in words, also for those who do not see the numbers. */
 const CALM_MS = 10_000;
+/** The breath of the drake is told in words no more often than this. */
+const WARN_MS = 60_000;
 /** The flames at the altar while it rests. */
 const RESTING = 0x6aa8ff;
 /** The server may still send whoever steps over the border back. */
@@ -435,6 +443,7 @@ export class WorldScene extends Phaser.Scene {
   private foeHealth: Health | null = null;
   private badlyHurt = false;
   private lastHurtAt = -Infinity;
+  private warnedAt = -Infinity;
   private bars!: HealthBars;
   private ghostPanel!: GhostPanel;
   private tracks!: Tracks;
@@ -737,6 +746,9 @@ export class WorldScene extends Phaser.Scene {
       case 'swing':
         this.showSwing(message);
         break;
+      case 'breath':
+        this.showBreath(message);
+        break;
       case 'torn': {
         const at = this.figure(message.id);
         if (at) this.bars.float(String(message.damage), 'hurt', { x: at.x, y: at.y - figureOf(this.others.get(message.id)?.look ?? 'player').up }, 0);
@@ -1013,7 +1025,8 @@ export class WorldScene extends Phaser.Scene {
     for (const [look, sheets] of Object.entries(SHEETS)) {
       if (look === 'player') continue;
       for (const [sheet, file] of Object.entries(sheets)) {
-        this.load.spritesheet(`${look}-${sheet}`, `placeholder/${look === 'lich' ? 'alchemist' : look === 'king' ? 'knight' : look}/${file}.png`, {
+        const folder = look === 'drake' ? look : `placeholder/${look === 'lich' ? 'alchemist' : look === 'king' ? 'knight' : look}`;
+        this.load.spritesheet(`${look}-${sheet}`, `${folder}/${file}.png`, {
           frameWidth: figureOf(look as Look).frame, frameHeight: figureOf(look as Look).frame,
         });
       }
@@ -1424,7 +1437,9 @@ export class WorldScene extends Phaser.Scene {
 
   private showSwing({ id, direction, target, damage, shot, blocked, move }: Extract<ServerMessage, { type: 'swing' }>): void {
     const now = performance.now();
-    this.swings.set(id, { action: shot && (this.others.get(id)?.look ?? 'player') === 'player' ? 'shoot' : 'strike', direction });
+    const look = this.others.get(id)?.look ?? 'player';
+    // The drake began to breathe before.
+    if (!shot || look !== 'drake') this.swings.set(id, { action: shot && look === 'player' ? 'shoot' : 'strike', direction });
     if (target === this.id && id > 0 && this.others.has(id) && !this.others.get(id)!.monster) this.attackedBy(id);
     else if (target === this.id && damage > 0) {
       const foe = this.others.get(id);
@@ -1437,7 +1452,8 @@ export class WorldScene extends Phaser.Scene {
     const { up } = figureOf(this.others.get(target)?.look ?? 'player');
     let wait = shot ? ARROW_MS : 150;
     if (shot && from && foe) {
-      wait = this.magic.show('fireball', from, to, up);
+      this.magic.end(id);
+      wait = this.magic.show('fireball', { x: from.x, y: from.y - (look === 'drake' ? MOUTH : 0), depth: from.depth }, to, up);
       this.arrivals.set(target, now + wait);
     } else if (shot && from) {
       const chest = HEAD_HEIGHT / 2;
@@ -1451,6 +1467,17 @@ export class WorldScene extends Phaser.Scene {
     if (!move) return;
     this.magic.showMove(move, target, to, up, wait);
     this.bars.float(MOVES[move].name, 'move', { x: to.x, y: to.y - up - 14 }, wait);
+  }
+
+  private showBreath({ id, direction, target }: Extract<ServerMessage, { type: 'breath' }>): void {
+    this.swings.set(id, { action: 'shoot', direction });
+    this.magic.begin(id, 'fireball');
+    // Its fire ends the glow, but does not come if whom it looked at is gone.
+    this.time.delayedCall(MONSTERS.drake.breath.drawMs + 500, () => this.magic.end(id));
+    const now = performance.now();
+    if (target !== this.id || now - this.warnedAt < WARN_MS) return;
+    this.warnedAt = now;
+    this.chat.notice(`${capital(this.nameOf(id) ?? 'the drake')} draws breath to burn you! Get behind a tree or a rock.`);
   }
 
   private showSpell({ id, spell, target, direction, result, amount }: Extract<ServerMessage, { type: 'spell' }>): void {
@@ -1799,7 +1826,8 @@ export class WorldScene extends Phaser.Scene {
       this.drawn.add(look);
       for (const action of look === 'player' ? [...sheets, 'work' as const] : sheets) {
         let [first, last] = FRAMES[action] ?? [0, FRAMES_PER_ROW - 1];
-        if (action === 'strike' && ANIMALS[look]) [first, last] = LUNGE.frames;
+        if (action === 'shoot' && ANIMALS[look]) [first, last] = [0, FRAMES_PER_ROW - 1];
+        else if (action === 'strike' && ANIMALS[look]) [first, last] = LUNGE.frames;
         else if (action === 'strike' && look !== 'player') last -= 1; // whose slash begins sooner
         const frames = Array.from({ length: last - first + 1 }, (_, i) => first + i);
         if ((action === 'strike' || action === 'shoot') && !ANIMALS[look]) {
@@ -1812,7 +1840,7 @@ export class WorldScene extends Phaser.Scene {
               const [key, frame] = this.frameOf(look, action === 'work' ? 'strike' : action, row * FRAMES_PER_ROW + each);
               return { key, frame };
             }),
-            frameRate: action === 'strike' && ANIMALS[look] ? LUNGE.rate : FRAME_RATES[action],
+            frameRate: action === 'strike' && ANIMALS[look] ? LUNGE.rate : action === 'shoot' && ANIMALS[look] ? BREATH_RATE : FRAME_RATES[action],
             repeatDelay: action === 'work' ? WORK_PAUSE_MS : 0,
             repeat: ['strike', 'shoot', 'die'].includes(action) ? 0 : -1,
           });

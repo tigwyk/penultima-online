@@ -1,5 +1,7 @@
 import { WALK_MS } from './world.ts';
 
+interface Breath { least: number; most: number; range: number; everyMs: number; drawMs: number }
+
 interface KindOfMonster {
   /** As it reads in a sentence. */
   name: string;
@@ -28,6 +30,8 @@ interface KindOfMonster {
   steadfast?: boolean;
   /** How many tiles away it strikes, with fire. Without it, only from the next one. */
   range?: number;
+  /** It breathes fire at one person this often, whom everyone can see it draw breath at for `drawMs` first. */
+  breath?: Breath;
   /** From its death until another takes its place, when that is longer than for the others. */
   refillMs?: number;
   /** For one step while it hunts or flees. */
@@ -77,6 +81,10 @@ export const MONSTERS = {
   bear: {
     name: 'a bear', health: 110, skill: 600, tactics: 500, strength: 90, dexterity: 35, least: 6, most: 12, armour: 0, undead: false,
     nature: 'hunts', strideMs: 500,
+  },
+  drake: {
+    name: 'the drake', health: 250, skill: 850, tactics: 700, strength: 90, dexterity: 40, least: 11, most: 17, armour: 0.25, undead: false,
+    nature: 'hunts', steadfast: true, breath: { least: 24, most: 32, range: 8, everyMs: 10_000, drawMs: 1_000 }, refillMs: 30 * 60_000, strideMs: 500,
   },
 } as const satisfies Record<string, KindOfMonster>;
 export type MonsterKind = keyof typeof MONSTERS;

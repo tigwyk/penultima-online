@@ -1,5 +1,5 @@
 /**
- * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only | altar, for those at the altar, which nothing else plays | golden, for duels with golden creatures, likewise]
+ * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only | altar, for those at the altar, which nothing else plays | golden, for duels with golden creatures, likewise | drake, for fights with it, likewise]
  * How grown characters fare in the crypt on the real map: how often one, two or three of them beat the lich, and
  * what a group of three brings home in an hour, or until all of them die, beside what a miner does.
  * Also what hunting treasure yields to those who have enough maps, and how many maps a hunter of knights finds. Played by simple bots without a network, so hours take seconds.
@@ -12,7 +12,7 @@ import { WEAPONS } from '../shared/combat.ts';
 import { canWorkOn } from '../shared/gathering.ts';
 import { kindOf, type ItemKind, type Slot } from '../shared/items.ts';
 import { isLawless } from '../shared/lawless.ts';
-import { GILDED, GOLDEN_CHANCE, type MonsterKind } from '../shared/monsters.ts';
+import { GILDED, GOLDEN_CHANCE, MONSTERS, type MonsterKind } from '../shared/monsters.ts';
 import { MOVE_MANA } from '../shared/moves.ts';
 import { kindOfSet } from '../shared/sets.ts';
 import { offerFor } from '../shared/shop.ts';
@@ -97,7 +97,7 @@ function gear(style: Style, owner: number): ItemRecord[] {
 }
 
 /** Plays until the time is over, or until `done` says so. */
-function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite = false, careful = false, moves = false, locksmith = false, treasure, done = () => false }: {
+function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite = false, careful = false, moves = false, dodges = false, locksmith = false, treasure, done = () => false }: {
   start: Point[]; areas?: readonly SpawnArea[]; ms: number;
   /** Where to look for more, one after the other. Without it they only fight what they see. */
   route?: Point[];
@@ -105,6 +105,8 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
   kite?: boolean;
   /** Whether they step back when badly hurt, drink potions and bandage each other, as people do. */
   careful?: boolean;
+  /** Whether they get behind something when the drake draws breath at them. */
+  dodges?: boolean;
   /** Whether those with weapons use special moves. */
   moves?: boolean;
   /** Whether the first of them has 80 Lockpicking and all the lockpicks it needs. */
@@ -128,7 +130,7 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
   });
   const own = new Set(w.known.keys());
   const foes = new Map<number, { kind: MonsterKind; x: number; y: number }>();
-  const me = styles.map(() => ({ epoch: 0, busy: false, casting: false, mana: 100, rested: 0, thirst: 0, leg: 0 }));
+  const me = styles.map(() => ({ epoch: 0, busy: false, casting: false, mana: 100, rested: 0, thirst: 0, leg: 0, burns: 0 }));
   const killed: Partial<Record<MonsterKind, number>> = {};
   const loot: Record<string, number> = {};
   let deaths = 0;
@@ -156,6 +158,11 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
       if (message.type === 'healed' || message.type === 'healingEnded') hero.busy = false;
       if (message.type === 'mana') hero.mana = message.mana;
       if (message.type === 'ready') hero.rested = w.now + message.rest;
+      if (message.type === 'breath' && message.target === to) {
+        hero.burns = w.now + MONSTERS.drake.breath.drawMs;
+        loot.breaths = (loot.breaths ?? 0) + 1;
+      }
+      if (message.type === 'swing' && message.shot && message.id < 0 && message.target === to && !message.damage) loot.avoided = (loot.avoided ?? 0) + 1;
       if (message.type === 'casting' && message.id === to) hero.casting = true;
       if ((message.type === 'spell' || message.type === 'castingEnded') && message.id === to) hero.casting = false;
       if (message.type === 'correct') hero.epoch = message.epoch;
@@ -197,6 +204,13 @@ function play(styles: Style[], { start, areas = map.spawnAreas, ms, route, kite 
         .sort((a, b) => distance(one, a[1]) - distance(one, b[1]))[0];
       const away = near ? distance(one, near[1]) : Infinity;
       const reach = style === 'mage' ? SPELL_RANGE : WEAPONS[style === 'archer' ? 'bow' : 'katana']!.range;
+      if (dodges && near && w.now < hero.burns) {
+        const cover = tilesIn({ x: one.x - 5, y: one.y - 5, width: 11, height: 11 })
+          .filter((tile) => map.isOpen(tile) && (!hasLine(sight, near[1], tile) || distance(near[1], tile) > MONSTERS.drake.breath.range))
+          .sort((a, b) => distance(one, a) - distance(one, b))[0];
+        if (cover && distance(one, cover) > 0) walk(cover);
+        if (cover) continue;
+      }
       const ghost = people.findIndex((other) => other.health === 0 && distance(one, other) <= 2);
       if (!hero.busy && ghost >= 0 && !near) { w.do(id, { type: 'bandage', id: ghost + 1 }); continue; }
       if (!hero.busy && one.health < most * (near ? 0.75 : 0.9)) w.do(id, { type: 'bandage', id });
@@ -376,6 +390,24 @@ const DUELISTS: Record<string, { styles: Style[]; kite?: boolean }> = {
   'One archer who keeps away': { styles: ['archer'], kite: true }, 'One mage who keeps away': { styles: ['mage'], kite: true },
 };
 const duels = Object.keys(DUELISTS).flatMap((who) => GILDED.flatMap((kind) => `${who} against a golden ${kind}`));
+/** Against the drake. */
+const HUNTERS: Record<string, { styles: Style[]; kite?: boolean; moves?: boolean; careful?: boolean; dodges?: boolean }> = {
+  'One warrior': { styles: ['warrior'] },
+  'One warrior, careful': { styles: ['warrior'], careful: true, dodges: true },
+  'One in the best plate, special moves, careful': { styles: ['champion'], moves: true, careful: true, dodges: true },
+  'One archer who keeps away': { styles: ['archer'], kite: true },
+  'One archer who keeps away and takes cover': { styles: ['archer'], kite: true, dodges: true },
+  'One archer who keeps away, careful': { styles: ['archer'], kite: true, moves: true, careful: true, dodges: true },
+  'One mage who keeps away': { styles: ['mage'], kite: true },
+  'One mage who keeps away and takes cover': { styles: ['mage'], kite: true, dodges: true },
+  'Two warriors': { styles: ['warrior', 'warrior'] },
+  'Two warriors, careful': { styles: ['warrior', 'warrior'], careful: true, dodges: true },
+  'Warrior and archer': { styles: ['warrior', 'archer'] },
+  'Three warriors': { styles: ['warrior', 'warrior', 'warrior'] },
+  'Warrior, archer and mage': { styles: ['warrior', 'archer', 'mage'] },
+  'Warrior, archer and mage, careful': { styles: ['warrior', 'archer', 'mage'], careful: true, dodges: true },
+};
+const beasts = Object.keys(HUNTERS).map((who) => `${who} against the drake`);
 const DUELS = 40;
 const RISINGS = 6;
 const miners: Record<string, boolean> = { 'Miner with 80 Mining, digs everything': false, 'Miner with 80 Mining, seeks steelstone': true };
@@ -417,16 +449,18 @@ if (isMainThread) {
     })));
     process.exit();
   }
-  if (process.argv[2] === 'golden') {
-    const left = [...duels];
+  if (process.argv[2] === 'golden' || process.argv[2] === 'drake') {
+    const names = process.argv[2] === 'drake' ? beasts : duels;
+    const left = [...names];
     await Promise.all(Array.from({ length: Math.ceil(availableParallelism() / 2) }, async () => {
       for (let name = left.shift(); name; name = left.shift()) {
         const all = await run(name);
         const won = all.filter(({ killed, deaths }) => Object.keys(killed).length > 0 && !deaths);
-        report[name] = { 'won without a death %': Math.round(100 * won.length / all.length), 'nobody left %': Math.round(100 * all.filter(({ alive }) => !alive).length / all.length), seconds: Math.round(mean(won.map(({ ms }) => ms / 1_000))) };
+        report[name] = { 'won without a death %': Math.round(100 * won.length / all.length), 'nobody left %': Math.round(100 * all.filter(({ alive }) => !alive).length / all.length), seconds: Math.round(mean(won.map(({ ms }) => ms / 1_000))), ...(names === beasts && { 'drake killed %': Math.round(100 * all.filter(({ killed }) => killed.drake).length / all.length), 'breaths a fight': Number(mean(all.map(({ loot }) => loot.breaths ?? 0)).toFixed(1)), avoided: Number(mean(all.map(({ loot }) => loot.avoided ?? 0)).toFixed(1)) }) };
       }
     }));
-    console.table(Object.fromEntries(duels.map((name) => [name, report[name]])));
+    console.table(Object.fromEntries(names.map((name) => [name, report[name]])));
+    if (names === beasts) process.exit();
     const worth = (kind: MonsterKind, golden: boolean) => mean(Array.from({ length: 20_000 }, () => lootOf(kind, Math.random, golden)
       .reduce((sum, { left: _, ...one }) => sum + one.amount * (one.kind === 'gold' ? 1 : offerFor(one) ?? 0), 0)));
     console.table(Object.fromEntries(GILDED.map((kind) => {
@@ -491,13 +525,14 @@ if (isMainThread) {
   const rising = altar[workerData];
   const middle = middleOf(map.altar!);
   const edge = tilesIn(map.altar!).filter((tile) => map.isOpen(tile)).sort((a, b) => a.x - b.x || distance(a, middle) - distance(b, middle));
-  const [, who, kind] = /^(.+) against a golden (\w+)$/.exec(workerData) ?? [];
+  const [, who, kind] = /^(.+) against (?:a golden|the) (\w+)$/.exec(workerData) ?? [];
   const home = map.spawnAreas.find((area) => area.monster === kind && isLawless(map, area));
   if (home) gildMore(1);
+  const duelist = DUELISTS[who!] && kind !== 'drake' ? DUELISTS[who!]! : HUNTERS[who!]!;
   const steps = home && stepsFrom(center(home));
   const paths = home ? tilesIn(home).filter((tile) => steps![keyOf(tile)]! >= 0).sort((a, b) => steps![keyOf(a)]! - steps![keyOf(b)]!) : [];
-  parentPort!.postMessage(home ? Array.from({ length: DUELS }, () => play(DUELISTS[who!]!.styles, {
-    start: paths, areas: [{ ...home, limit: 1 }], ms: HOUR / 15, kite: DUELISTS[who!]!.kite, route: Array.from({ length: 12 }, () => paths[Math.floor(Math.random() * paths.length)]!),
+  parentPort!.postMessage(home ? Array.from({ length: DUELS }, () => play(duelist.styles, {
+    ...duelist, start: paths, areas: [{ ...home, limit: 1 }], ms: HOUR / 15, route: Array.from({ length: 12 }, () => paths[Math.floor(Math.random() * paths.length)]!),
     done: ({ killed, alive }) => Boolean(killed[home.monster]) || alive === 0,
   })) : rising ? Array.from({ length: RISINGS }, () => play(rising.styles, {
     start: edge, areas: [], ms: HOUR, kite: rising.kite, moves: rising.moves, careful: rising.careful, done: ({ killed, alive }) => Boolean(killed.king) || alive === 0, route: [{ x: middle.x - 3, y: middle.y }, { x: middle.x + 3, y: middle.y }],

@@ -59,7 +59,7 @@ export type Tally = Record<
   | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned'
   | 'locksPicked' | 'lockpicksBroken'
   | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
-  | 'struckInSet' | 'magicWorn' | 'goldenStruck'
+  | 'struckInSet' | 'magicWorn' | 'goldenStruck' | 'drakeStruck' | 'breathsDrawn'
   | 'hid' | 'foundHidden' | 'trailsFollowed'
   | 'wavesBeaten' | 'championsRisen' | 'championsFallen' | 'spoilsShared'
   | 'peopleStruck' | 'peopleKilled' | 'crimes' | 'reported' | 'robbed' | 'starmetalDug' | 'broughtBackByHermit', number
@@ -73,7 +73,7 @@ export function newTally(): Tally {
     brewed: 0, drunk: 0, coated: 0, poisoned: 0, cured: 0, foesPoisoned: 0,
     locksPicked: 0, lockpicksBroken: 0,
     mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
-    struckInSet: 0, magicWorn: 0, goldenStruck: 0,
+    struckInSet: 0, magicWorn: 0, goldenStruck: 0, drakeStruck: 0, breathsDrawn: 0,
     hid: 0, foundHidden: 0, trailsFollowed: 0,
     wavesBeaten: 0, championsRisen: 0, championsFallen: 0, spoilsShared: 0,
     peopleStruck: 0, peopleKilled: 0, crimes: 0, reported: 0, robbed: 0, starmetalDug: 0, broughtBackByHermit: 0,
@@ -103,7 +103,7 @@ export interface Work {
   seeker?: 'digs' | 'opens';
   /** It lives in the Lawless Lands, never leaves, and attacks and robs whoever comes close to its home. */
   robber?: boolean;
-  /** It fights at the altar and never leaves it. */
+  /** It fights at the altar or the drake and never leaves. */
   slayer?: boolean;
   /** It works on rocks only. In between it hides, and looks for others who do. */
   miner?: boolean;
@@ -451,6 +451,7 @@ export class Life {
           if (wornSet(this.worn)) tally.struckInSet++;
           if (message.move) tally.moves[message.move]!++;
           if (this.foes.get(message.target)?.golden) tally.goldenStruck++;
+          if (this.foes.get(message.target)?.monster === 'drake') tally.drakeStruck++;
         }
         if (message.id === this.id && message.target > 0) tally.peopleStruck++;
         if (message.target !== this.id) break;
@@ -504,6 +505,9 @@ export class Life {
         this.urgent = true;
         this.wait = this.still = message.name ? 11_000 : 0;
         if (message.name) this.send({ type: 'answer', yes: true });
+        break;
+      case 'breath':
+        if (message.target === this.id) tally.breathsDrawn++;
         break;
       case 'altar': {
         const wave = message.state?.wave ?? 0;

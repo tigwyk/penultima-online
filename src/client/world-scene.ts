@@ -28,7 +28,7 @@ import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, VENDOR_ITEMS, distanceToHous
 import { contains, sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
 import { ABOVE_ALL, Mist, addFire, createAtmosphere, loadFlames } from './atmosphere.ts';
-import { Bursts } from './bursts.ts';
+import { Bursts, type Struck } from './bursts.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
 import { BODY, FRAMES_PER_ROW, PEOPLE, PIECES, PersonSprite, cssOf, cutPieces, drawPerson, type Places } from './figures.ts';
@@ -41,6 +41,7 @@ import { ItemWindow } from './item-window.ts';
 import { Magic, loadSpells } from './magic.ts';
 import { ART_SCALE, MapView } from './map-view.ts';
 import { placeAt, type MusicControls } from './music.ts';
+import { blowOf, speakerOf, strokeOf, type Sound, type SoundControls } from './sounds.ts';
 import { createWrecks, loadWrecks } from './wrecks.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
 import { Follower, Walker, type Step } from './walker.ts';
@@ -118,6 +119,7 @@ const WORK_PAUSE_MS = 220;
 /** The frame of working, counted from 1, in which the tool lands. */
 const HIT_FRAME = 6;
 const ARROW_MS = 180;
+const STROKES: Record<Struck, Sound> = { rock: 'mine', tree: 'chop', anvil: 'anvil', workbench: 'workbench', forge: 'forge' };
 /** How far from its corpse a figure may still be drawn when it dies, in pixels of the world. */
 const FALL_RANGE = 140;
 /** The part of the arrow's picture with the arrow, its point to the right, and the streak behind it. */
@@ -413,6 +415,7 @@ export class WorldScene extends Phaser.Scene {
   private region: string | null = null;
   private readonly chat: Chat;
   private readonly music: MusicControls;
+  private readonly sounds: SoundControls;
   private readonly id: number;
   private readonly name: string;
   private readonly walker: Walker;
@@ -488,7 +491,7 @@ export class WorldScene extends Phaser.Scene {
   private keys!: Record<'W' | 'A' | 'S' | 'D' | 'SHIFT', Phaser.Input.Keyboard.Key>;
   private readonly drawn = new Set<Look>();
 
-  constructor(connection: Connection, map: WorldMap, chat: Chat, welcome: Welcome, music: MusicControls) {
+  constructor(connection: Connection, map: WorldMap, chat: Chat, welcome: Welcome, music: MusicControls, sounds: SoundControls) {
     super('world');
     const { id, name, looks, worn, x, y, direction } = welcome;
     this.connection = connection;
@@ -498,6 +501,7 @@ export class WorldScene extends Phaser.Scene {
     const way = landFor(this.map, opens, (tile) => this.furnitureAt(tile)?.fixed !== undefined);
     this.chat = chat;
     this.music = music;
+    this.sounds = sounds;
     this.id = id;
     this.name = name;
     this.looks = looks;
@@ -631,15 +635,18 @@ export class WorldScene extends Phaser.Scene {
         this.mapView.setBroken(message, true, true);
         const by = message.by === this.id ? this.walker : this.others.get(message.by ?? 0)?.mover;
         if (!by) break;
+        this.hearAt(message, 'smash', 150, message.by === this.id);
         const [from, to] = [tileToScreen(by.tile), tileToScreen(message)];
         const direction = directionToward({ x: to.x - from.x, y: to.y - from.y });
         if (direction !== null) this.swings.set(message.by!, { action: 'strike', direction });
         break;
       }
       case 'chest':
+        this.hear('chest');
         this.chat.notice(`In the chest: ${message.contents.map(itemLabel).join(' and ')}.${message.to ? ` It is for ${message.to}, who dug it up.` : ''}`);
         break;
       case 'found':
+        this.hear('found');
         this.chat.notice(`${capital(kindOfMonster(message.on, message.golden).name)} carried a ${itemLabel({ ...message, amount: 1 })}: ${propertyLines(message.properties).join(', ')}.`);
         break;
       case 'crime': {
@@ -707,6 +714,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'spoils': {
         const { id, name, gold, starmetal, finds } = message;
+        if (id === this.id && gold) this.hear('gold');
         const got = [
           ...(gold ? [countLabel({ kind: 'gold', amount: gold })] : []), ...(starmetal ? [countLabel({ kind: 'ingot', material: 'starmetal', amount: starmetal })] : []),
           ...finds.map((find) => `${itemLabel({ ...find, amount: 1 })}${find.properties ? ` (${propertyLines(find.properties).join(', ')})` : ''}`),
@@ -807,6 +815,7 @@ export class WorldScene extends Phaser.Scene {
       case 'healing': {
         const { id, patient } = message;
         if (id === this.id) this.inventory.firstSteps.did('bandage');
+        if (id === this.id) this.hear('bandage');
         const name = this.nameOf(id);
         if (name) this.chat.speech(id, name, id === patient ? '*applies a bandage*' : `*bandages ${this.nameOf(patient) ?? 'someone'}*`);
         break;
@@ -826,6 +835,7 @@ export class WorldScene extends Phaser.Scene {
         this.setPoisoned(id, poisoned);
         if (at && poisoned) this.bars.float('poisoned', 'poison', { x: at.x, y: at.y - figureOf(this.others.get(id)?.look ?? 'player').up }, 0);
         if (id !== this.id) break;
+        if (poisoned) this.hear('poisoned');
         this.chat.notice(poisoned ? 'You are poisoned. Until that ends, all healing gives back only half. Press G to drink a potion of cure.' : 'The poison is gone.');
         break;
       }
@@ -835,7 +845,9 @@ export class WorldScene extends Phaser.Scene {
         const name = this.nameOf(id);
         if (name) this.chat.speech(id, name, `*drinks a ${ITEM_KINDS[kind].one}*`);
         if (at && amount > 0) this.bars.float(`+${amount}`, kind === 'manapotion' ? 'cast' : 'heal', { x: at.x, y: at.y - HEAD_HEIGHT }, 0);
-        if (id === this.id) this.bars.showThirst(DRINK_MS);
+        if (id !== this.id) break;
+        this.hear('potion');
+        this.bars.showThirst(DRINK_MS);
         break;
       }
       case 'coated':
@@ -852,6 +864,7 @@ export class WorldScene extends Phaser.Scene {
         const { id, spell } = message;
         const at = this.figure(id);
         this.magic.begin(id, spell);
+        this.hearOf(id, 'casting');
         if (at) this.bars.float(SPELLS[spell].name, 'cast', { x: at.x, y: at.y - HEAD_HEIGHT }, 0);
         break;
       }
@@ -868,6 +881,8 @@ export class WorldScene extends Phaser.Scene {
       case 'made': {
         const { kind, material, result } = message;
         const makes = isCraftable(kind) ? makesOf(kind) : 1;
+        if (result === 'failed') this.hear('fails');
+        else if (kind !== 'ingot') this.hear('made');
         const what = makes > 1 ? itemLabel({ kind, amount: makes }) : `the ${nameOf(message)}`;
         if (result === 'failed') {
           this.chat.notice(kind === 'ingot' ? 'The smelting fails and ore is lost.'
@@ -881,28 +896,35 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'repaired': {
         const { one } = ITEM_KINDS[message.kind];
+        this.hear(message.success ? 'made' : 'fails');
         if (message.success) this.inventory.firstSteps.did(stepOf(message.kind));
         this.chat.notice(message.success ? `You repair the ${one}.` : `The repair fails and weakens the ${one}.`);
         break;
       }
       case 'recycled':
+        this.hear('made');
         this.chat.notice(`You recycle the ${nameOf(message)} and get ${countLabel(recycled(message)!)}.`);
         break;
       case 'picked':
+        if (message.success) this.hear('lock');
+        else if (message.left !== undefined) this.hear('breaks');
         if (message.success) {
           this.chat.notice('The lock clicks open, and you close it again.');
           this.inventory.firstSteps.did('pick');
         } else if (message.left !== undefined) this.chat.notice(`Your lockpick breaks. You have ${message.left || 'none'} left.`);
         break;
       case 'charted':
+        if (message.how === 'drawn') this.hear(message.success ? 'made' : 'fails');
         this.chat.notice(message.how === 'drawn' ? message.success ? 'You finish the map.' : 'You make a mess of it and throw it away.'
           : message.success ? 'Now you see where it leads.' : 'You cannot make it out yet.');
         if (message.how === 'drawn' && message.success) this.inventory.firstSteps.did('draw');
         break;
       case 'chart':
+        this.hear('map');
         this.inventory.showChart(message);
         break;
       case 'dug':
+        if (message.result === 'chest') this.hear('dug');
         this.chat.notice({
           chest: 'You dig up a chest, and its guardians come for you! What is in it is yours once someone picks the lock.',
           nothing: 'You find nothing here.',
@@ -911,12 +933,14 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'wear': {
         const { one } = ITEM_KINDS[message.kind];
+        if (message.broken) this.hear('breaks');
         this.chat.notice(message.broken ? `Your ${one} breaks and is gone.` : `Your ${one} is nearly worn out.`);
         break;
       }
       case 'bought':
       case 'sold': {
         const { type, amount, gold } = message;
+        this.hear('gold');
         const goods = amount === 1 ? `the ${nameOf(message)}` : itemLabel(message);
         this.chat.notice(`You ${type === 'bought' ? 'buy' : 'sell'} ${goods} for ${itemLabel({ kind: 'gold', amount: gold })}.`);
         break;
@@ -926,14 +950,17 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'handedIn': {
         const { kind, amount, left, gold, tool } = message;
+        if (gold !== undefined) this.hear('gold');
         this.chat.notice(`You hand in ${amount === 1 ? `the ${nameOf({ kind })}` : itemLabel({ kind, amount })}. ${gold === undefined ? `${left} more to go.`
           : `The order is complete, and you get ${itemLabel({ kind: 'gold', amount: gold })}${tool ? ` and a sturdy ${nameOf({ kind: tool })}, which lasts five times as long` : ''}.`}`);
         break;
       }
       case 'taught':
+        this.hear('gold');
         this.chat.notice(`You pay ${itemLabel({ kind: 'gold', amount: message.gold })} for a lesson in ${SKILLS[message.skill].name}.`);
         break;
       case 'paid':
+        this.hear('gold');
         this.chat.notice(`You pay ${itemLabel({ kind: 'gold', amount: message.gold })} for the upkeep of ${message.weeks === 1 ? 'a week' : `${message.weeks} weeks`}.`);
         break;
       case 'ledger':
@@ -947,6 +974,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'tradeEnded':
         if (message.reason === 'done' && this.inventory.isGettingHouse) this.chat.notice('The house is yours now. You can change its name at its sign.');
+        if (message.reason === 'done') this.hear('gold');
         this.inventory.endTrade();
         this.chat.notice(TRADE_ENDS[message.reason]);
         break;
@@ -971,6 +999,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'opened': {
         const corpse = this.items.get(message.id)?.item.corpse;
+        this.hear('bag');
         this.inventory.opened(message.id, message.items, corpse);
         if (corpse && corpse.of !== 'person') this.inventory.firstSteps.did('loot');
         break;
@@ -989,6 +1018,7 @@ export class WorldScene extends Phaser.Scene {
         if (what in SKILLS) {
           const skill = what as keyof typeof SKILLS;
           const isNew = skills[skill] < MOVE_SKILL && value >= MOVE_SKILL && Object.values(WEAPONS).some((weapon) => weapon.skill === skill);
+          if (Math.floor(value / 100) > Math.floor(skills[skill] / 100)) this.hear('tenth');
           skills[skill] = value;
           this.chat.notice(`Your ${SKILLS[skill].name} ${way} to ${(value / 10).toFixed(1)}.`);
           if (isNew) this.chat.notice(`You can now use the special moves of weapons of ${SKILLS[skill].name}. Press V or the button at your health, and your next hit is one. It takes ${MOVE_MANA} mana.`);
@@ -1086,7 +1116,9 @@ export class WorldScene extends Phaser.Scene {
     this.ghostPanel = new GhostPanel(windows, this.map.map);
     this.tracks = new Tracks(windows, (message) => this.connection.send(message), this.closing.signal);
     this.colour(this.id);
+    this.sounds.sounds.attach(speakerOf(this));
     this.events.once(Phaser.Scenes.Events.DESTROY, () => {
+      this.sounds.sounds.attach(null);
       this.closing.abort();
       this.bars.destroy();
       this.setGhost(false);
@@ -1277,7 +1309,7 @@ export class WorldScene extends Phaser.Scene {
         this.maybeHeavy ||= this.burden.weight + message.amount * kindOf(message).weight > this.burden.limit;
       }
       this.connection.send(message);
-    }, this.music);
+    }, this.music, this.sounds);
   }
 
   /** The server decides; this tells the player beforehand. */
@@ -1466,6 +1498,23 @@ export class WorldScene extends Phaser.Scene {
     this.colour(this.id);
   }
 
+  /** Something that concerns only the player. */
+  private hear(sound: Sound): void {
+    this.sounds.sounds.play(sound, { own: true }, performance.now());
+  }
+
+  /** Something at this tile. */
+  private hearAt(tile: Point, sound: Sound, wait = 0, own = false): void {
+    const side = tileToScreen(tile).x - tileToScreen(this.walker.tile).x;
+    this.sounds.sounds.play(sound, { away: distance(this.walker.tile, tile), side, wait, own }, performance.now());
+  }
+
+  /** Something at someone. Whoever is not in view is not heard. */
+  private hearOf(id: number, sound: Sound, wait = 0, own = false): void {
+    const tile = id === this.id ? this.walker.tile : this.others.get(id)?.mover.tile;
+    if (tile) this.hearAt(tile, sound, wait, own || id === this.id);
+  }
+
   private showSwing({ id, direction, target, damage, shot, blocked, move }: Extract<ServerMessage, { type: 'swing' }>): void {
     const now = performance.now();
     const look = this.others.get(id)?.look ?? 'player';
@@ -1493,6 +1542,8 @@ export class WorldScene extends Phaser.Scene {
       this.tweens.add({ targets: arrow, x: to.x, y: to.y - up / 2, duration: ARROW_MS, onComplete: () => arrow.destroy() });
       this.arrivals.set(target, now + ARROW_MS);
     }
+    const blow = blowOf((id === this.id ? this.worn : this.others.get(id)?.worn) ?? [], foe);
+    for (const [sound, at] of strokeOf({ damage, shot, blocked, move }, blow, wait, foe)) this.hearOf(sound === 'bow' ? id : target, sound, at, id === this.id);
     const kind = damage > 0 ? 'hurt' : blocked ? 'block' : 'miss';
     this.bars.float({ hurt: String(damage), block: 'blocked', miss: 'miss' }[kind], kind, { x: to.x, y: to.y - up }, wait);
     if (!move) return;
@@ -1503,6 +1554,7 @@ export class WorldScene extends Phaser.Scene {
   private showBreath({ id, direction, target }: Extract<ServerMessage, { type: 'breath' }>): void {
     this.swings.set(id, { action: 'shoot', direction });
     this.magic.begin(id, 'fireball');
+    this.hearOf(id, 'breath');
     // Its fire ends the glow, but does not come if whom it looked at is gone.
     this.time.delayedCall(MONSTERS.drake.breath.drawMs + 500, () => this.magic.end(id));
     const now = performance.now();
@@ -1527,12 +1579,14 @@ export class WorldScene extends Phaser.Scene {
     if (target === this.id && id !== this.id && !isForPeople(spell) && result !== 'fails') this.attackedBy(id);
     const [from, to] = [this.figure(id), this.figure(target)];
     if (result === 'fails') {
+      this.hearOf(id, 'fizzle');
       if (from) this.bars.float('fails', 'miss', { x: from.x, y: from.y - HEAD_HEIGHT }, 0);
       return;
     }
     if (!to) return;
     const { up } = figureOf(this.others.get(target)?.look ?? 'player');
     const wait = this.magic.show(spell, from, to, up);
+    this.hearOf(target, result === 'misses' ? 'miss' : spell, wait, id === this.id);
     this.arrivals.set(target, performance.now() + wait);
     if (poisons && result === 'works' && !this.poisoned.has(target)) return; // which the message about the poison says
     const [text, kind] = result === 'misses' ? ['miss', 'miss'] as const : poisons ? ['poisoned', 'poison'] as const : cures ? ['cured', 'heal'] as const : heals ? [`+${amount}`, 'heal'] as const : [String(amount), 'hurt'] as const;
@@ -1541,6 +1595,7 @@ export class WorldScene extends Phaser.Scene {
 
   /** Shows a figure falling dead. The one it was goes on as a ghost, or is gone. */
   private fall(id: number): void {
+    this.hearOf(id, id === this.id ? 'youdie' : 'falls', Math.max(0, (this.arrivals.get(id) ?? 0) - performance.now()));
     const other = this.others.get(id);
     const [from, mover, look] = [this.figure(id), other?.mover ?? this.walker, other?.look ?? 'player'];
     if (!from || !this.drawn.has(look)) return;
@@ -1780,7 +1835,10 @@ export class WorldScene extends Phaser.Scene {
     sprite.play(`${look}-${action}-${mover.direction}`, true);
     if (!work || action !== 'work') return;
     const hit = sprite.anims.currentFrame!.index >= HIT_FRAME;
-    if (hit && !work.hit) this.bursts.strike(mover.tile, work.direction, work.tool?.kind);
+    if (hit && !work.hit) {
+      const struck = this.bursts.strike(mover.tile, work.direction, work.tool?.kind);
+      if (struck) this.hearOf(id, STROKES[struck]);
+    }
     work.hit = hit;
   }
 

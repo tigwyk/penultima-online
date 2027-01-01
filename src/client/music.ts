@@ -179,22 +179,31 @@ export function startMusic(): MusicControls {
   return {
     go: (place) => music.go(place, now()),
     fill(content, signal) {
-      const [on, volume] = content.querySelectorAll('input') as unknown as [HTMLInputElement, HTMLInputElement];
-      const read = () => {
-        on.checked = music.on;
-        volume.value = String(Math.round(music.volume * 100));
-        volume.disabled = !music.on;
-      };
-      const write = () => set(on.checked, volume.valueAsNumber / 100);
-      on.addEventListener('change', write);
-      volume.addEventListener('input', write);
-      // After the mouse, the keys belong to the game again.
-      window.addEventListener('pointerup', () => { for (const input of [on, volume]) input.blur(); }, { signal });
+      const read = wireSwitch(content, music, set, signal);
       watchers.add(read);
       signal.addEventListener('abort', () => watchers.delete(read));
-      read();
     },
   };
+}
+
+/** Makes a switch and a volume in a window work. Returns what shows them anew. */
+export function wireSwitch(content: HTMLElement, state: { readonly on: boolean; readonly volume: number }, set: (on: boolean, volume: number) => void, signal: AbortSignal): () => void {
+  const [on, volume] = content.querySelectorAll('input') as unknown as [HTMLInputElement, HTMLInputElement];
+  const read = () => {
+    on.checked = state.on;
+    volume.value = String(Math.round(state.volume * 100));
+    volume.disabled = !state.on;
+  };
+  const write = () => {
+    set(on.checked, volume.valueAsNumber / 100);
+    read();
+  };
+  on.addEventListener('change', write);
+  volume.addEventListener('input', write);
+  // After the mouse, the keys belong to the game again.
+  window.addEventListener('pointerup', () => { for (const input of [on, volume]) input.blur(); }, { signal });
+  read();
+  return read;
 }
 
 export interface MusicControls {

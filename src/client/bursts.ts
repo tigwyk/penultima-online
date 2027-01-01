@@ -12,7 +12,7 @@ const BURSTS = {
   anvil: { up: 16, count: 9, colours: [0xfff3b8, 0xffc24a, 0xf07a24], gravityY: 240 },
   workbench: { up: 18, count: 6, colours: [0xf5dfb2, 0xdcb27a], gravityY: 160 },
 };
-type Struck = keyof typeof BURSTS;
+export type Struck = keyof typeof BURSTS;
 
 /** Where each tool strikes. Smelting takes none, and neither does repairing with a contract. */
 const STRUCK_WITH: Partial<Record<ItemKind, Workplace[]>> = {
@@ -53,18 +53,18 @@ export class Bursts {
     this.map = map;
   }
 
-  /** Shows one blow of someone who stands on this tile. */
-  strike(from: Point, direction: Direction, tool?: ItemKind): void {
-    if (this.still.matches) return;
+  /** Shows one blow of someone who stands on this tile. Returns what it strikes, if anything. */
+  strike(from: Point, direction: Direction, tool?: ItemKind): Struck | null {
     const tile = struckBy(this.map, from, direction, tool);
-    if (!tile) return;
+    if (!tile) return null;
     const kind = this.map.workplaceAt(tile) as Struck;
-    const emitter = this.idle(kind);
-    if (!emitter) return;
+    const emitter = this.still.matches ? null : this.idle(kind);
+    if (!emitter) return kind;
     const [foot, at] = [tileToScreen(from), tileToScreen(tile)];
     // On the side that is struck, and in front of both.
     const x = at.x + Math.sign(foot.x - at.x) * 14;
     emitter.setDepth(Math.max(foot.y, at.y) + 0.1).explode(BURSTS[kind].count, x, at.y - BURSTS[kind].up);
+    return kind;
   }
 
   /** One whose last chips are gone. A burst needs one to itself, because all its chips share a depth. */

@@ -9,6 +9,7 @@ import { connect } from './connection.ts';
 import { askChoice, hideChoice } from './create.ts';
 import { loadCursors } from './cursors.ts';
 import { loadMap } from './load-map.ts';
+import { startMusic } from './music.ts';
 import { showRestart } from './restart.ts';
 import { showTitle } from './title.ts';
 import { WorldScene } from './world-scene.ts';
@@ -25,6 +26,7 @@ const leaveButton = document.querySelector<HTMLButtonElement>('#leave')!;
 
 drawBar();
 let hideTitle: (() => void) | null = showTitle();
+const music = startMusic();
 
 const FIRST_RETRY_MS = 1_000;
 const LONGEST_RETRY_MS = 15_000;
@@ -53,6 +55,7 @@ function showAccount(message: string): void {
   retrying.hidden = true;
   hideChoice();
   hideTitle ??= showTitle();
+  music.go('title');
   void screen.show(message);
 }
 
@@ -101,7 +104,7 @@ function play(name: string, map: WorldMap, failures: number | null = null, choic
     status.textContent = 'Entering the world…';
     bar.hidden = false;
     chat = new Chat(connection.send, (typing) => scene?.setTyping(typing));
-    scene = new WorldScene(connection, map, chat, message);
+    scene = new WorldScene(connection, map, chat, message, music);
     for (const waiting of early.splice(0)) deliver(waiting, chat, scene);
     game = new Phaser.Game({
       type: Phaser.AUTO,

@@ -7,7 +7,7 @@ import { extname, join } from 'node:path';
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.tmj': 'application/json', '.tsj': 'application/json',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg',
 };
 const MAX_BODY_BYTES = 4096;
 /** A page asks once when it opens, so ten players in one home stay far below this. */
@@ -107,11 +107,28 @@ export async function openWeb({ host, port, publicUrl, folder, behindProxy = fal
 }
 export type Web = Awaited<ReturnType<typeof openWeb>>;
 
+/** The part of a file that a browser asks for, without which Safari plays no music. Null is all of it, also for what is not understood. */
+function partOf(range: string | undefined, size: number): { start: number; end: number } | 'none' | null {
+  const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(range ?? '') ?? [];
+  if (!from && !to) return null;
+  const start = from ? Number(from) : Math.max(0, size - Number(to));
+  const end = from && to ? Math.min(Number(to), size - 1) : size - 1;
+  if (from && to && Number(to) < start) return null;
+  return start < size ? { start, end } : 'none';
+}
+
 async function send(request: IncomingMessage, response: ServerResponse, path: string, file: string): Promise<void> {
   const { size } = await stat(file);
   const type = extname(file);
-  response.writeHead(200, {
-    'Content-Type': TYPES[type] ?? 'application/octet-stream', 'Content-Length': size,
+  const part = partOf(request.headers.range, size);
+  if (part === 'none') {
+    response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
+    return;
+  }
+  const { start, end } = part ?? { start: 0, end: size - 1 };
+  response.writeHead(part ? 206 : 200, {
+    'Content-Type': TYPES[type] ?? 'application/octet-stream', 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes',
+    ...(part && { 'Content-Range': `bytes ${start}-${end}/${size}` }),
     // Those in assets have a new name whenever they change. An old page would go with an old game.
     'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : type === '.html' ? 'no-store' : 'public, max-age=3600',
   });
@@ -119,7 +136,7 @@ async function send(request: IncomingMessage, response: ServerResponse, path: st
     response.end();
     return;
   }
-  createReadStream(file).on('error', () => response.destroy()).pipe(response);
+  createReadStream(file, part ?? {}).on('error', () => response.destroy()).pipe(response);
 }
 
 export function reply(response: ServerResponse, status: number, body: object): void {

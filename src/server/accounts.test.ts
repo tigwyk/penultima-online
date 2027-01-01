@@ -471,13 +471,13 @@ test('an old character is claimed once, with everything it has', async () => {
 });
 
 /** Without the tidying that `fetch` does to paths. */
-const raw = (path: string) => new Promise<{ status: number; type?: string; text: string; cache?: string; csp?: string }>((resolve, reject) => {
-  request({ host: '127.0.0.1', port: shard!.port, path }, async (response) => {
+const raw = (path: string, range?: string) => new Promise<{ status: number; type?: string; text: string; cache?: string; csp?: string; part?: string }>((resolve, reject) => {
+  request({ host: '127.0.0.1', port: shard!.port, path, headers: range ? { range } : {} }, async (response) => {
     let text = '';
     for await (const chunk of response) text += chunk;
     resolve({
       status: response.statusCode!, type: response.headers['content-type'], text, cache: response.headers['cache-control'],
-      csp: response.headers['content-security-policy'] as string,
+      csp: response.headers['content-security-policy'] as string, part: response.headers['content-range'],
     });
   }).on('error', reject).end();
 });
@@ -491,10 +491,17 @@ test('the page is served, and nothing outside its folder', async () => {
     await writeFile(join(folder, 'index.html'), '<script type="module" src="/assets/index-1.js"></script>');
     await writeFile(join(folder, 'assets', 'index-1.js'), 'play()');
     await writeFile(join(folder, 'assets', 'Ground A2.png'), 'grass');
+    await writeFile(join(folder, 'song.mp3'), '0123456789');
     await start({ folder });
     expect(await raw('/assets/Ground%20A2.png')).toMatchObject({ status: 200, text: 'grass' });
     expect(await raw('/')).toMatchObject({ status: 200, type: 'text/html; charset=utf-8', cache: 'no-store', csp: expect.stringContaining("frame-ancestors 'none'") });
     expect(await raw('/assets/index-1.js?x')).toMatchObject({ status: 200, text: 'play()', cache: expect.stringContaining('immutable') });
+    expect(await raw('/song.mp3')).toMatchObject({ status: 200, type: 'audio/mpeg', text: '0123456789', part: undefined });
+    for (const [range, text, part] of [['0-1', '01', '0-1'], ['4-', '456789', '4-9'], ['8-99', '89', '8-9'], ['-3', '789', '7-9'], ['-99', '0123456789', '0-9']]) {
+      expect(await raw('/song.mp3', `bytes=${range}`)).toMatchObject({ status: 206, text, part: `bytes ${part}/10` });
+    }
+    for (const range of ['bytes=10-', 'bytes=-0']) expect(await raw('/song.mp3', range)).toMatchObject({ status: 416, text: '', part: 'bytes */10' });
+    for (const range of ['bytes=5-2', 'bytes=0-1,4-5', 'bytes=-', 'lines=1-2']) expect(await raw('/song.mp3', range)).toMatchObject({ status: 200, text: '0123456789' });
     for (const path of ['/../package.json', '/assets/../../package.json', '/%2e%2e/package.json', '/..%2fpackage.json', '/..\\package.json', '/%2e%2e%5cpackage.json',
       '//package.json', '/assets', '/assets/', '/__proto__', join(outside, 'package.json')]) {
       const { status, text } = await raw(path);

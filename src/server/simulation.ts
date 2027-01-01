@@ -22,7 +22,7 @@ import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
 import { MONSTERS, kindOfMonster, strideOf } from '../shared/monsters.ts';
 import { MOVE_MANA, MOVE_REST_MS, REND, damageOfMove, kindOfMove, type Move } from '../shared/moves.ts';
 import { DOSES, DRINK_MS, POISON, healthFor, isPotion, kindOfPotion, takesPoison } from '../shared/potions.ts';
-import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
+import { isReservedName, type ClientMessage, type Denial, type HealingEnd, type Hindrance, type HouseOffer, type Refusal, type ServerMessage, type TradeEnd, type TradeSide } from '../shared/protocol.ts';
 import { attempt, learn, lesson, maxHealth, maxMana, noLocks, noSkills, successChance, titleOf, type Attribute, type Lock, type Sheet, type Skill, type Task } from '../shared/skills.ts';
 import { addedBy } from '../shared/properties.ts';
 import { kindOfSet, wornSet } from '../shared/sets.ts';
@@ -64,6 +64,8 @@ const NEARLY_WORN = 0.1;
 const MAX_OFFERS = 20;
 /** Between asking for one trade and the next, so that nobody is pestered. */
 const ASK_MS = 3_000;
+/** Between looks at whether an offered house is still as it was shown. */
+const LOOK_OVER_MS = 1_000;
 /** How long a character stays in the world after its player disconnects away from an inn. */
 export const LINGER_MS = 120_000;
 /** After striking or being struck, a character lingers in the inn too. */
@@ -208,11 +210,11 @@ interface Treasure extends Point {
 }
 
 type VendorCommand = ClientMessage & { type: 'hire' | 'let' | 'rent' | 'notice' | 'collectRent' | 'dress' | 'dismiss' | 'stock' | 'unstock' | 'leaveGold' | 'collectGold' | 'purchase' };
-type TradeCommand = ClientMessage & { type: 'trade' | 'offer' | 'accept' | 'cancel' };
+type TradeCommand = ClientMessage & { type: 'trade' | 'offer' | 'offerHouse' | 'accept' | 'cancel' };
 
 /**
  * A trade between two characters. What is offered stays in its owner's backpack, where it is locked,
- * so there is nothing about a trade to save.
+ * so there is nothing about a trade to save. An offered house is not locked: any change to it makes both accept again.
  */
 interface Trade {
   /** The one who asked first. */
@@ -227,6 +229,8 @@ interface Side {
   character: Character;
   /** How many of each item, by its id. */
   offers: Map<number, number>;
+  /** The house it offers, as both were last shown it, and all that must not have changed since. */
+  house: { view: HouseOffer; seal: string } | null;
   accepted: boolean;
 }
 
@@ -486,6 +490,7 @@ export class Simulation {
   private startedAt = 0;
   private readonly graceMs: number;
   private lastTradeVersion = 0;
+  private lookOverAt = 0;
 
   constructor({ random, map, characters = [], items = [], resources = [], houses = [], guilds = [], wars = [], time = 0, lastCharacter = 0, graceMs = COLLAPSE_GRACE_MS }: {
     random: () => number; map: Ground; graceMs?: number;
@@ -1746,6 +1751,7 @@ export class Simulation {
     }
     this.collapseNeglected();
     this.takeFees();
+    this.lookOverOffers();
     this.shutOut();
     this.stirWolves();
     this.buryTreasures();
@@ -2004,6 +2010,7 @@ export class Simulation {
           if (reason) this.refuse(character, reason);
         } else if (command.type === 'trade') this.askTrade(character, command.id);
         else if (command.type === 'offer') this.offer(character, command.id, command.amount);
+        else if (command.type === 'offerHouse') this.offerHouse(character, command.on);
         else if (command.type === 'accept') this.accept(character, command.version);
         else if (command.type === 'cancel') {
           const { trade } = character;
@@ -3408,7 +3415,7 @@ export class Simulation {
       return;
     }
     character.askAfter = this.now + ASK_MS;
-    const side = (who: Character): Side => ({ character: who, offers: new Map(), accepted: false });
+    const side = (who: Character): Side => ({ character: who, offers: new Map(), house: null, accepted: false });
     const asked: Trade = { sides: [side(character), side(other!)], open: false, version: ++this.lastTradeVersion };
     character.trade = other!.trade = asked;
     this.tellTrade(asked);
@@ -3442,6 +3449,85 @@ export class Simulation {
     return offers.size >= MAX_OFFERS ? 'full' : null;
   }
 
+  private offerHouse(character: Character, on: boolean): void {
+    const { trade } = character;
+    if (!trade?.open) {
+      this.refuse(character, 'over');
+      return;
+    }
+    const { mine, theirs } = sidesOf(trade, character);
+    if (on === (mine.house !== null)) return;
+    const house = on ? this.houseToOffer(mine, theirs) : null;
+    if (typeof house === 'string') {
+      this.refuse(character, house);
+      return;
+    }
+    mine.house = house;
+    this.reopen(trade);
+  }
+
+  /** The house of one side as it is now, or why it cannot change hands. */
+  private houseToOffer({ character }: Side, other: Side): NonNullable<Side['house']> | Refusal {
+    const house = this.houseAtHand(character);
+    if (typeof house === 'string') return house;
+    if (!isAtHouse(house, other.character.tile)) return 'apart';
+    const { id, name, size, paid, vendors = [], earned = 0 } = house;
+    if (vendors.some(({ renter }) => !renter)) return 'vendors';
+    const fixed = this.fixedIn(house);
+    const view = { id, name, size, inside: this.addUp(fixed), rents: vendors.map(({ rent = 0 }) => rent), earned };
+    // Another sword in the place of the first adds up to the same.
+    const things = this.itemsWithin(fixed).map((item) => [item.id, item.amount]);
+    return { view, seal: JSON.stringify([view, paid, things]) };
+  }
+
+  /** Looks at the offered houses again. Whether any had changed, so that both sides must accept anew. */
+  private lookOver(trade: Trade): boolean {
+    let changed = false;
+    for (const side of trade.sides) {
+      if (!side.house) continue;
+      const { mine, theirs } = sidesOf(trade, side.character);
+      const house = this.houseToOffer(mine, theirs);
+      if (typeof house !== 'string' && house.seal === side.house.seal) continue;
+      if (typeof house === 'string') this.refuse(side.character, house);
+      side.house = typeof house === 'string' ? null : house;
+      changed = true;
+    }
+    if (changed) this.reopen(trade);
+    return changed;
+  }
+
+  private lookOverOffers(): void {
+    if (this.now < this.lookOverAt) return;
+    this.lookOverAt = this.now + LOOK_OVER_MS;
+    for (const { trade } of this.present.values()) if (trade?.open) this.lookOver(trade);
+  }
+
+  /** Whether the other side offers a house to someone who has one. Only that player is told. */
+  private isHousedAlready(side: Side, other: Side): boolean {
+    if (!other.house || !this.houseOf(side.character.account)) return false;
+    this.refuse(side.character, 'oneHouse');
+    return true;
+  }
+
+  /** A house gets another owner, who begins without friends. Agreements with renters go on, but nobody rents from themselves. */
+  private handOver(id: number, { account, name }: Character): void {
+    const house = this.map.houses.get(id)!;
+    const own = new Set([...this.roster.values()].filter((one) => one.account === account).map((one) => one.id));
+    const isOwn = ({ renter }: VendorRecord) => renter !== undefined && own.has(renter);
+    const { vendors = [], spots = 0 } = house;
+    this.setHouse({
+      ...house, account, name: `House of ${name}`, friends: [], departed: [],
+      // Those under notice are not among the spots any more.
+      spots: Math.max(0, spots - vendors.filter((vendor) => isOwn(vendor) && vendor.ends === undefined).length),
+      vendors: vendors.map((vendor) => {
+        if (!isOwn(vendor)) return vendor;
+        const { renter: _, rent: __, ends: ___, ...rest } = vendor;
+        return rest;
+      }),
+    });
+    this.shutOut();
+  }
+
   /** Makes both sides look and accept again. */
   private reopen(trade: Trade): void {
     trade.version = ++this.lastTradeVersion;
@@ -3453,7 +3539,9 @@ export class Simulation {
     const { trade } = character;
     // Given for other offers than these. The player is about to see the present ones.
     if (!trade?.open || trade.version !== version) return;
+    if (this.lookOver(trade)) return;
     const { mine, theirs } = sidesOf(trade, character);
+    if (this.isHousedAlready(mine, theirs)) return;
     mine.accepted = true;
     if (theirs.accepted) this.exchange(trade);
     else this.tellTrade(trade);
@@ -3462,6 +3550,10 @@ export class Simulation {
   /** Everything changes hands in this one moment, or nothing does. */
   private exchange(trade: Trade): void {
     const [one, other] = trade.sides;
+    if (this.isHousedAlready(one, other) || this.isHousedAlready(other, one)) {
+      this.reopen(trade);
+      return;
+    }
     const arrivals = [this.arrivals(one, other), this.arrivals(other, one)] as const;
     if (!arrivals[0] || !arrivals[1]) {
       this.refuse(one.character, arrivals[0] ? 'crowded' : 'full');
@@ -3476,6 +3568,8 @@ export class Simulation {
         else this.items.move(item, amount, this.spotIn({ in: 'pack', owner: character.id }), this.time);
       }
     }
+    if (one.house) this.handOver(one.house.view.id, other.character);
+    if (other.house) this.handOver(other.house.view.id, one.character);
     for (const { character } of trade.sides) {
       this.closeLost(character);
       this.sendLoad(character);
@@ -3521,28 +3615,28 @@ export class Simulation {
     }
   }
 
-  private viewSide({ offers, accepted }: Side): TradeSide {
+  private viewSide({ offers, house, accepted }: Side): TradeSide {
     return {
-      accepted,
+      accepted, ...(house && { house: house.view }),
       offers: [...offers].map(([id, amount]): Offer => {
         const item = this.items.get(id)!;
         const { place: _, ...view } = viewItem(item);
-        return { ...view, amount, ...(kindOf(item).bag && { inside: this.countInside(item) }) };
+        return { ...view, amount, ...(kindOf(item).bag && { inside: this.addUp(this.items.inBag(item.id)) }) };
       }),
     };
   }
 
-  private countInside(bag: Item): Offer['inside'] {
+  /** These and all that is in them. */
+  private itemsWithin(items: Iterable<Item>): Item[] {
+    return [...items].flatMap((item) => [item, ...this.itemsWithin(this.items.inBag(item.id))]);
+  }
+
+  private addUp(items: Iterable<Item>): NonNullable<Offer['inside']> {
     const counts = new Map<string, NonNullable<Offer['inside']>[number]>();
-    const count = (from: Item) => {
-      for (const item of this.items.inBag(from.id)) {
-        const { kind, material, properties, amount } = item;
-        const key = `${kind} ${material} ${JSON.stringify(properties)}`;
-        counts.set(key, { kind, material, properties, amount: (counts.get(key)?.amount ?? 0) + amount });
-        count(item);
-      }
-    };
-    count(bag);
+    for (const { kind, material, properties, amount } of this.itemsWithin(items)) {
+      const key = `${kind} ${material} ${JSON.stringify(properties)}`;
+      counts.set(key, { kind, material, properties, amount: (counts.get(key)?.amount ?? 0) + amount });
+    }
     return [...counts.values()];
   }
 

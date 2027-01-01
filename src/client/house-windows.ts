@@ -17,6 +17,7 @@ export interface HouseGround {
   houseAtHand(id?: number): HouseView | null;
   /** How much longer the upkeep of a house is paid, in milliseconds. */
   upkeepLeft(house: number): number;
+  ownsHouse(): boolean;
   setTyping(typing: boolean): void;
   notice(text: string): void;
 }
@@ -257,13 +258,19 @@ export class HouseWindows {
     this.doorButton.textContent = house.open ? 'Close it to others' : 'Open it to everyone';
   }
 
+  /** The condition of a house and until when its upkeep is paid, in words, with when it would collapse if `warns` and it is owed. */
+  upkeepOf(id: number, warns = true): string {
+    const left = this.ground.upkeepLeft(id);
+    const day = Date.now() + left;
+    return `${CONDITIONS[conditionOf(left)]}. Its upkeep is ${left >= 0 ? 'paid until' : 'owed since'} ${dateOf(day)}.${
+      left < 0 && warns ? ` Unless someone pays, it collapses on ${dateOf(day + NEGLECT_MS)}.` : ''}`;
+  }
+
   private showUpkeep({ id, size, yours }: HouseView): void {
     const left = this.ground.upkeepLeft(id);
     const condition = conditionOf(left);
-    const day = Date.now() + left;
     this.weeks = weeksToPay(left);
-    const text = `${CONDITIONS[condition]}. ${left >= 0 ? `Its upkeep is paid until ${dateOf(day)}.` : `Its upkeep is owed since ${dateOf(day)}.`}${
-      left < 0 && (yours || condition === 'falling') ? ` Unless someone pays, it collapses on ${dateOf(day + NEGLECT_MS)}.` : ''}`;
+    const text = this.upkeepOf(id, yours || condition === 'falling');
     if (this.condition.textContent === text && this.payWeek.hidden === (this.weeks < 1)) return;
     this.condition.textContent = text;
     this.condition.classList.toggle('lacking', left < 0);
@@ -304,7 +311,8 @@ export class HouseWindows {
     this.ask(`Give notice to ${renter}?`, `The vendor leaves in ${NOTICE_MS / DAY_MS} days, and what it still has then lies on the floor for an hour. You cannot take this back. The spot is not offered again unless you do so.`, 'Give notice', { type: 'notice', id });
   }
 
-  private ask(title: string, text: string, yes: string, message: ClientMessage): void {
+  /** Sends the message if the player says yes to this. */
+  ask(title: string, text: string, yes: string, message: ClientMessage): void {
     this.agreed = message;
     this.agreement.querySelector('h2')!.textContent = title;
     this.agreement.querySelector('p')!.textContent = text;

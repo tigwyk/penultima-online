@@ -261,6 +261,8 @@ const REFUSALS: Record<Refusal, string> = {
   loose: 'It only holds things while it is fixed in a house.',
   laden: 'It is too heavy with things in it. Take everything out first.',
   crateFull: 'It holds no more, counting what is inside bags.',
+  apart: 'Both of you must stand at the house to hand it over.',
+  oneHouse: 'You already have a house, so you cannot take another one.',
   rented: 'Someone rents a spot in your house. Give notice first, and wait until it has passed.',
   private: 'Only a house that is open to everyone can offer spots.',
   indoors: 'Go inside first, and stand where your vendor should be.',
@@ -931,6 +933,7 @@ export class WorldScene extends Phaser.Scene {
         this.inventory.showTrade(message);
         break;
       case 'tradeEnded':
+        if (message.reason === 'done' && this.inventory.isGettingHouse) this.chat.notice('The house is yours now. You can change its name at its sign.');
         this.inventory.endTrade();
         this.chat.notice(TRADE_ENDS[message.reason]);
         break;
@@ -1164,6 +1167,7 @@ export class WorldScene extends Phaser.Scene {
       },
       whyNotBuild: (site) => this.whyNotBuild(site),
       upkeepLeft: (house) => (this.paidUntil.get(house) ?? 0) - Date.now(),
+      ownsHouse: () => [...this.map.houses.values()].some(({ yours }) => yours),
       showPlan: (plan) => this.mapView.showPlan(plan),
       houseAtHand: (id) => {
         const { tile } = this.walker;

@@ -90,7 +90,7 @@ export interface Work {
   /** What a fighter likes best. */
   favourite?: ItemKind;
   /** With a partner, it does nothing but exchange plate tunics, over and over. */
-  partner?: { name: string; asks: boolean };
+  partner?: { name: string; asks: boolean; /** Instead of tunics, a house against all the gold that the other has. */ sells?: boolean };
   /** With a site, it does nothing but build a house there and take it down, over and over, as long as it has deeds. */
   site?: Site;
   /** In a house of its own or of a friend, it does nothing but put helms and gold into the bag there, take them out, and fix and release what lies there. The owner also sells them at the vendor there, and the friend buys them. */
@@ -410,6 +410,7 @@ export class Life {
         this.enemies.clear();
         break;
       case 'houses':
+        if (message.houses.some(({ id, yours }) => id === this.house && !yours)) this.house = null; // sold
         this.house = message.houses.find(({ yours }) => yours)?.id ?? this.house;
         this.lodging = message.houses.find(({ yours, friend }) => yours || friend)?.id ?? this.lodging;
         for (const house of message.houses.filter(({ yours, friend }) => yours || friend)) {
@@ -1204,16 +1205,18 @@ export class Life {
     return near !== undefined;
   }
 
-  private bargain({ id, state, version, yours }: NonNullable<Life['trade']>): void {
+  private bargain({ id, state, version, yours, theirs }: NonNullable<Life['trade']>): void {
     this.pause(200, 900);
     const stranger = this.partner && id !== this.partnerId;
     if (this.tradeLeft <= 0 || stranger || (state === 'asked' && !this.partner && Math.random() < 0.1)) this.send({ type: 'cancel' });
     else if (state === 'asked') this.send({ type: 'trade', id });
     else if (state === 'open' && !this.offered) {
       this.offered = true;
-      const item = this.partner ? this.pack.find(({ kind }) => kind === 'platetunic') : pick(this.goods);
-      if (item) this.send({ type: 'offer', id: item.id, amount: someOf(item) });
+      if (this.partner?.sells && this.house) return this.send({ type: 'offerHouse', on: true });
+      const item = this.partner?.sells ? this.pack.find(({ kind }) => kind === 'gold') : this.partner ? this.pack.find(({ kind }) => kind === 'platetunic') : pick(this.goods);
+      if (item) this.send({ type: 'offer', id: item.id, amount: this.partner?.sells ? item.amount : someOf(item) });
     } else if (state === 'open' && !yours.accepted) {
+      if (this.partner?.sells && (yours.house ? theirs.offers : theirs.house ? yours.offers : []).length === 0) return;
       if (!this.partner && Math.random() < 0.15) this.offered = false; // on second thoughts
       this.send({ type: 'accept', version });
     }

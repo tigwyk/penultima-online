@@ -33,7 +33,7 @@ The unit of position in the world; a character always stands on exactly one.
 _Avoid_: Cell, square, grid space
 
 **House**:
-A player-owned building standing on shared land in the open world, limited to one per account.
+A player-owned building standing on shared land in the open world, limited to one per account. Its owner can hand it over in a trade.
 _Avoid_: Plot, instance, base
 
 **Deed**:

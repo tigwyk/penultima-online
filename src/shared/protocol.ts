@@ -74,6 +74,8 @@ export type ClientMessage =
   | { type: 'offer'; id: number; amount: number }
   /** Agrees to the offers as they were in this version. If they have changed since, it means nothing. */
   | { type: 'accept'; version: number }
+  /** Puts the sender's house into the open trade, or takes it back. */
+  | { type: 'offerHouse'; on: boolean }
   /** Ends the trade, or says no to whoever asked. */
   | { type: 'cancel' }
   /** Fights a monster, or in the Lawless Lands a character, until it is dead or out of sight, or something else begins. */
@@ -171,7 +173,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'criminal' | 'murderer' | 'stunned'
   | 'weary' | 'fighting' | 'watched' | 'engaged' | 'strangeHouse'
   | 'standing' | 'furnished' | 'blocking' | 'loose' | 'laden' | 'crateFull'
-  | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle
+  | 'apart' | 'oneHouse' | 'rented' | 'private' | 'indoors' | 'ownSpot' | 'oneSpot' | 'noSpot' | 'newRent' | Obstacle
   | 'guilded' | 'guildless' | 'rank' | 'belongs' | 'guildFull' | 'officersFull' | 'uninvited' | 'reservedName' | 'nameTaken' | 'signTaken' | 'leaving'
   | 'unknownGuild' | 'ownGuild' | 'atWar' | 'warsFull' | 'theirWarsFull' | 'outsider' | 'truce';
 
@@ -195,7 +197,17 @@ export interface Track {
 /** One side of a trade. */
 export interface TradeSide {
   offers: Offer[];
+  house?: HouseOffer;
   accepted: boolean;
+}
+/** A house that is offered in a trade, with what goes along. */
+export interface HouseOffer extends Pick<HouseView, 'id' | 'name' | 'size'> {
+  /** All that is fixed in it, and what is in that, added up. */
+  inside: NonNullable<Offer['inside']>;
+  /** What each rented spot brings a day. */
+  rents: number[];
+  /** Gold from renters that waits to be collected. */
+  earned: number;
 }
 /** How many deer a wood can still bring forth, in the forester's words: above two thirds, above one, or less. */
 export type Herd = 'plenty' | 'scarce' | 'gone';
@@ -566,6 +578,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
   if (message.type === 'accept') {
     return isWhole(message.version, 1, Number.MAX_SAFE_INTEGER) ? { type: 'accept', version: message.version } : null;
   }
+  if (message.type === 'offerHouse') return typeof message.on === 'boolean' ? { type: 'offerHouse', on: message.on } : null;
   if (message.type === 'cancel') return { type: 'cancel' };
   if (message.type === 'attack') return isWhole(message.id, -MAX_ID, MAX_ID) ? { type: 'attack', id: message.id } : null;
   if (message.type === 'ready') return typeof message.on === 'boolean' ? { type: 'ready', on: message.on } : null;

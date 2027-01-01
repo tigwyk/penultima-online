@@ -38,8 +38,11 @@ export function priceOf(kind: Ware, amount: number): number {
  * What the shopkeeper pays for one of an item: less for a worn one, more for one that lasts longer because it is well made. A better
  * material or magic fetches nothing more: its buyers are players. Null when it does not want it.
  */
-export function offerFor({ kind, durability, material, properties }: Pick<ItemView, 'kind' | 'durability' | 'material' | 'properties'>): number | null {
+export function offerFor({ kind, durability, maximum = 0, material, properties }: Pick<ItemView, 'kind' | 'durability' | 'maximum' | 'material' | 'properties'>): number | null {
   const price = BUYS[kind];
   if (price === undefined) return null;
-  return durability === undefined ? price : Math.max(1, Math.floor(price * durability / newDurability(kind, false, material, properties)!));
+  if (durability === undefined) return price;
+  const usual = newDurability(kind, false, material, properties)!;
+  // A sturdy tool, which lasts far longer than anything that players make, counts as an ordinary one.
+  return Math.max(1, Math.floor(price * (maximum > 2 * usual ? Math.min(1, durability / usual) : durability / usual)));
 }

@@ -35,6 +35,7 @@ import { ItemWindow } from './item-window.ts';
 import type { Crime } from '../shared/lawless.ts';
 import type { MusicControls } from './music.ts';
 import { Radar } from './radar.ts';
+import { OrderBoard } from './order-board.ts';
 import { ShopRow } from './shop-row.ts';
 import { TradeWindow, type TradeView } from './trade-window.ts';
 import { VendorWindow, type VendorGround } from './vendor-window.ts';
@@ -250,6 +251,7 @@ export class Inventory {
   private readonly lessonButton = document.createElement('button');
   private readonly saleList = document.createElement('ul');
   private readonly noSales = document.createElement('p');
+  private readonly orders: OrderBoard;
   /** Whom a button was pressed on that is not yet let go. */
   private hailing: Resident | Vendor | null = null;
   private readonly values = document.createElement('dl');
@@ -336,6 +338,7 @@ export class Inventory {
     this.drawing = this.addWindow('Draw a map', () => this.toggle(this.drawing));
     this.fillDrawing();
 
+    this.orders = new OrderBoard(send, (typing) => ground.setTyping(typing));
     this.shop = this.addWindow('Shopkeeper', () => this.closeShop());
     this.shop.content.className = 'craft shop';
     this.shop.moveTo(12, 12);
@@ -595,6 +598,12 @@ export class Inventory {
     this.bags.delete(id);
     bag.element.remove();
     this.tip.hidden = true;
+  }
+
+  /** For how long the orders have been counted that wait at the shopkeeper. */
+  countOrders(age: number): void {
+    this.orders.count(age);
+    this.showShop();
   }
 
   showLedger(ledger: Ledger): void {
@@ -1213,7 +1222,7 @@ export class Inventory {
       this.wares.set(kind, row);
       list.append(row.element);
     }
-    this.shop.content.append(this.gold, ...this.fillLessons(), buying, list, selling, this.noSales, this.saleList);
+    this.shop.content.append(this.gold, ...this.fillLessons(), this.orders.element, buying, list, selling, this.noSales, this.saleList);
   }
 
   private fillLessons(): HTMLElement[] {
@@ -1268,6 +1277,9 @@ export class Inventory {
       row.show(ITEM_KINDS[kind].one, (amount) => priceOf(kind, amount), MAX_STACK, gold, LOTS[kind]);
     }
 
+    const pack = [...this.items.values()].flatMap(({ item }) => (item.place.in === 'pack' && !this.isOffered(item.id) ? [item] : []));
+    if (this.orders.show(pack, this.skillsNow)) this.shop.close.focus();
+
     const wanted = new Set<number>();
     for (const { item } of this.items.values()) {
       const { id, kind, place, amount } = item;
@@ -1292,12 +1304,13 @@ export class Inventory {
     this.noSales.hidden = this.sales.size > 0;
   }
 
-  private openShop(): void {
+  private openShop(at: 'wares' | 'orders' = 'wares'): void {
     this.shop.element.hidden = false;
     this.shop.raise();
     this.showShop();
     this.firstSteps.did('shop');
-    this.wares.get('pickaxe')!.button.focus();
+    if (at === 'orders') this.orders.element.querySelector<HTMLButtonElement>('li button')?.focus();
+    else this.wares.get('pickaxe')!.button.focus();
   }
 
   private closeShop(): void {
@@ -1682,6 +1695,9 @@ export class Inventory {
         if (row) row.focus();
         else this.ground.notice('You have nothing that this contract could repair.');
       }
+    } else if (item.wants) {
+      if (this.ground.residentAtHand('shopkeeper')) this.openShop('orders');
+      else this.ground.notice(`This is an ${itemDetails(item).replaceAll(',\n', '. ')}. Hand them in at the shopkeeper.`);
     } else if (kindOf(item).bag) this.send({ type: 'open', id: item.id });
     else if (item.place.in === 'worn') this.move(item, 1, { in: 'pack', at: null });
     else if (kindOf(item).slot) this.move(item, 1, { in: 'worn' });

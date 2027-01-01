@@ -177,7 +177,7 @@ test('returning takes over the lingering character, and nobody else notices', ()
   w.run(LINGER_MS - TICK_MS);
   expect(w.sim.join('ann', CHOICE)).toBe(ann);
   expect(w.run(TICK_MS).map(({ to, message }) => [to, message.type]))
-    .toEqual([[ann, 'welcome'], [ann, 'enter'], [ann, 'sheet'], [ann, 'load'], [ann, 'health'], [ann, 'mana'], [ann, 'items']]);
+    .toEqual([[ann, 'welcome'], [ann, 'enter'], [ann, 'sheet'], [ann, 'load'], [ann, 'health'], [ann, 'mana'], [ann, 'orders'], [ann, 'items']]);
   expect(w.run(2 * LINGER_MS)).toEqual([]); // no longer lingering
   w.sim.step(ann, SE, true, 0);
   expect(ofType(w.run(TICK_MS), bob, 'step')).toHaveLength(1);
@@ -193,7 +193,7 @@ test('a second login replaces the first, without its unread messages or planned 
   w.sim.join('Ann', CHOICE);
   const messages = w.run(TICK_MS);
   expect(messages.filter(({ to }) => to === ann).map(({ message }) => message.type))
-    .toEqual(['welcome', 'enter', 'sheet', 'load', 'health', 'mana', 'items']);
+    .toEqual(['welcome', 'enter', 'sheet', 'load', 'health', 'mana', 'orders', 'items']);
   expect(messages.filter(({ to }) => to === bob).map(({ message }) => message.type)).toEqual(['say']);
 });
 

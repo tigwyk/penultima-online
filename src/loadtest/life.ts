@@ -99,6 +99,8 @@ export interface Work {
   slower?: number;
   /** It does nothing but write repair contracts and repair worn swords with them at the anvil. */
   mender?: boolean;
+  /** At the shopkeeper, it does nothing but take daggers out of its bag and hand them in for its orders. */
+  filler?: boolean;
   /** At a camp close to treasure: one reads maps, digs and fights the guardians, and the other draws maps and opens what was dug up. */
   seeker?: 'digs' | 'opens';
   /** It lives in the Lawless Lands, never leaves, and attacks and robs whoever comes close to its home. */
@@ -257,6 +259,7 @@ export class Life {
   private readonly keeper: Work['keeper'];
   private readonly looter: Work['looter'];
   private readonly mender: boolean;
+  private readonly filler: boolean;
   private readonly robber: boolean;
   private readonly slayer: boolean;
   /** Until a miner hides again. */
@@ -287,7 +290,7 @@ export class Life {
   readonly favourite: ItemKind;
 
   constructor(
-    { map, name, town, home, tally, send, partner, site, keeper, looter, seeker, mender = false, robber = false, slayer = false, miner = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
+    { map, name, town, home, tally, send, partner, site, keeper, looter, seeker, mender = false, filler = false, robber = false, slayer = false, miner = false, slower = 1, role = 'worker', favourite = 'sword', start = 'home' }: Work & {
       map: WorldMap; name: string; home: Point; send: (message: ClientMessage) => void;
     },
   ) {
@@ -301,6 +304,7 @@ export class Life {
     this.keeper = keeper;
     this.looter = looter;
     this.mender = mender;
+    this.filler = filler;
     this.robber = robber;
     this.slayer = slayer;
     this.miner = miner;
@@ -310,7 +314,7 @@ export class Life {
     this.role = role;
     this.favourite = favourite;
     this.sight = sightOf(map);
-    if (!partner && !site && !keeper && !looter && !seeker && !mender && role === 'worker') this.dig = this.findDig(name);
+    if (!partner && !site && !keeper && !looter && !seeker && !mender && !filler && role === 'worker') this.dig = this.findDig(name);
   }
 
   /** Whether furniture is in the way there. */
@@ -333,7 +337,7 @@ export class Life {
   }
 
   get standing(): boolean {
-    return this.partner !== undefined || this.site !== undefined || this.keeper !== undefined || this.looter !== undefined || this.seeker !== undefined || this.mender || this.trade !== null || this.still > 0 || this.at !== 'home';
+    return this.partner !== undefined || this.site !== undefined || this.keeper !== undefined || this.looter !== undefined || this.seeker !== undefined || this.mender || this.filler || this.trade !== null || this.still > 0 || this.at !== 'home';
   }
 
   /** Lets time pass while the bot is not on its way somewhere. */
@@ -365,6 +369,15 @@ export class Life {
       if (!contract || Math.random() < 0.1) this.send({ type: 'write', skill: 'blacksmithing' });
       else if (worn) this.send({ type: 'repair', id: worn.id, contract: contract.id, ...this.stationOf('sword') });
       this.wait += contract ? WORK_MS - 700 : 0;
+    }
+    else if (this.filler) {
+      this.pause(200, 600);
+      const order = this.pack.find(({ kind }) => kind === 'order');
+      const bag = this.pack.find(({ kind }) => kind === 'bag');
+      const stored = [...this.items.values()].find(({ kind, place }) => kind === 'dagger' && place.in === 'bag');
+      if (order && this.pack.some(({ kind }) => kind === 'dagger')) this.send({ type: 'handIn', id: order.id, better: false });
+      else if (order && stored) this.move(stored, { in: 'pack', at: null }, 'taken');
+      else if (order && bag) this.send({ type: 'open', id: bag.id });
     }
     else if (this.trade) this.bargain(this.trade);
     else if (this.partner) {
@@ -584,14 +597,14 @@ export class Life {
           if (corpse?.of !== 'person') tally.looted++;
           else if (corpse.owner !== this.id && message.items.length > 0) tally.robbed++;
         }
-        for (const item of message.id === BANK_BOX || this.keeper || this.looter ? message.items : []) this.items.set(item.id, item);
+        for (const item of message.id === BANK_BOX || this.keeper || this.looter || this.filler ? message.items : []) this.items.set(item.id, item);
         break;
       case 'closed':
         for (const vendor of message.ids.filter((id) => id < 0)) {
           this.watched.delete(-vendor);
           for (const { id, place } of [...this.items.values()]) if (place.in === 'vendor' && place.vendor === -vendor) this.items.delete(id);
         }
-        if (this.keeper || this.looter) for (const { id, place } of [...this.items.values()]) if (place.in === 'bag' && message.ids.includes(place.bag)) this.items.delete(id);
+        if (this.keeper || this.looter || this.filler) for (const { id, place } of [...this.items.values()]) if (place.in === 'bag' && message.ids.includes(place.bag)) this.items.delete(id);
         // The server says no more about what is in the bank box.
         if (message.ids.includes(BANK_BOX)) for (const { id, place } of [...this.items.values()]) if (place.in === 'bank') this.items.delete(id);
         break;

@@ -12,6 +12,7 @@
  * The owner also sells them at a vendor there, sets prices, takes them back and collects the gold, and the friend buys them. The vendors owe some days of their fee, or will soon.
  * The friend rents a spot in the same house and sells there too, the owner gives notice, offers the spot again and collects the rent. The first agreements end one after the other.
  * Menders write repair contracts on cloth and repair swords with them: contracts, cloth, ingots and swords must always add up.
+ * Fillers hand in daggers for orders, one by one: each dagger is still there or counted once, and each order that is gone was paid once.
  * Neglected houses collapse one after the other: each stands with its things fixed, or is gone and all of them lie there, also what its vendor had.
  * Others fight the champion of the altar, who comes with little health: for each of his trophies there must be all the starmetal and gold that he leaves.
  * Pairs hunt treasure: every map that is gone must have given its digger one chest, and every sheet of paper is still one or has become a map.
@@ -35,7 +36,8 @@ import { character } from '../server/test-people.ts';
 import { createSessions } from '../server/test-sessions.ts';
 import { SPOILS } from '../shared/altar.ts';
 import { recycled, repairCost } from '../shared/crafting.ts';
-import { BANK_ITEMS, ITEM_KINDS, type ItemKind } from '../shared/items.ts';
+import { BANK_ITEMS, ITEM_KINDS, newDurability, type ItemKind, type Order } from '../shared/items.ts';
+import { STURDY, payFor } from '../shared/orders.ts';
 import { DAY_MS, DEEDS, FEE, HOUSE_NEEDS, HOUSE_SIZES, Land, NEGLECT_MS, UPKEEP, WEEK_MS, doorstepOf, whyNotBuild, yardOf, type Site } from '../shared/houses.ts';
 import { GUILD_COST, MOST_MEMBERS, MOST_OFFICERS, MOST_WARS, WAR_GOAL } from '../shared/guilds.ts';
 import { FADE_MS } from '../shared/lawless.ts';
@@ -77,6 +79,13 @@ const ENEMIES = 16;
 /** After those, in pairs: the owner of a house and who buys it. */
 const SELLERS = 10;
 const HOUSE_PRICE = 1_000;
+/** After those, at the shopkeeper, with so many orders and all the daggers for them in a bag. Every other one has hard orders. */
+const FILLERS = 10;
+const ORDERS = 8;
+const fillerOrder = (i: number): Order => {
+  const asked = { kind: 'dagger' as const, amount: 10, ...(i % 2 && { exceptional: true as const }) };
+  return { ...asked, filled: 0, pays: payFor(asked) };
+};
 /** Of the champion, so that he falls close to a kill. */
 const HEALTH = 60;
 /** Which no robber has a use for, of each. */
@@ -163,14 +172,16 @@ const homes = [
   ...Array.from({ length: SLAYERS }, () => south.altar),
   ...Array.from({ length: ENEMIES }, () => field),
   ...estates.flatMap(({ x, y }) => [{ x: x + 2, y: y + 2 }, { x: x + 3, y: y + 2 }]),
+  ...Array.from({ length: FILLERS }, () => town.shop.tile),
 ];
-/** All but the seekers, robbers, those at the altar, those at war and the sellers. */
+/** All but the seekers, robbers, those at the altar, those at war, the sellers and the fillers. */
 const SETTLED = ALL + BUILDERS + KEEPERS + MENDERS;
 const FOUND = SETTLED + SEEKERS;
 const ROBBED = FOUND + ROBBERS;
 const WARRING = ROBBED + SLAYERS;
 const SELLING = WARRING + ENEMIES;
-const PEOPLE = SELLING + SELLERS;
+const FILLING = SELLING + SELLERS;
+const PEOPLE = FILLING + FILLERS;
 if (homes.length !== PEOPLE) throw new Error('Too few places without monsters');
 const isGhost = (i: number) => i >= ALL - GHOSTS && i < ALL;
 const isHunter = (i: number) => i >= ALL - GHOSTS - HUNTERS && i < ALL - GHOSTS;
@@ -232,6 +243,14 @@ for (let i = 0; i < ROBBERS; i++) equipRobber(add, i, FOUND + 1 + i);
 for (let i = ROBBED; i < WARRING; i++) equipSlayer(add, i + 1);
 for (let i = WARRING; i < SELLING; i++) equipRobber(add, i, i + 1);
 for (const i of estates.keys()) add('gold', HOUSE_PRICE, { owner: SELLING + 2 * i + 2 });
+for (let i = 0; i < FILLERS; i++) {
+  const owner = FILLING + i + 1;
+  const wants = fillerOrder(i);
+  const bag = add('bag', 1, { owner });
+  const durability = newDurability('dagger', i % 2 === 1, undefined)!;
+  for (let n = 0; n < ORDERS; n++) add('order', 1, { owner, wants });
+  for (let n = 0; n < ORDERS * wants.amount; n++) add('dagger', 1, { bag, maker: i % 2 ? 'Nobody' : null, durability, maximum: durability });
+}
 const treasureMaps = items.filter(({ kind }) => kind === 'fadedmap' || kind === 'ancientmap');
 for (let i = SETTLED - MENDERS; i < SETTLED; i++) {
   add('cloth', CLOTH, { owner: i + 1 });
@@ -268,6 +287,7 @@ let guilds: { guilds: number; members: number; wars: number; fallen: number; ove
 let rentDays = 0;
 let fullest = 0;
 let mended = 0;
+let [completed, halfway] = [0, 0];
 let fees = 0;
 let fallen = 0;
 let [opened, read] = [0, 0];
@@ -312,7 +332,7 @@ try {
         restless: false, arrive: false,
         work: (i) => ({
           town, tally, talk: { bots: PEOPLE, talk }, guild: { founder: i < FOUNDERS, loyal: true, fighter: (i >= BOTS && i < ALL - GHOSTS - HUNTERS) || (i >= FOUND && i < ROBBED) || (i >= WARRING && i < SELLING) },
-          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= SELLING ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0, sells: true } } : i >= WARRING ? { ...robber(i), robber: false } : i >= ROBBED ? slayer : i >= FOUND ? robber(i) : i >= SETTLED ? (i - SETTLED) % 2 ? { seeker: 'opens' as const } : { seeker: 'digs' as const, role: 'warrior' as const, favourite: 'sword' as const } : i >= SETTLED - MENDERS ? { mender: true } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
+          ...(i < TRADERS ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0 } } : i >= FILLING ? { filler: true } : i >= SELLING ? { partner: { name: botName(i ^ 1), asks: i % 2 === 0, sells: true } } : i >= WARRING ? { ...robber(i), robber: false } : i >= ROBBED ? slayer : i >= FOUND ? robber(i) : i >= SETTLED ? (i - SETTLED) % 2 ? { seeker: 'opens' as const } : { seeker: 'digs' as const, role: 'warrior' as const, favourite: 'sword' as const } : i >= SETTLED - MENDERS ? { mender: true } : i >= ALL + BUILDERS ? { keeper: kept } : i >= ALL ? { site: sites[i - ALL]! } : i < BOTS ? { start: STARTS[(i - TRADERS) % 4]! } : isHunter(i) ? { role: 'archer' as const, favourite: 'bow' as const } : { role: 'warrior' as const }),
         }),
       });
       // Long enough, now and then, to get far on the way to the healer.
@@ -368,6 +388,19 @@ try {
       ({ cloth, ingots: (SWORDS - done) * MENDING.amount, contracts: CLOTH - cloth - done, swords: SWORDS, mended: done, odd: 0 })));
     check('how many menders there are', repairs.length, MENDERS);
     mended = repairs.reduce((sum, { mended: done }) => sum + done, 0);
+    const orders = await query<{ daggers: number; filled: number; papers: number; gold: number; tools: number; worth: number }>(`
+      SELECT (count(*) FILTER (WHERE i.kind = 'dagger'))::int AS daggers, coalesce(sum((i.wants->>'filled')::int), 0)::int AS filled, (count(*) FILTER (WHERE i.kind = 'order'))::int AS papers,
+        coalesce(sum(i.amount) FILTER (WHERE i.kind = 'gold'), 0)::int AS gold, (count(*) FILTER (WHERE i.kind = 'hammer' AND i.maximum = ${STURDY * ITEM_KINDS.hammer.durability}))::int AS tools,
+        (SELECT coalesce(sum(amount), 0) FROM gold_log WHERE who = c.id AND reason = 'order')::int AS worth
+      FROM characters c LEFT JOIN items i ON i.owner = c.id OR i.bag IN (SELECT b.id FROM items b WHERE b.owner = c.id) WHERE c.id > ${FILLING} GROUP BY c.id ORDER BY c.id`);
+    check('fillers', orders, orders.map(({ filled, papers }, i) => {
+      const { amount, pays } = fillerOrder(i);
+      const done = ORDERS - papers;
+      return { daggers: amount * papers - filled, filled, papers, gold: done * pays, tools: i % 2 ? done : 0, worth: done * pays };
+    }));
+    check('how many fillers there are', orders.length, FILLERS);
+    completed = orders.reduce((sum, { papers }) => sum + ORDERS - papers, 0);
+    if (orders.some(({ filled }) => filled > 0)) halfway++;
     const hunts = await query<{ digger: number; left: number; chests: number; least: number; most: number; piles: number; paper: number }>(`
       SELECT c.id AS digger, (SELECT count(*) FROM items i WHERE i.id BETWEEN ${treasureMaps[0]!.id} AND ${treasureMaps.at(-1)!.id} AND ${heldBy('c.id')} AND i.kind IN ('fadedmap', 'ancientmap'))::int AS left,
         count(g.*)::int AS chests, coalesce(min(g.amount), 200)::int AS least, coalesce(max(g.amount), 900)::int AS most,
@@ -475,7 +508,7 @@ try {
     check('rent that waits at the signs', rents!.waiting, rents!.paid);
     if (rents!.vendors > 1) problems.push(`Kill ${kill}: a character rents ${rents!.vendors} spots`);
     const estate = await query<{ account: number; gold: number; other: number }>(`SELECT account, (SELECT coalesce(sum(amount), 0) FROM items WHERE kind = 'gold' AND owner = h.account)::int AS gold,
-      (SELECT coalesce(sum(amount), 0) FROM items WHERE kind = 'gold' AND owner BETWEEN ${SELLING + 1} AND ${PEOPLE} AND owner <> h.account AND (owner - ${SELLING + 1}) / 2 = (h.account - ${SELLING + 1}) / 2)::int AS other
+      (SELECT coalesce(sum(amount), 0) FROM items WHERE kind = 'gold' AND owner BETWEEN ${SELLING + 1} AND ${FILLING} AND owner <> h.account AND (owner - ${SELLING + 1}) / 2 = (h.account - ${SELLING + 1}) / 2)::int AS other
       FROM houses h WHERE id > ${KEEPERS / 2 + RUINS} AND id <= ${KEEPERS / 2 + RUINS + SELLERS / 2} ORDER BY id`);
     const landlords = estate.map(({ account }) => account);
     check('houses that are sold, and the gold for them', estate, estates.map((_, i) => ({ account: SELLING + 2 * i + 1 + (landlords[i] === SELLING + 2 * i + 2 ? 1 : 0), gold: 0, other: HOUSE_PRICE })));
@@ -528,6 +561,8 @@ try {
   if (kills > 5 && champions < kills / 4) problems.push('Too few champions fell');
   console.log(`Swords repaired by contract: ${mended}`);
   if (kills > 5 && mended < 50) problems.push('Too little was repaired by contract');
+  console.log(`Orders completed: ${completed}, and kills with half-filled ones: ${halfway}`);
+  if (kills > 5 && (completed < 10 || halfway < kills / 2)) problems.push('Too few orders were filled');
   console.log(`Most things in a crate: ${fullest}`);
   if (kills > 5 && (fullest < 5 || kept.turned < 3 || kept.furnished < 10)) problems.push('Too little was done with furniture');
   console.log(`Neglected houses that fell: ${fallen}`);

@@ -58,6 +58,10 @@ export type ClientMessage =
   | { type: 'craft'; kind: Craftable; material?: Material; x: number; y: number }
   /** Repairs an item the character carries or wears, likewise, itself or with a repair contract that it carries. */
   | { type: 'repair'; id: number; x: number; y: number; contract?: number }
+  /** Asks the shopkeeper for an order of a craft. */
+  | { type: 'askOrder'; skill: Craft }
+  /** Hands in what is in the backpack for an order there: what it asks for, or only what is better than that. */
+  | { type: 'handIn'; id: number; better: boolean }
   /** Writes a repair contract for a craft. */
   | { type: 'write'; skill: Craft }
   /** Turns an item in the backpack back into some of its material, likewise. */
@@ -165,7 +169,7 @@ export type Refusal = 'gone' | 'far' | 'full' | 'bankFull' | 'busy' | 'inside' |
   | 'locked' | 'trading' | 'absent' | 'soon' | 'over' | 'takeoff' | 'crowded' | 'peaceful' | 'claimed' | 'owned' | 'fixed'
   | 'dead' | 'ghost' | 'bandage' | 'healthy' | 'healing' | 'tended' | 'unskilled' | 'restarting' | 'housed' | 'homeless' | 'materials' | 'outside' | 'secured' | 'forbidden' | 'houseFull' | 'friendsFull' | 'paidAhead'
   | 'vendorsFull' | 'occupied' | 'stocked' | 'vendors' | 'filled' | 'vendorFull' | 'sold' | 'repriced' | 'idle'
-  | 'novice' | 'cloth'
+  | 'novice' | 'cloth' | 'noOrder' | 'unready' | 'unasked'
   | 'empty' | 'hunted' | 'padlocked'
   | 'spellbook' | 'noHerbs' | 'mana' | 'unlearned' | 'casting' | 'unseen' | 'inhuman' | 'lifeless'
   | 'unpoisoned' | 'immune' | 'useless' | 'sated' | 'blunt' | 'coated'
@@ -399,6 +403,10 @@ export type ServerMessage =
   | { type: 'outcome'; of: 'reported' | 'tooManyReports' | 'tooManyMutes' | 'failed' | 'noCommand' }
   /** What the receiver, an admin, gave itself. */
   | { type: 'given'; kind: ItemKind; amount: number }
+  /** For how many milliseconds the orders have been counted that wait at the shopkeeper. */
+  | { type: 'orders'; age: number }
+  /** So many were handed in for an order, and this is what came of it if that was the last of it. */
+  | { type: 'handedIn'; kind: ItemKind; amount: number; left: number; gold?: number; tool?: ItemKind }
   /** From an admin to everyone. */
   | { type: 'announce'; text: string }
   /** The world restarts in so many seconds, or not after all. */
@@ -473,7 +481,7 @@ export function cleanSpeech(text: string): string {
 }
 
 /** What `give` cannot make: these say or show something, or stay where they are. */
-const UNGIVABLE: ItemKind[] = ['map', 'fadedmap', 'ancientmap', 'contract', 'treasurechest', 'corpse'];
+const UNGIVABLE: ItemKind[] = ['map', 'fadedmap', 'ancientmap', 'contract', 'order', 'treasurechest', 'corpse'];
 export const GIFTS = (Object.keys(ITEM_KINDS) as ItemKind[]).filter((kind) => !UNGIVABLE.includes(kind));
 
 /** Things that do not stack go one at a time. */
@@ -548,6 +556,11 @@ export function parseClientMessage(text: string): ClientMessage | null {
       ? { type: 'repair', id, x, y, ...(contract && { contract }) } : null;
   }
   if (message.type === 'write') return CRAFTS.includes(message.skill as Craft) ? { type: 'write', skill: message.skill as Craft } : null;
+  if (message.type === 'askOrder') return CRAFTS.includes(message.skill as Craft) ? { type: 'askOrder', skill: message.skill as Craft } : null;
+  if (message.type === 'handIn') {
+    const { id, better } = message;
+    return isWhole(id, 1, MAX_ID) && typeof better === 'boolean' ? { type: 'handIn', id, better } : null;
+  }
   if (message.type === 'craft') {
     const { kind, material, x, y } = message;
     return typeof kind === 'string' && Object.hasOwn(RECIPES, kind) && (material === undefined || (isMaterial(material) && choicesFor(kind as Craftable).includes(material))) && isWhole(x, 0, MAX_ID) && isWhole(y, 0, MAX_ID)

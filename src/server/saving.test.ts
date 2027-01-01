@@ -66,7 +66,7 @@ async function play(port: number, name: string) {
 }
 
 const saved = async () => (await other.query<CharacterRecord>(
-  'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana, murders, fades FROM characters ORDER BY id',
+  'SELECT id, name, account, tint, looks, x, y, z, direction, template, skills, attributes, locks, health, mana, murders, fades, orders FROM characters ORDER BY id',
 )).rows;
 
 test('metals, what areas hold and what is in the bank are saved, and what is older than all these still loads', async () => {
@@ -91,7 +91,7 @@ test('metals, what areas hold and what is in the bank are saved, and what is old
 test('mana, murders and when they fade are saved with their character', async () => {
   const shard = await ShardDatabase.open(database.url);
   const world = { time: 0, ...people(['Ann']), removedItems: [], resources: [], gold: [] };
-  for (const some of [{ mana: 17, murders: 6, fades: 28_800_000 }, { mana: 4, murders: 5, fades: 1 }]) {
+  for (const some of [{ mana: 17, murders: 6, fades: 28_800_000, orders: 1_234.5 }, { mana: 4, murders: 5, fades: 1 }]) {
     await shard.save({ ...world, characters: [{ ...world.characters[0]!, ...some }] });
     expect((await shard.load()).characters.find(({ id }) => id === world.characters[0]!.id)).toMatchObject(some);
   }
@@ -127,6 +127,11 @@ test('houses are saved, changed and removed', async () => {
   expect(saved.items.find(({ id }) => id === 952)).toMatchObject({ maker: 'Ann', repairs: { skill: 'tailoring', level: 725 } });
   new Simulation({ random: Math.random, map: testMap(), ...saved });
   await expect(shard.save({ ...nothing, items: [{ ...contract, repairs: null }] })).rejects.toThrow(); // for no craft
+  const order = { ...contract, id: 956, kind: 'order' as const, maker: null, repairs: null, wants: { kind: 'mace' as const, amount: 10, material: 'copper' as const, filled: 0, pays: 500 } };
+  await shard.save({ ...nothing, items: [order] });
+  await shard.save({ ...nothing, items: [{ ...order, wants: { ...order.wants, filled: 4 } }] });
+  expect((await shard.load()).items.find(({ id }) => id === 956)).toMatchObject({ wants: { kind: 'mace', amount: 10, material: 'copper', filled: 4 } });
+  await expect(shard.save({ ...nothing, items: [{ ...order, wants: null }] })).rejects.toThrow(); // for nothing
   const properties = { damage: 5, undead: 1 };
   await shard.save({ ...nothing, items: [{ ...lying, id: 955, kind: 'sword', amount: 1, expires: 5, properties }] });
   expect((await shard.load()).items.find(({ id }) => id === 955)).toMatchObject({ properties });
@@ -345,7 +350,7 @@ test('a character whose tile was built over is moved to the starting area', asyn
 });
 
 const savedItems = async () => (await other.query<ItemRecord>(
-  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs, doses, chart, properties FROM items ORDER BY id',
+  'SELECT id, kind, amount, owner, bag, slot, x, y, z, expires, maker, durability, maximum, material, corpse, banked, fixed, vendor, price, each, turned, repairs, wants, doses, chart, properties FROM items ORDER BY id',
 )).rows;
 
 test('items stay where they were after a restart, and their time on the ground carries on', async () => {

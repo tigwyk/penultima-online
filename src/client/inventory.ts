@@ -33,6 +33,7 @@ import { FirstSteps } from './first-steps.ts';
 import { drawItem } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
 import type { Crime } from '../shared/lawless.ts';
+import type { MusicControls } from './music.ts';
 import { Radar } from './radar.ts';
 import { ShopRow } from './shop-row.ts';
 import { TradeWindow, type TradeView } from './trade-window.ts';
@@ -201,6 +202,7 @@ export class Inventory {
   private lookedAt: number | null = null;
   private readonly skills: ItemWindow;
   private readonly help: ItemWindow;
+  private readonly music: ItemWindow;
   /** What a newcomer could try, ticked off from here and from the world. */
   readonly firstSteps: FirstSteps;
   /** What can be made and repaired at a station, shown while the character is at it, or anywhere. */
@@ -287,7 +289,7 @@ export class Inventory {
   readied = false;
   private pointer: { at: Point; target: EventTarget | null } | null = null;
 
-  constructor(canvas: HTMLCanvasElement, ground: Ground, send: (message: ClientMessage) => void) {
+  constructor(canvas: HTMLCanvasElement, ground: Ground, send: (message: ClientMessage) => void, music: MusicControls) {
     this.canvas = canvas;
     this.ground = ground;
     this.send = send;
@@ -312,6 +314,12 @@ export class Inventory {
     this.firstSteps = new FirstSteps(steps, ground.ownId());
     this.help = this.addWindow('Help', () => this.toggle(this.help));
     this.fillHelp();
+    this.music = this.addWindow('Music', () => this.toggle(this.music));
+    this.music.content.className = 'music';
+    this.music.content.append($<HTMLTemplateElement>('#music').content.cloneNode(true));
+    music.fill(this.music.content, this.listeners.signal);
+    this.music.openAt(334, 12);
+    this.music.element.hidden = true;
     this.craft = this.addWindow('Crafting', () => this.closeCraft());
     this.craft.content.className = 'craft';
     this.craft.moveTo(12, 12);
@@ -337,7 +345,7 @@ export class Inventory {
     const { signal } = this.listeners;
     const panels = $('#panels');
     panels.hidden = false;
-    for (const [id, panel] of [['pack', this.pack], ['worn', this.worn], ['skills', this.skills], ['help', this.help]] as const) {
+    for (const [id, panel] of [['pack', this.pack], ['worn', this.worn], ['skills', this.skills], ['music', this.music], ['help', this.help]] as const) {
       $(`#show-${id}`).addEventListener('click', () => this.toggle(panel), { signal });
       pressWhileOpen(id, panel.element, signal);
     }

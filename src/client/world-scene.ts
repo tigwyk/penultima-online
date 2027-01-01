@@ -39,6 +39,7 @@ import { ART_SIZE, drawItem, EDGE, EDGED_SIZE } from './item-art.ts';
 import { ItemWindow } from './item-window.ts';
 import { Magic, loadSpells } from './magic.ts';
 import { ART_SCALE, MapView } from './map-view.ts';
+import { placeAt, type MusicControls } from './music.ts';
 import { createWrecks, loadWrecks } from './wrecks.ts';
 import { buildAtlas, loadTiles } from './tile-atlas.ts';
 import { Follower, Walker, type Step } from './walker.ts';
@@ -404,6 +405,7 @@ export class WorldScene extends Phaser.Scene {
   /** The region the player was last told about. */
   private region: string | null = null;
   private readonly chat: Chat;
+  private readonly music: MusicControls;
   private readonly id: number;
   private readonly name: string;
   private readonly walker: Walker;
@@ -433,6 +435,8 @@ export class WorldScene extends Phaser.Scene {
   /** Whether the player has said that it means to become a criminal. */
   private confirmedCrime = false;
   private borderQuestion: ItemWindow | null = null;
+  /** How the altar stands, while the player is near it. */
+  private altar: AltarState | null = null;
   /** What burns in the braziers of the altar. */
   private altarFires: Phaser.GameObjects.Image[] = [];
   private crimeQuestion: ItemWindow | null = null;
@@ -475,7 +479,7 @@ export class WorldScene extends Phaser.Scene {
   private keys!: Record<'W' | 'A' | 'S' | 'D' | 'SHIFT', Phaser.Input.Keyboard.Key>;
   private readonly drawn = new Set<Look>();
 
-  constructor(connection: Connection, map: WorldMap, chat: Chat, welcome: Welcome) {
+  constructor(connection: Connection, map: WorldMap, chat: Chat, welcome: Welcome, music: MusicControls) {
     super('world');
     const { id, name, looks, worn, x, y, direction } = welcome;
     this.connection = connection;
@@ -484,6 +488,7 @@ export class WorldScene extends Phaser.Scene {
     this.open = landFor(this.map, opens);
     const way = landFor(this.map, opens, (tile) => this.furnitureAt(tile)?.fixed !== undefined);
     this.chat = chat;
+    this.music = music;
     this.id = id;
     this.name = name;
     this.looks = looks;
@@ -1098,6 +1103,7 @@ export class WorldScene extends Phaser.Scene {
     this.ghostPanel.update(this.walker.tile, this.crimes.get(this.id) === 'murderer');
     const region = this.map.map.regionAt(this.walker.tile);
     if (region && region !== this.region) this.chat.notice(`${this.region = region}.`);
+    this.music.go(placeAt(this.map.map, this.walker.tile, this.altar));
 
     const lawless = isLawless(this.map.map, this.walker.tile);
     if (lawless === this.lawless) this.crossedAt = null;
@@ -1247,7 +1253,7 @@ export class WorldScene extends Phaser.Scene {
         this.maybeHeavy ||= this.burden.weight + message.amount * kindOf(message).weight > this.burden.limit;
       }
       this.connection.send(message);
-    });
+    }, this.music);
   }
 
   /** The server decides; this tells the player beforehand. */
@@ -1307,6 +1313,7 @@ export class WorldScene extends Phaser.Scene {
 
   /** Lights a brazier for every wave that is beaten, all of them blue while the altar rests, and writes how it stands. */
   private showAltar(state: AltarState | null): void {
+    this.altar = state;
     for (const image of this.altarFires) image.destroy();
     this.altarFires = [];
     const altar = this.map.map.altar;

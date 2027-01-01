@@ -104,6 +104,23 @@ export const ICONS = {
 ......kook......
 ......kkkk......
 ................`,
+  music: `
+................
+......kkkkkkkk..
+.....kYyyyyyyk..
+.....kyyyyyyyk..
+.....kykkkkkyk..
+.....kyk...kyk..
+.....kyk...kyk..
+.....kyk...kyk..
+.....kyk...kyk..
+.....kyk...kyk..
+..kkkkyk.kkkyk..
+.kYyyyykkYyyyk..
+.kyyyyokkyyyok..
+.koyyokkkoyokk..
+..kkkk...kkk....
+................`,
   muted: `
 ................
 ..kkkkkkkkkkk...

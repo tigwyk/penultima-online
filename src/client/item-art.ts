@@ -4,7 +4,7 @@ import type { Material } from '../shared/materials.ts';
 /** Pictures are 16 x 16 and shown at twice that size, like the characters. */
 export const ART_SIZE = 16;
 
-const PALETTE: Record<string, string> = {
+export const PALETTE: Record<string, string> = {
   k: '#1c1410', // outlines
   y: '#f6c945', Y: '#fff0a0', o: '#b67a1e', // gold
   g: '#7d7f86', G: '#a9acb3', d: '#4e5058', r: '#a8542c', // stone, iron and rust
@@ -1158,13 +1158,17 @@ kbTBTTTTBTTTBTbk
 };
 
 export function drawItem({ kind, material }: { kind: ItemKind; material?: Material }): HTMLCanvasElement {
+  return drawRows(ART[kind], (letter) => (material && !(letter === 'r' && NOT_RUST.includes(kind)) ? COLOURS[material][letter] : undefined));
+}
+
+/** Draws one letter for each pixel, in the colours above or others. */
+export function drawRows(rows: string, otherColour: (letter: string) => string | undefined): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = ART_SIZE;
   const context = canvas.getContext('2d')!;
-  ART[kind].trim().split('\n').forEach((row, y) => {
+  rows.trim().split('\n').forEach((row, y) => {
     [...row].forEach((letter, x) => {
-      const other = material && !(letter === 'r' && NOT_RUST.includes(kind)) ? COLOURS[material][letter] : undefined;
-      const color = other ?? PALETTE[letter];
+      const color = otherColour(letter) ?? PALETTE[letter];
       if (!color) return;
       context.fillStyle = color;
       context.fillRect(x, y, 1, 1);

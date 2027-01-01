@@ -3,6 +3,7 @@ import { CLOSE, type ServerMessage } from '../shared/protocol.ts';
 import type { Choice } from '../shared/templates.ts';
 import type { WorldMap } from '../shared/world-map.ts';
 import { AccountScreen, DENIALS } from './account.ts';
+import { drawBar } from './bar.ts';
 import { Chat } from './chat.ts';
 import { connect } from './connection.ts';
 import { askChoice, hideChoice } from './create.ts';
@@ -22,6 +23,7 @@ const retrying = document.querySelector<HTMLElement>('#retrying')!;
 const stopButton = document.querySelector<HTMLButtonElement>('#stop')!;
 const leaveButton = document.querySelector<HTMLButtonElement>('#leave')!;
 
+drawBar();
 let hideTitle: (() => void) | null = showTitle();
 
 const FIRST_RETRY_MS = 1_000;

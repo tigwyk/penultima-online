@@ -143,7 +143,9 @@ export class Chat {
   }
 
   private showMuted(names: string[]): void {
-    $('#show-muted').textContent = `Muted: ${names.length}`;
+    const button = $('#show-muted');
+    button.ariaLabel = button.querySelector('.tip-name')!.textContent = `Muted: ${names.length}`;
+    button.querySelector('.count')!.textContent = names.length > 0 ? String(names.length) : '';
     this.muted.querySelector('p')!.hidden = names.length > 0;
     this.muted.querySelector('ul')!.replaceChildren(...names.map((name) => {
       const row = document.createElement('li');

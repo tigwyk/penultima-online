@@ -55,7 +55,23 @@
       #welcome #leaving button { font-size: 14px; padding: 4px 10px; }
       body:has(#bar:not([hidden])) #pages { display: none; }
       #bar { position: fixed; right: 12px; bottom: 12px; user-select: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 24px; }
-      #panels, #session { display: flex; gap: 8px; }
+      #panels, #session { display: flex; gap: 6px; }
+      #bar button { position: relative; display: grid; place-items: center; width: 42px; height: 42px; padding: 0; background: var(--stone); border: 2px solid var(--rim); }
+      #bar button:hover { border-color: var(--gold); }
+      #bar button[aria-pressed='true'] { background: #4a3a18; border-color: var(--gold); box-shadow: inset 0 2px 5px #000; }
+      #bar canvas { width: 32px; height: 32px; image-rendering: pixelated; }
+      #bar .name { display: none; position: absolute; bottom: calc(100% + 6px); padding: 3px 8px; color: var(--cream); background: var(--well); border: 1px solid var(--rim); font: 15px/1.4 system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+      #session .name { right: 0; } /* or it would leave the screen */
+      #bar button:is(:hover, :focus-visible) .name { display: block; }
+      #bar .short { display: none; font: 11px/13px system-ui, sans-serif; color: var(--cream); }
+      #bar .count { position: absolute; right: 2px; bottom: 0; color: #fff; font: 700 12px/1.2 system-ui, sans-serif; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 3px #000; }
+      /* Without a mouse there is no hover, so the names stand below the icons. */
+      @media (max-width: 600px), (hover: none) {
+        #bar button { height: 54px; align-content: center; }
+        #bar .short { display: block; }
+        #bar button .name.name { display: none; }
+        #bar .count { bottom: 14px; }
+      }
       #restart {
         position: fixed; left: 50%; top: 12px; translate: -50%; margin: 0; padding: 6px 14px; pointer-events: none;
         background: var(--stone); border: 4px double var(--gold); color: var(--gold); font: 600 17px/1.4 var(--serif); font-variant-numeric: tabular-nums;
@@ -233,12 +249,12 @@
       @media (max-width: 1400px) {
         .health, .ghost { left: auto; right: 12px; translate: none; }
         #bar { bottom: calc(60px + var(--lawless, 0px) + var(--unseen, 0px) + var(--mana, 0px) + var(--move, 0px) + var(--sated, 0px)); }
-        .ghost { bottom: calc(104px + var(--lawless, 0px) + var(--unseen, 0px)); }
+        .ghost { bottom: calc(124px + var(--lawless, 0px) + var(--unseen, 0px)); }
         body:has(.mana:not([hidden])) { --mana: 26px; }
         body:has(.special:not([hidden])) { --move: 40px; }
         body:has(.sated:not([hidden])) { --sated: 22px; }
       }
-      /* The buttons in two rows, or they would cover the chat. */
+      /* The buttons in more rows where they would cover the chat. */
       @media (min-width: 601px) and (max-width: 1200px) {
         #bar { max-width: calc(100vw - 456px); }
         #panels { flex-wrap: wrap; justify-content: flex-end; }
@@ -425,16 +441,16 @@
       ::backdrop { background: #0009; }
       dialog form, dialog label { display: grid; gap: 10px; }
       dialog label { gap: 4px; }
-      /* A phone, which has no keys either: the log above the buttons, and those in two rows. */
+      /* A phone, which has no keys either: the log above the buttons, which fill one row. */
       @media (max-width: 600px) {
-        #bar { gap: 8px; }
-        #bar kbd, .special kbd, .actions kbd { display: none; }
+        #bar { left: 12px; flex-wrap: nowrap; gap: 3px; }
+        .special kbd, .actions kbd { display: none; }
         .trail { left: 50% !important; top: 72px !important; max-width: calc(100vw - 24px); }
-        #panels { gap: 3px; }
-        #panels button { padding: 6px 5px; font-size: 14px; }
-        #chat { bottom: calc(150px + var(--lawless, 0px) + var(--unseen, 0px) + var(--mana, 0px) + var(--move, 0px)); }
+        #panels, #session { display: contents; }
+        #bar button { flex: 1; width: auto; min-width: 0; max-width: 48px; }
+        #chat { bottom: calc(126px + var(--lawless, 0px) + var(--unseen, 0px) + var(--mana, 0px) + var(--move, 0px) + var(--sated, 0px)); }
         #log { max-height: 6em; }
-        .ghost { bottom: calc(250px + var(--lawless, 0px) + var(--unseen, 0px)); }
+        .ghost { bottom: calc(226px + var(--lawless, 0px) + var(--unseen, 0px)); }
         .house, .vendor { max-height: calc(100vh - 230px); }
         .guild { max-height: calc(100vh - 290px); }
       }
@@ -612,16 +628,16 @@
     <div id="windows" hidden></div>
     <div id="bar" hidden>
       <div id="panels" hidden>
-        <button id="show-pack" type="button">Backpack <kbd>I</kbd></button>
-        <button id="show-worn" type="button">Worn <kbd>C</kbd></button>
-        <button id="show-skills" type="button">Skills <kbd>K</kbd></button>
-        <button id="show-guild" type="button">Guild <kbd>P</kbd></button>
-        <button id="show-radar" type="button">Radar <kbd>M</kbd></button>
-        <button id="show-help" type="button">Help <kbd>?</kbd></button>
+        <button id="show-pack" type="button" aria-label="Backpack"><span class="name" aria-hidden="true"><span class="tip-name">Backpack</span> <kbd>I</kbd></span><span class="short" aria-hidden="true">Pack</span></button>
+        <button id="show-worn" type="button" aria-label="Worn"><span class="name" aria-hidden="true"><span class="tip-name">Worn</span> <kbd>C</kbd></span><span class="short" aria-hidden="true">Worn</span></button>
+        <button id="show-skills" type="button" aria-label="Skills"><span class="name" aria-hidden="true"><span class="tip-name">Skills</span> <kbd>K</kbd></span><span class="short" aria-hidden="true">Skills</span></button>
+        <button id="show-guild" type="button" aria-label="Guild"><span class="name" aria-hidden="true"><span class="tip-name">Guild</span> <kbd>P</kbd></span><span class="short" aria-hidden="true">Guild</span></button>
+        <button id="show-radar" type="button" aria-label="Radar"><span class="name" aria-hidden="true"><span class="tip-name">Radar</span> <kbd>M</kbd></span><span class="short" aria-hidden="true">Radar</span></button>
+        <button id="show-help" type="button" aria-label="Help"><span class="name" aria-hidden="true"><span class="tip-name">Help</span> <kbd>?</kbd></span><span class="short" aria-hidden="true">Help</span></button>
       </div>
       <div id="session">
-        <button id="show-muted" type="button"></button>
-        <button id="leave" type="button">Leave</button>
+        <button id="show-muted" type="button" aria-label="Muted"><span class="name" aria-hidden="true"><span class="tip-name">Muted</span></span><span class="short" aria-hidden="true">Muted</span><span class="count" aria-hidden="true"></span></button>
+        <button id="leave" type="button" aria-label="Leave"><span class="name" aria-hidden="true"><span class="tip-name">Leave</span></span><span class="short" aria-hidden="true">Leave</span></button>
       </div>
     </div>
     <p id="restart" hidden></p>

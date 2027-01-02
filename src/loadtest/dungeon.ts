@@ -420,7 +420,7 @@ const hunts: Record<string, { styles: Style[]; treasure?: TreasureMap }> = {
   'Three warriors among knights': { styles: ['warrior', 'warrior', 'warrior'] },
 };
 /** Who stays for an hour where these live, and where that is. */
-const STAYS = { knights: { x: 18, y: 14 }, 'bandits on the west road': { x: 16, y: 128 }, 'the bandit chief': { x: 68, y: 52 }, 'bandits in the Lawless Lands': { x: 178, y: 196 } };
+const STAYS = { knights: { x: 18, y: 14 }, 'bandits on the west road': { x: 16, y: 128 }, 'the bandit chief': { x: 68, y: 52 }, 'bandits in the Lawless Lands': { x: 178, y: 190 } };
 const stays: Record<string, { styles: Style[]; at: Point }> = Object.fromEntries(Object.entries(STAYS).flatMap(([who, at]) => [
   [`One warrior with ${who}`, { styles: ['warrior'], at }], [`Two warriors with ${who}`, { styles: ['warrior', 'warrior'], at }],
 ]));

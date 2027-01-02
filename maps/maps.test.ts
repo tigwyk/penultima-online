@@ -202,6 +202,19 @@ test('bandits wait on roads far from the town, out of reach of where newcomers g
   }
 });
 
+test('bandits leave a way past, except in the pass into the crags', async () => {
+  const map = await loadMap();
+  const start = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
+  const hunters = map.spawnAreas.filter(({ monster }) => MONSTERS[monster].nature === 'hunts');
+  const isBandit = ({ monster }: { monster: MonsterKind }) => 'human' in MONSTERS[monster];
+  const sees = ({ x, y, width, height }: Rect, tile: Point) => contains({ x: x - NOTICE_RANGE, y: y - NOTICE_RANGE, width: width + 2 * NOTICE_RANGE, height: height + 2 * NOTICE_RANGE }, tile);
+  const unseenBy = (areas: readonly Rect[]) => distancesTo({ isOpen: (tile) => map.isOpen(tile) && !areas.some((area) => sees(area, tile)), wallsAt: (tile) => map.wallsAt(tile) }, map.size, start);
+  const [without, now] = [unseenBy(hunters.filter((area) => !isBandit(area))), unseenBy(hunters)];
+  const cutOff = tilesIn({ x: 0, y: 0, width: map.size, height: map.size }).filter((tile) => without[tile.y * map.size + tile.x]! >= 0 && now[tile.y * map.size + tile.x]! < 0
+    && !hunters.some((area) => isBandit(area) && sees(area, tile)));
+  expect(cutOff.filter((tile) => map.regionAt(tile) !== 'Greymantle Crags').length).toBeLessThan(20); // a few tiles in a corner by the east road
+});
+
 test('every region can be walked to and is told apart, and the bridge is the only way south', async () => {
   const map = await loadMap();
   const start = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;

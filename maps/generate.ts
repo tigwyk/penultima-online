@@ -324,7 +324,7 @@ const CAMPS = ([
   [16, 128, 10, [['bandit', 3], ['cutthroat', 1]]], // the west road
   [175, 133, 8, [['bandit', 3], ['cutthroat', 1]]], // the east road
   [68, 52, 10, [['bandit', 2], ['cutthroat', 2], ['chief', 1]]], // the pass into the crags
-  [178, 196, 10, [['bandit', 2], ['cutthroat', 3]]], // the road in the Lawless Lands
+  [178, 190, 10, [['bandit', 2], ['cutthroat', 3]]], // beside the road in the Lawless Lands, with a way past
 ] as const).flatMap(([x, y, size, who]) => who.map(([name, limit]) => ({ name, limit, x, y, width: size, height: size })));
 
 /** Each flock of sheep has a shepherd dog, but not always. */
@@ -683,7 +683,7 @@ export function generate(seed: number) {
   );
 
   // The fires of the bandits, all that shows their camps from afar
-  place([20, 133, 'FirePlace'], [179, 139, 'FirePlace'], [72, 56, 'FirePlace'], [180, 201, 'FirePlace']);
+  place([20, 133, 'FirePlace'], [179, 139, 'FirePlace'], [72, 56, 'FirePlace'], [180, 196, 'FirePlace']);
 
   // The graveyard: rows of graves with room between them
   plot(195, 14, 214, 30, 'Ground C3');

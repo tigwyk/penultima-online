@@ -1,5 +1,6 @@
 import { isDrawnSize, type Chart, type DrawnSize } from './charts.ts';
 import { CRAFTS, RECIPES, choicesFor, type Craftable, type Craft } from './crafting.ts';
+import type { Haul } from './fishing.ts';
 import { HOUSE_DESIGNS, MAX_HOUSE_NAME, MAX_PRICE, MAX_RENT, MOST_WEEKS, NEGLECT_MS, VENDORS, WEEK_MS, type DoorSide, type HouseDesign, type HouseView, type Obstacle, type Sale } from './houses.ts';
 import type { AltarState } from './altar.ts';
 import { RANKS, isGuildName, isGuildSign, type GuildCommand, type GuildNews, type GuildView, type InvitationView, type Rank, type Victory } from './guilds.ts';
@@ -108,6 +109,8 @@ export type ClientMessage =
   | { type: 'answer'; yes: boolean }
   /** Asks the healer or the hermit for life, whoever is near. */
   | { type: 'healer' }
+  /** Pulls in the line while fishing. */
+  | { type: 'pull' }
   /** Asks the forester how the deer are. */
   | { type: 'forester' }
   /** Builds the house of a deed in the backpack. */
@@ -188,7 +191,7 @@ export type Denial = 'taken' | 'reserved' | 'full' | 'playing' | 'agree' | 'crow
 export type Hindrance = 'tool' | 'needed' | 'target' | 'far' | 'empty' | 'heavy' | 'materials' | 'skill'
   | 'unrepairable' | 'spent' | 'whole' | 'unrecyclable' | 'takeoff' | 'locked' | 'craft' | 'beyond' | 'nolock'
   | 'emptied' | 'hunted' | 'tooHard' | 'hurt'
-  | 'paper' | 'sheet' | 'underground' | 'unreadable' | 'dugUp' | 'opened' | 'digger' | 'mapless';
+  | 'nospot' | 'paper' | 'sheet' | 'underground' | 'unreadable' | 'dugUp' | 'opened' | 'digger' | 'mapless';
 
 /** Someone or something that can be followed, and about how many tiles away it is. */
 export interface Track {
@@ -250,6 +253,8 @@ export type ServerMessage =
     worn?: Worn;
     /** What it works with, if it does. */
     tool?: Worn[number];
+    /** Where its line is, if it fishes. */
+    spot?: Point;
     /** What it is casting, if it is. */
     casting?: Spell;
     monster?: MonsterKind; golden?: true; ghost?: boolean; poisoned?: boolean;
@@ -298,7 +303,13 @@ export type ServerMessage =
   | { type: 'leave'; id: number; died?: boolean }
   | ({ type: 'step'; id: number; direction: Direction; run: boolean } & Position)
   /** Someone in view, or the receiver, began to work, facing this way. Ore is smelted without a tool. */
-  | { type: 'work'; id: number; direction: Direction; tool?: Worn[number] }
+  | { type: 'work'; id: number; direction: Direction; tool?: Worn[number]; spot?: Point }
+  /** A fish bites at the line of someone in view, or of the receiver. */
+  | { type: 'bite'; id: number }
+  /** And the line came in, and goes out again. Only whoever fishes is told with what. */
+  | { type: 'haul'; id: number; what?: Haul }
+  /** Every fishing spot in view, after each change. */
+  | { type: 'spots'; spots: Point[] }
   /** And stopped, or could not begin. Only the worker is told why, unless it chose to. */
   /** `tool` is what is missing when something is `needed`. */
   | { type: 'rest'; id: number; reason?: Hindrance; tool?: ItemKind }
@@ -615,7 +626,7 @@ export function parseClientMessage(text: string): ClientMessage | null {
     return isWhole(id, 1, MAX_ID) && isWhole(on, 1, MAX_ID) && isDrawnSize(size) ? { type: 'draw', id, on, size } : null;
   }
   if (message.type === 'answer') return typeof message.yes === 'boolean' ? { type: 'answer', yes: message.yes } : null;
-  if (message.type === 'healer' || message.type === 'forester' || message.type === 'agree' || message.type === 'hide' || message.type === 'search' || message.type === 'track') return { type: message.type };
+  if (message.type === 'healer' || message.type === 'pull' || message.type === 'forester' || message.type === 'agree' || message.type === 'hide' || message.type === 'search' || message.type === 'track') return { type: message.type };
   if (message.type === 'follow') return message.id === null || isWhole(message.id, -MAX_ID, MAX_ID) ? { type: 'follow', id: message.id } : null;
   if (message.type === 'accuse') {
     const { id, yes } = message;

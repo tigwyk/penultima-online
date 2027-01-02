@@ -33,6 +33,7 @@ const SKILL_USES: Record<Skill, string> = {
   meditation: 'Mana returns faster, but not in metal armour.',
   mining: 'Dig ore from rocks and smelt it.',
   lumberjacking: 'Chop trees for logs.',
+  fishing: 'Catch fish from the shore.',
   blacksmithing: 'Make and repair weapons and armour.',
   tinkering: 'Make and repair tools.',
   carpentry: 'Make bows, arrows, staves and shields of wood.',

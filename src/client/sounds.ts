@@ -11,6 +11,7 @@ import { wireSwitch } from './music.ts';
 export const SOUNDS = {
   miss: 3, blade: 3, blunt: 3, fist: 3, block: 3, bow: 1, arrow: 1, special: 1, breath: 1, falls: 2, youdie: 1, poisoned: 1,
   casting: 1, fizzle: 1, heal: 1, greaterheal: 1, cure: 1, firedart: 1, fireball: 1, chill: 1, lightning: 1, poison: 1,
+  cast: 1, bite: 1, haul: 1,
   mine: 3, chop: 3, anvil: 3, workbench: 3, forge: 1, smash: 2, made: 1, fails: 1,
   gold: 2, bag: 2, chest: 1, lock: 1, breaks: 2, bandage: 2, potion: 1, map: 2, dug: 1, found: 1, tenth: 1,
 };

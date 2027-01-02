@@ -53,6 +53,7 @@ export const FIRST_STEPS = {
   herb: { what: 'Pick a herb', how: 'Garlic grows 30 steps up from the square, just outside the town. Double-click a plant when you stand next to it.' },
   mine: { what: 'Mine some ore', how: 'The rocks are straight up from the square. Double-click your pickaxe, then a rock.' },
   chop: { what: 'Chop some wood', how: 'Double-click your axe, then a tree.' },
+  fish: { what: 'Catch a fish', how: 'The nearest water is 20 steps left of the square. Look for ripples, double-click your fishing rod, then the ripples. Press F when the float goes under.' },
   smelt: { what: 'Smelt the ore', how: 'The smithy is up and left of the square. Double-click the ore, then the forge.' },
   smith: { what: 'Make or repair a dagger', how: 'Double-click the anvil in the smithy.' },
   tinker: { what: 'Make or repair a tool', how: 'The workshop is across the road from the smithy. Double-click the workbench.' },
@@ -98,6 +99,7 @@ const BY_SKILL: Record<Skill, { gear: readonly (readonly [ItemKind, number])[]; 
   meditation: { gear: [], steps: [] },
   mining: { gear: [['pickaxe', 1]], steps: ['mine'] },
   lumberjacking: { gear: [['axe', 1]], steps: ['chop'] },
+  fishing: { gear: [['fishingrod', 1]], steps: ['fish'] },
   blacksmithing: {
     gear: [['hammer', 1], ['ingot', 8]],
     steps: ['smelt', 'smith'],

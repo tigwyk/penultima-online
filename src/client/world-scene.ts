@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { WEAPONS } from '../shared/combat.ts';
 import { CONTRACT, isCraftable, makesOf, recipeOf, recycled } from '../shared/crafting.ts';
 import { BANK_ITEMS, ITEM_KINDS, countLabel, itemLabel, kindOf, nameOf, type ItemKind, type ItemView, type Place, type Worn } from '../shared/items.ts';
+import { CAST_MS, canCast } from '../shared/fishing.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { LOOKS, looksFrom, type Looks } from '../shared/looks.ts';
 import { WAVES, braziersOf, type AltarState } from '../shared/altar.ts';
@@ -28,6 +29,7 @@ import { Land, MAX_FRIENDS, MOST_WEEKS, NEGLECT_MS, VENDOR_ITEMS, distanceToHous
 import { contains, sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { VIEW_RANGE, canReach, canStep, distance, hasLine, stepDuration, type Terrain } from '../shared/world.ts';
 import { ABOVE_ALL, Mist, addFire, createAtmosphere, loadFlames } from './atmosphere.ts';
+import { Fishing, HAULS, spotNear } from './fishing.ts';
 import { Bursts, type Struck } from './bursts.ts';
 import type { Chat } from './chat.ts';
 import type { Connection } from './connection.ts';
@@ -321,6 +323,7 @@ const HINDRANCES: Record<Hindrance, string> = {
   locked: 'That is offered in your trade. Take it back first.',
   craft: 'That contract is for another craft.',
   beyond: 'Whoever wrote that contract was not skilled enough for this.',
+  nospot: 'Nothing bites there. Look for ripples on the water.',
   nolock: 'A lockpick only works on a practice lock or a locked chest.',
   emptied: 'That chest is empty now. It fills again with time.',
   hunted: 'Something is after you. Shake it off or kill it before you open that.',
@@ -464,8 +467,9 @@ export class WorldScene extends Phaser.Scene {
   private lifeOffer: ItemWindow | null = null;
   private readonly closing = new AbortController();
   /** Which way those who work are facing and what tool they use, by their id. */
-  private readonly working = new Map<number, { direction: Direction; tool?: Worn[number]; hit?: boolean }>();
+  private readonly working = new Map<number, { direction: Direction; tool?: Worn[number]; spot?: Point; hit?: boolean }>();
   private bursts!: Bursts;
+  private fishing!: Fishing;
   private magic!: Magic;
   private mist!: Mist;
   private sky!: Sky;
@@ -533,6 +537,7 @@ export class WorldScene extends Phaser.Scene {
         this.setCrime(id, message.crime ?? null);
         this.colour(id);
         if (message.working) this.working.set(id, message);
+        if (message.spot) this.fishing.cast(id, message.spot, performance.now() - CAST_MS);
         if (message.casting) this.magic.begin(id, message.casting);
         this.dress(id);
         this.inventory.showFigure(id);
@@ -613,6 +618,7 @@ export class WorldScene extends Phaser.Scene {
         this.enemies.delete(message.id);
         this.setCrime(message.id, null);
         this.working.delete(message.id);
+        this.fishing.end(message.id);
         this.swings.delete(message.id);
         this.arrivals.delete(message.id);
         this.magic.end(message.id);
@@ -621,9 +627,35 @@ export class WorldScene extends Phaser.Scene {
       case 'work':
         this.working.set(message.id, message);
         this.dress(message.id);
+        if (message.spot) this.showCast(message.id, message.spot);
+        break;
+      case 'bite': {
+        const line = this.fishing.lineOf(message.id);
+        if (!line) break;
+        this.fishing.bite(message.id, performance.now());
+        this.hearAt(line.spot, 'bite', 0, message.id === this.id);
+        if (message.id !== this.id) break;
+        const { x, y } = tileToScreen(line.spot);
+        this.bars.float('Pull!', 'cast', { x, y: y - 12 }, 0);
+        break;
+      }
+      case 'haul': {
+        const line = this.fishing.lineOf(message.id);
+        const figure = this.figure(message.id);
+        if (!line || !figure) break;
+        const { spot } = line;
+        this.fishing.haul(message.id, figure, performance.now(), message.what);
+        if (message.what) this.chat.notice(HAULS[message.what]);
+        if (!message.what || !['early', 'late'].includes(message.what)) this.hearAt(spot, 'haul', 0, message.id === this.id);
+        this.hearAt(spot, 'cast', CAST_MS, message.id === this.id);
+        break;
+      }
+      case 'spots':
+        this.fishing.spots = message.spots;
         break;
       case 'rest':
         this.working.delete(message.id);
+        this.fishing.end(message.id);
         this.dress(message.id);
         if (message.tool) this.chat.notice(`You need a ${ITEM_KINDS[message.tool].one} in your backpack.`);
         else if (message.reason) this.chat.notice(HINDRANCES[message.reason]);
@@ -1097,6 +1129,7 @@ export class WorldScene extends Phaser.Scene {
     this.mist = new Mist(this);
     this.sky = new Sky(this, ABOVE_ALL);
     this.bursts = new Bursts(this, this.map);
+    this.fishing = new Fishing(this);
     this.createAnimations();
     this.avatar = this.addFigure('player', this.looks, this.worn);
     this.addResident('shopkeeper');
@@ -1165,6 +1198,11 @@ export class WorldScene extends Phaser.Scene {
       this.chat.notice(lawless ? 'You are in the Lawless Lands. Anyone may attack you here, and take all you carry if you die.' : 'You are back in the Heartland, where no player can harm you.');
     }
 
+    this.fishing.update(now, (id) => {
+      const sprite = this.figure(id);
+      const mover = id === this.id ? this.walker : this.others.get(id)?.mover;
+      return sprite && mover && { x: sprite.x, y: sprite.y, depth: sprite.depth, direction: mover.direction };
+    });
     this.mapView.update(this.avatar, this.scale.width / ZOOM, this.scale.height / ZOOM, this.walker.tile);
     const { strengths, news } = this.witness.look(region, Date.now());
     if (news) this.chat.notice(news);
@@ -1233,6 +1271,9 @@ export class WorldScene extends Phaser.Scene {
         // An empty one only when there is no other, so that the player is told.
         return this.nearest(places.filter((tile) => !this.mapView.isBroken(tile))) ?? this.nearest(places);
       },
+      spotUnder: (screen) => spotNear(this.fishing.spots, worldAt(screen)),
+      spotAtHand: () => this.nearest(this.fishing.spots.filter((spot) => canCast(sightOf(this.map), this.walker.tile, spot))),
+      ownLine: () => this.fishing.lineOf(this.id)?.spot ?? null,
       breakableUnder: (screen) => {
         const point = worldAt(screen);
         // A chest also when it cannot be opened, so that the player is told why.
@@ -1499,6 +1540,11 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** Something that concerns only the player. */
+  private showCast(id: number, spot: Point): void {
+    this.fishing.cast(id, spot, performance.now());
+    this.hearAt(spot, 'cast', CAST_MS, id === this.id);
+  }
+
   private hear(sound: Sound): void {
     this.sounds.sounds.play(sound, { own: true }, performance.now());
   }
@@ -1830,7 +1876,7 @@ export class WorldScene extends Phaser.Scene {
     if (mover.moving) action = mover.running && 'run' in SHEETS[look] ? 'run' : 'walk';
     else if (work) {
       mover.direction = work.direction;
-      action = 'work';
+      if (!work.spot) action = 'work'; // whoever fishes stands still
     }
     sprite.play(`${look}-${action}-${mover.direction}`, true);
     if (!work || action !== 'work') return;

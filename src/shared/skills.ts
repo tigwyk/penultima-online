@@ -14,6 +14,7 @@ export const SKILLS = {
   meditation: { name: 'Meditation', title: 'Mystic', raises: 'intelligence' },
   mining: { name: 'Mining', title: 'Miner', raises: 'strength' },
   lumberjacking: { name: 'Lumberjacking', title: 'Lumberjack', raises: 'strength' },
+  fishing: { name: 'Fishing', title: 'Fisher', raises: 'dexterity' },
   blacksmithing: { name: 'Blacksmithing', title: 'Smith', raises: 'strength' },
   tinkering: { name: 'Tinkering', title: 'Tinker', raises: 'dexterity' },
   carpentry: { name: 'Carpentry', title: 'Carpenter', raises: 'strength' },

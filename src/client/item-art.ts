@@ -165,6 +165,27 @@ function woven(rows: string, between: Record<string, string>): string {
   return rows.trim().split('\n').map((row, y) => [...row].map((letter, x) => ((x + y) % 2 && between[letter]) || letter).join('')).join('\n');
 }
 
+/** A fish seen from its side, with these colours for its back, middle and belly. */
+function fish(back: string, middle: string, belly: string): string {
+  return `
+................
+................
+................
+................
+......kkkkk.....
+....kk11111kk.kk
+...k11111111kk1k
+..k1w1112221111k
+..k1k22222222k2k
+.k2222222222kk2k
+..kk333333kk..kk
+....kkkkkk......
+................
+................
+................
+................`.replaceAll('1', back).replaceAll('2', middle).replaceAll('3', belly);
+}
+
 /** A flask with something in it, given as its light, usual and dark colour. */
 function flask(light: string, colour: string, dark: string): string {
   const letters: Record<string, string> = { 1: light, 2: colour, 3: dark };
@@ -949,6 +970,27 @@ kwwkkkkkkkkkwwk.
 .kBBbk..........
 .knbk...........
 ..kk............`,
+  perch: fish('e', 'l', 'L'),
+  trout: fish('b', 'B', 'H'),
+  salmon: fish('r', 'H', 'w'),
+  sturgeon: fish('d', 'g', 'G'),
+  fishingrod: `
+................
+............kkk.
+...........kTTk.
+..........kTTkw.
+.........kTTk.w.
+........kTTk..w.
+.......kBTk...w.
+......kBBk....w.
+.....kBBk.....w.
+....kkBk......w.
+...kGGk.......w.
+..kBkGk.......w.
+.kBBkk......k.k.
+kbBk........kkk.
+kbk.............
+.k..............`,
   crate: `
 ................
 ................

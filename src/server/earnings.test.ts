@@ -1,6 +1,7 @@
 /** What hunters, gatherers and crafters earn in the same time, selling only to the shopkeeper. The numbers are for the balance, so they are printed. */
 import { expect, test } from 'vitest';
 import { CRAFT_MS, RECIPES, craftChances, lossOf, makesOf, materialsOf, recipeOf, type Craftable } from '../shared/crafting.ts';
+import { FISH } from '../shared/fishing.ts';
 import { GATHER_MS, useOf } from '../shared/gathering.ts';
 import { EXCEPTIONAL_DURABILITY, carryLimit, kindOf, newDurability, type ItemKind, type Slot } from '../shared/items.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
@@ -146,33 +147,67 @@ function hunt(template: 'warrior' | 'archer' | 'mage', monster: MonsterKind = 's
 }
 
 /** At rocks that never run out for long. The ore is sold as it is. */
-function mine() {
-  const rocks = Array.from({ length: 40 }, (_, i) => [128 + i * 8, 127, 'rock'] as [number, number, 'rock']);
+function mine(skill?: number, apart = 8) {
+  const count = 320 / apart;
+  const rocks = Array.from({ length: count }, (_, i) => [128 + i * apart, 127, 'rock'] as [number, number, 'rock']);
   const { record, items } = dressed('smith');
   const w = fightWorld({
     people: ['Ann'], items: [...items, ...Array.from({ length: 5 }, (_, i) => item(1_000 + i, 'pickaxe'))],
-    change: ([ann]) => { Object.assign(ann!, record); }, map: { spawnAreas: [], sources: rocks, size: 512 },
+    change: ([ann]) => { Object.assign(ann!, structuredClone(record)); if (skill !== undefined) ann!.skills.mining = skill; }, map: { spawnAreas: [], sources: rocks, size: 512 },
   });
   let x = 128;
-  let ore = 0;
+  let gold = 0;
+  const mined = () => [...w.known.values()].filter(({ kind, owner }) => kind === 'ore' && owner === ANN);
+  const worth = ({ amount, material }: ReturnType<typeof mined>[number]) => amount * offerFor({ kind: 'ore', material: material ?? undefined })!;
   while (w.now < SESSION_MS) {
     const pickaxe = [...w.known.values()].find(({ kind }) => kind === 'pickaxe')!;
     w.sim.use(ANN, pickaxe.id, { x, y: 127 });
     const rested = w.run(1_000).some(({ message }) => message.type === 'rest');
-    const lumps = [...w.known.values()].filter(({ kind, owner }) => kind === 'ore' && owner === ANN);
-    for (const { id, amount } of lumps) {
-      if (amount < 50) continue;
-      ore += amount;
+    for (const lump of mined()) {
+      const { id, amount } = lump;
+      if (amount < 10) continue;
+      gold += worth(lump);
       w.sim.move(ANN, id, amount, { in: 'ground', x, y: 128 });
     }
     if (!rested) continue;
-    const to = x >= 128 + 39 * 8 ? 128 : x + 8;
+    const to = x >= 128 + (count - 1) * apart ? 128 : x + apart;
     for (; x !== to; x += Math.sign(to - x)) {
       w.sim.step(ANN, to > x ? 1 : 5, true, 0);
       w.run(200);
     }
   }
-  return { gold: ore * offerFor({ kind: 'ore' })!, kills: 0, deaths: 0, bandages: 0, arrows: 0, potions: 0, herbs: 0 };
+  gold += mined().reduce((sum, lump) => sum + worth(lump), 0);
+  return { gold, kills: 0, deaths: 0, bandages: 0, arrows: 0, potions: 0, herbs: 0 };
+}
+
+/** At one spot after another, pulling a second after each bite. The fish are sold as they are. */
+function angle(skill: number) {
+  const w = fightWorld({
+    people: ['Ann'], items: Array.from({ length: 4 }, (_, i) => item(1_000 + i, 'fishingrod', { durability: 150, maximum: 150 })),
+    change: ([ann]) => { ann!.skills.fishing = skill; }, map: { spawnAreas: [], water: { x: 130, y: 127, width: 3, height: 3 } },
+  });
+  const spot = { x: 131, y: 128 }; // the only place, so that each new one opens there
+  let [gold, fish] = [0, 0];
+  while (w.now < SESSION_MS) {
+    const rod = [...w.known.values()].find(({ kind }) => kind === 'fishingrod')!;
+    w.sim.use(ANN, rod.id, spot);
+    for (let rested = false; !rested && w.now < SESSION_MS;) {
+      const messages = w.run(100).filter(({ to }) => to === ANN).map(({ message }) => message);
+      if (messages.some(({ type }) => type === 'bite')) {
+        w.run(900);
+        w.sim.command(ANN, { type: 'pull' });
+        messages.push(...w.run(100).filter(({ to }) => to === ANN).map(({ message }) => message));
+      }
+      for (const message of messages) {
+        if (message.type === 'rest') rested = true;
+        if (message.type !== 'haul' || !message.what || !(message.what in FISH)) continue;
+        fish++;
+        gold += offerFor({ kind: message.what as ItemKind })!;
+      }
+    }
+    w.run(WAY * RUN_MS); // on to the next one
+  }
+  return { gold, fish };
 }
 
 function perHour(session: () => Record<string, number>, sessions = SESSIONS) {
@@ -269,7 +304,7 @@ test('what potions cost to brew, and what they change for those who use them', (
 }, 120_000);
 
 test('skeletons and rocks earn a newcomer about the same', () => {
-  const report = { 'Warrior on skeletons': perHour(() => hunt('warrior')), 'Archer on skeletons': perHour(() => hunt('archer')), 'Mage on skeletons': perHour(() => hunt('mage'), 9 * SESSIONS), /* whose luck varies most */ 'Smith selling ore': perHour(mine),
+  const report = { 'Warrior on skeletons': perHour(() => hunt('warrior')), 'Archer on skeletons': perHour(() => hunt('archer')), 'Mage on skeletons': perHour(() => hunt('mage'), 9 * SESSIONS), /* whose luck varies most */ 'Smith selling ore': perHour(() => mine()),
     'Archer on deer': perHour(() => hunt('archer', 'deer')), 'Warrior on boars': perHour(() => hunt('warrior', 'boar')),
     'Grown warrior on knights': perHour(() => hunt('warrior', 'knight', true)), 'Grown archer on knights': perHour(() => hunt('archer', 'knight', true)),
     'Grown warrior on skeletons': perHour(() => hunt('warrior', 'skeleton', true)),
@@ -279,6 +314,14 @@ test('skeletons and rocks earn a newcomer about the same', () => {
   const mage = report['Mage on skeletons']!;
   expect(mage.gold! - priceOf('garlic', mage.herbs!)).toBeGreaterThan(100); // even one who never picks a herb
   expect(report['Smith selling ore']!.gold).toBeGreaterThan(200);
+}, 120_000);
+
+/** Gold an hour when fishing came, without the faded maps: fishers 384, 1066 and 1666; miners 1067 and 1452, among rocks that lie close together. */
+test('fishing earns about as much as selling ore', () => {
+  const report = { 'New fisher': perHour(() => angle(0)), 'Fisher with 50': perHour(() => angle(500)), 'Fisher with 90': perHour(() => angle(900)), 'Miner with 50': perHour(() => mine(500, 2)), 'Miner with 90': perHour(() => mine(900, 2)) } as Record<string, Record<string, number>>;
+  console.table(report);
+  expect(report['New fisher']!.gold).toBeGreaterThan(200);
+  expect(report['Fisher with 90']!.gold).toBeGreaterThan(report['Fisher with 50']!.gold!);
 }, 120_000);
 
 /** Gold an hour when sets came: archer 2222 and 2227 with Bearskin, warrior 2646 and 2714 with Gravewatch, who died 27 times instead of 66. */

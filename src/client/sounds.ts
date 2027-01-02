@@ -111,7 +111,7 @@ export class Sounds {
   }
 }
 
-const ARMED: MonsterKind[] = ['skeleton', 'knight', 'king', 'cutthroat'];
+const ARMED: MonsterKind[] = ['skeleton', 'knight', 'king', 'cutthroat', 'demonspawn', 'demonlord'];
 
 /** How a hit sounds of someone who wears this, or of this monster. */
 export function blowOf(worn: Worn, monster?: MonsterKind): 'blade' | 'blunt' | 'fist' {

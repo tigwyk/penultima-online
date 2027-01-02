@@ -9,8 +9,8 @@
 Use [Tiled](https://www.mapeditor.org), a free map editor.
 
 1. The pictures are purchased and not in Git. On a new machine, copy them in once:
-   `node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" "<folder of the projectiles pack>" "<folder of the cursors>" "<folder of the animals pack>" "<.unitypackage of Character Creator 2D - Fantasy>" "<folder of 2D Fantasy Dungeon>" "<folder of 2D HD Enemy pack 1>"`
-   The last six are optional: without them, arrows, spells, animals, people, the dungeon and bandits are plain shapes and the mouse has the browser's own pointers. Write `""` for one that you do not have.
+   `node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" "<folder of the projectiles pack>" "<folder of the cursors>" "<folder of the animals pack>" "<.unitypackage of Character Creator 2D - Fantasy>" "<folder of 2D Fantasy Dungeon>" "<folder of 2D HD Enemy pack 1>" "<folder of Top-down Demons>"`
+   The last seven are optional: without them, arrows, spells, animals, people, the dungeon, bandits and demons are plain shapes and the mouse has the browser's own pointers. Write `""` for one that you do not have.
    The dungeon's pictures go into a folder of their own, because many have the same file names as those of the tileset.
    The music is purchased too. With `ffmpeg` installed, `node scripts/copy-music.ts "<folder of the Fantasy Ambience Complete Collection>" "<folder of the Ultimate RPG Music Collection>"` makes the pieces that play; without them there is no music.
    `node scripts/copy-sounds.ts "<folder of the Action & VFX Sound Effects Bundle>" "<folder Audio of Kenney's game assets>"` does the same for the sounds of blows, spells and work.

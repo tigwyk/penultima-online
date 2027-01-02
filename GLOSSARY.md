@@ -396,6 +396,10 @@ _Avoid_: Critter, beast, wildlife
 A human monster that waits with others in a camp beside a road far from the town. They join each other in a fight, run after whoever walks, and carry gold. A **Cutthroat** is the quicker kind, and the **Bandit Chief** leads those in the pass.
 _Avoid_: Criminal (a character who did wrong), brigand, outlaw, Guard
 
+**Demon**:
+A monster of the western end of the Withered Wood that is neither undead nor an animal, so neither silver nor a weapon made against animals helps. **Imps** are small and come as a swarm; **Demon Spawn** and the **Winged Demon** are stronger; the **Demon Lord** is for a group.
+_Avoid_: Devil, daemon, fiend
+
 **Golden Creature**:
 One of the monsters or animals of the Lawless Lands that is far stronger than others of its kind, though never faster, and leaves far more. About one in twenty is.
 _Avoid_: Paragon, elite, rare

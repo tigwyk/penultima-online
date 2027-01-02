@@ -84,7 +84,13 @@ const BANDITS: Partial<Record<Look, Figure>> = {
   cutthroat: { ...PERSON, up: 42, side: 15, tint: 0xd8b080 },
   chief: { frame: 128, feet: { x: 64, y: 91 }, up: 60, side: 17, tint: 0xe0c090 },
 };
-const figureOf = (look: Look): Figure => ANIMALS[look] ?? BANDITS[look] ?? (look === 'lich' ? LICH : look === 'king' ? KING : PERSON);
+const DEMONS: Partial<Record<Look, Figure>> = {
+  imp: { ...PERSON, up: 34, side: 13 },
+  demonspawn: { ...PERSON, feet: { x: 64, y: 85 }, up: 56, side: 18 },
+  winged: { ...PERSON, up: 62, side: 22 },
+  demonlord: { ...PERSON, up: 62, side: 22 },
+};
+const figureOf = (look: Look): Figure => ANIMALS[look] ?? BANDITS[look] ?? DEMONS[look] ?? (look === 'lich' ? LICH : look === 'king' ? KING : PERSON);
 /** The files of each figure; for players, the sheets of every piece. What one lacks, it shows as walking or striking. One without a death tips over and stays lying. */
 const SHEETS = {
   player: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', shoot: 'Attack3', die: 'Die' },
@@ -96,6 +102,10 @@ const SHEETS = {
   bandit: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
   cutthroat: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
   chief: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
+  imp: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
+  demonspawn: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
+  winged: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
+  demonlord: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
   chicken: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   sheep: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   cow: { idle: 'Idle', walk: 'Walk', run: 'Run', die: 'Die' },

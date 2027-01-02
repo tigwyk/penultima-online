@@ -1,5 +1,5 @@
 /**
- * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only | altar, for those at the altar, which nothing else plays | golden, for duels with golden creatures, likewise | drake, for fights with it, likewise | bandits, for an hour with them and with knights, likewise]
+ * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only | altar, for those at the altar, which nothing else plays | golden, for duels with golden creatures, likewise | drake, for fights with it, likewise | bandits, for an hour with them, with demons and with knights, likewise]
  * How grown characters fare in the crypt on the real map: how often one, two or three of them beat the lich, and
  * what a group of three brings home in an hour, or until all of them die, beside what a miner does.
  * Also what hunting treasure yields to those who have enough maps, and how many maps a hunter of knights finds. Played by simple bots without a network, so hours take seconds.
@@ -420,7 +420,7 @@ const hunts: Record<string, { styles: Style[]; treasure?: TreasureMap }> = {
   'Three warriors among knights': { styles: ['warrior', 'warrior', 'warrior'] },
 };
 /** Who stays for an hour where these live, and where that is. */
-const STAYS = { knights: { x: 18, y: 14 }, 'bandits on the west road': { x: 16, y: 128 }, 'the bandit chief': { x: 68, y: 52 }, 'bandits in the Lawless Lands': { x: 178, y: 190 } };
+const STAYS = { knights: { x: 18, y: 14 }, 'bandits on the west road': { x: 16, y: 128 }, 'the bandit chief': { x: 68, y: 52 }, 'bandits in the Lawless Lands': { x: 178, y: 190 }, imps: { x: 22, y: 212 }, 'the greater demons': { x: 12, y: 212 } };
 const stays: Record<string, { styles: Style[]; at: Point }> = Object.fromEntries(Object.entries(STAYS).flatMap(([who, at]) => [
   [`One warrior with ${who}`, { styles: ['warrior'], at }], [`Two warriors with ${who}`, { styles: ['warrior', 'warrior'], at }],
 ]));
@@ -483,7 +483,7 @@ if (isMainThread) {
     console.log('In an hour, for all of them together:');
     console.table(Object.fromEntries(Object.keys(stays).map((name) => [name, {
       gold: Math.round(mean(all[name]!.map(({ loot }) => loot.gold ?? 0))), 'with sales': Math.round(mean(all[name]!.map(({ loot }) => loot.value ?? 0))), deaths: Number(mean(all[name]!.map(({ deaths }) => deaths)).toFixed(1)),
-      ...Object.fromEntries((['knight', 'bandit', 'cutthroat', 'chief'] as const).map((kind) => [kind, Number(mean(all[name]!.map(({ killed }) => killed[kind] ?? 0)).toFixed(1))])),
+      ...Object.fromEntries((['knight', 'bandit', 'cutthroat', 'chief', 'imp', 'demonspawn', 'winged', 'demonlord'] as const).map((kind) => [kind, Number(mean(all[name]!.map(({ killed }) => killed[kind] ?? 0)).toFixed(1))])),
     }])));
     process.exit();
   }

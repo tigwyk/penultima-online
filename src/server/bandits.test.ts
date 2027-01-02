@@ -1,50 +1,18 @@
 import { expect, test } from 'vitest';
 import { damageBonus } from '../shared/combat.ts';
 import type { MonsterKind } from '../shared/monsters.ts';
-import { maxHealth } from '../shared/skills.ts';
 import { lootOf } from './monsters.ts';
-import { ANN, FOE, fightWorld, item, lair, told } from './test-fights.ts';
-
-const FIGHTS = 200;
-const STAGES = {
-  middling: { skill: 700, attributes: { strength: 70, dexterity: 50, intelligence: 10 }, suit: { leathertunic: 'chest', leatherleggings: 'legs', leathersleeves: 'arms' } },
-  grown: { skill: 900, attributes: { strength: 90, dexterity: 80, intelligence: 10 }, suit: { platetunic: 'chest', plateleggings: 'legs', platesleeves: 'arms', platehelm: 'head', plategloves: 'hands', plategorget: 'neck' } },
-} as const;
-
-/** Someone with a sword and a shield, without bandages, against all of these at once. Whether it won. */
-function beats(stage: keyof typeof STAGES, ...foes: MonsterKind[]): boolean {
-  const { skill, attributes, suit } = STAGES[stage];
-  const w = fightWorld({
-    people: ['Ann'], items: [item(1, 'sword', { slot: 'right' }), item(2, 'shield', { slot: 'left' }), ...Object.entries(suit).map(([kind, slot], i) => item(3 + i, kind as 'platetunic', { slot }))],
-    change: ([ann]) => { Object.assign(ann!, { attributes, health: maxHealth(attributes), skills: { ...ann!.skills, swordsmanship: skill, tactics: skill, parrying: skill } }); },
-    map: { spawnAreas: foes.map((kind, i) => lair(130, 127 + i, kind)) },
-  });
-  const left = new Set(foes.map((_, i) => FOE - i));
-  w.do(ANN, { type: 'attack', id: FOE });
-  for (let i = 0; i < 3_000; i++) {
-    const messages = w.run();
-    if (told(messages, ANN, 'ghost').length > 0) return false;
-    for (const { id, died } of told(messages, ANN, 'leave')) if (died) left.delete(id);
-    if (left.size === 0) return true;
-    if (told(messages, ANN, 'leave').some(({ died }) => died)) w.do(ANN, { type: 'attack', id: [...left][0]! });
-  }
-  return false;
-}
+import { ANN, FOE, fightWorld, item, lair, told, winners } from './test-fights.ts';
 
 test('how fighters fare against bandits, one and several at once', () => {
-  const report: Record<string, Record<string, string>> = {};
-  const share = (stage: keyof typeof STAGES, ...foes: MonsterKind[]) => {
-    const won = Array.from({ length: FIGHTS }, () => beats(stage, ...foes)).filter(Boolean).length / FIGHTS;
-    (report[foes.join(', ')] ??= {})[stage] = `${Math.round(100 * won)}%`;
-    return won;
-  };
-  expect(share('middling', 'bandit')).toBeGreaterThan(0.85);
-  expect(share('middling', 'cutthroat')).toBeGreaterThan(0.85);
-  expect(share('middling', 'bandit', 'bandit', 'bandit')).toBeLessThan(0.85);
-  expect(share('middling', 'chief')).toBeLessThan(0.5);
-  expect(share('grown', 'bandit', 'bandit', 'bandit', 'cutthroat')).toBeGreaterThan(0.8);
-  const withChief = share('grown', 'chief', 'bandit', 'bandit', 'cutthroat', 'cutthroat');
-  share('grown', 'chief');
+  const { report, share } = winners(200);
+  expect(share('middling', 1, 'bandit')).toBeGreaterThan(0.85);
+  expect(share('middling', 1, 'cutthroat')).toBeGreaterThan(0.85);
+  expect(share('middling', 1, 'bandit', 'bandit', 'bandit')).toBeLessThan(0.85);
+  expect(share('middling', 1, 'chief')).toBeLessThan(0.5);
+  expect(share('grown', 1, 'bandit', 'bandit', 'bandit', 'cutthroat')).toBeGreaterThan(0.8);
+  const withChief = share('grown', 1, 'chief', 'bandit', 'bandit', 'cutthroat', 'cutthroat');
+  share('grown', 1, 'chief');
   console.table(report);
   expect(withChief).toBeLessThan(0.3); // all at once; whoever draws them away one by one fares better
 }, 60_000);

@@ -509,6 +509,7 @@ const FINDS = {
   alchemist: { chance: 0.03, steps: [1, 3] },
   knight: { chance: 0.05, steps: [1, 4] },
   chief: { chance: 0.1, steps: [1, 4] },
+  demonlord: { chance: 0.2, steps: [2, 4] },
   chest: { chance: 0.05, steps: [1, 4] },
   lockedChest: { chance: 0.15, steps: [1, 4] },
   fadedmap: { chance: 1, steps: [1, 4] },
@@ -600,6 +601,27 @@ export function lootOf(kind: MonsterKind, random: () => number, golden = false):
   if (kind === 'chief') {
     loot.push({ kind: 'gold', amount: between(60, 100) });
     if (random() < 0.1) loot.push({ kind: 'fadedmap', amount: 1 });
+    return [...loot, ...magicFind(kind, random)];
+  }
+  if (kind === 'imp') {
+    loot.push({ kind: 'gold', amount: between(8, 18) });
+    if (random() < 0.15) loot.push({ kind: 'nightshade', amount: between(1, 3) });
+    return loot;
+  }
+  if (kind === 'demonspawn') {
+    loot.push({ kind: 'gold', amount: between(30, 60) });
+    if (random() < 0.15) loot.push({ kind: 'sword', amount: 1, left: between(30, 90) });
+    if (random() < 0.15) loot.push({ kind: 'shield', amount: 1, left: between(30, 90) });
+    return loot;
+  }
+  if (kind === 'winged') {
+    loot.push({ kind: 'gold', amount: between(40, 80) });
+    if (random() < 0.05) loot.push({ kind: 'fadedmap', amount: 1 });
+    return loot;
+  }
+  if (kind === 'demonlord') {
+    loot.push({ kind: 'gold', amount: between(100, 150) });
+    if (random() < 0.25) loot.push({ kind: 'ancientmap', amount: 1 });
     return [...loot, ...magicFind(kind, random)];
   }
   loot.push({ kind: 'gold', amount: between(40, 80) }, { kind: 'ingot', amount: between(3, 8) });

@@ -179,7 +179,7 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
     nearest[area.monster] = Math.min(nearest[area.monster] ?? Infinity, fromSquare);
     count[area.monster] = (count[area.monster] ?? 0) + area.limit;
   }
-  expect(count).toEqual({ skeleton: 88, knight: 23, alchemist: 16, lich: 1, chicken: 12, sheep: 16, dog: 2, cow: 5, boar: 10, deer: 16, wolf: 20, bear: 12, drake: 1, bandit: 10, cutthroat: 7, chief: 1 });
+  expect(count).toEqual({ skeleton: 88, knight: 23, alchemist: 16, lich: 1, chicken: 12, sheep: 16, dog: 2, cow: 5, boar: 10, deer: 16, wolf: 20, bear: 8, drake: 1, bandit: 10, cutthroat: 7, chief: 1, imp: 5, demonspawn: 2, winged: 1, demonlord: 1 });
   for (const strong of [nearest.knight, nearest.alchemist]) expect(strong).toBeGreaterThan(nearest.skeleton! + 20);
   for (const near of [nearest.chicken, nearest.sheep]) expect(near).toBeLessThan(20);
   // Each flock has a dog, but not always.
@@ -188,17 +188,19 @@ test('what attacks lives far from the town, wolves and bears out of sight of a n
   for (const { monster, chance } of map.spawnAreas) expect(chance).toBe(monster === 'dog' ? 0.5 : undefined);
 });
 
+const isBandit = ({ monster }: { monster: MonsterKind }) => ['bandit', 'cutthroat', 'chief'].includes(monster);
+
 test('bandits wait on roads far from the town, out of reach of where newcomers go, and one camp of four is in the Lawless Lands', async () => {
   const map = await loadMap();
   const near = (rect: Rect, by: number): Rect => ({ x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by });
-  const camps = [...new Map(map.spawnAreas.filter(({ monster }) => MONSTERS[monster].nature === 'hunts' && 'human' in MONSTERS[monster]).map((camp) => [`${camp.x},${camp.y}`, camp])).values()];
+  const camps = [...new Map(map.spawnAreas.filter(isBandit).map((camp) => [`${camp.x},${camp.y}`, camp])).values()];
   expect(camps).toHaveLength(4);
   expect(camps.filter((camp) => isLawless(map, tilesIn(camp).find((tile) => map.isOpen(tile))!))).toHaveLength(1);
   const skeletons = map.spawnAreas.find(({ monster, x, y }) => monster === 'skeleton' && x === 112 && y === 176)!;
   for (const camp of camps) {
     const reach = near(camp, LEASH + 1); // where they turn back, and can strike from
     for (const place of [map.town!, skeletons, { x: 112, y: 128, width: 32, height: 48 }]) expect(tilesIn(place).some((tile) => contains(reach, tile)), `${camp.x}, ${camp.y}`).toBe(false);
-    for (const other of map.spawnAreas) if (!('human' in MONSTERS[other.monster]) && MONSTERS[other.monster].nature === 'hunts') expect(tilesIn(other).some((tile) => contains(near(camp, NOTICE_RANGE), tile))).toBe(false);
+    for (const other of map.spawnAreas) if (!isBandit(other) && MONSTERS[other.monster].nature === 'hunts') expect(tilesIn(other).some((tile) => contains(near(camp, NOTICE_RANGE), tile))).toBe(false);
   }
 });
 
@@ -206,7 +208,6 @@ test('bandits leave a way past, except in the pass into the crags', async () => 
   const map = await loadMap();
   const start = tilesIn(map.spawn).find((tile) => map.isOpen(tile))!;
   const hunters = map.spawnAreas.filter(({ monster }) => MONSTERS[monster].nature === 'hunts');
-  const isBandit = ({ monster }: { monster: MonsterKind }) => 'human' in MONSTERS[monster];
   const sees = ({ x, y, width, height }: Rect, tile: Point) => contains({ x: x - NOTICE_RANGE, y: y - NOTICE_RANGE, width: width + 2 * NOTICE_RANGE, height: height + 2 * NOTICE_RANGE }, tile);
   const unseenBy = (areas: readonly Rect[]) => distancesTo({ isOpen: (tile) => map.isOpen(tile) && !areas.some((area) => sees(area, tile)), wallsAt: (tile) => map.wallsAt(tile) }, map.size, start);
   const [without, now] = [unseenBy(hunters.filter((area) => !isBandit(area))), unseenBy(hunters)];

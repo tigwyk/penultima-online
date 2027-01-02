@@ -319,6 +319,14 @@ const LAIRS = ([
   ['drake', 1, 217, 230, 18, 16],
 ] as const).map(([name, limit, x, y, width, height]) => ({ name, limit, x, y, width, height }));
 
+/** Bandits wait where a road is far from the town and from everything else that attacks. The camps are small, because nobody can build near them, and unlike a lair they leave the trees as they are. */
+const CAMPS = ([
+  [16, 128, 10, [['bandit', 3], ['cutthroat', 1]]], // the west road
+  [175, 133, 8, [['bandit', 3], ['cutthroat', 1]]], // the east road
+  [68, 52, 10, [['bandit', 2], ['cutthroat', 2], ['chief', 1]]], // the pass into the crags
+  [178, 196, 10, [['bandit', 2], ['cutthroat', 3]]], // the road in the Lawless Lands
+] as const).flatMap(([x, y, size, who]) => who.map(([name, limit]) => ({ name, limit, x, y, width: size, height: size })));
+
 /** Each flock of sheep has a shepherd dog, but not always. */
 const DOGS = LAIRS.filter(({ name }) => name === 'sheep').map((flock) => ({ ...flock, name: 'dog', limit: 1, chance: 0.5 }));
 
@@ -674,6 +682,9 @@ export function generate(seed: number) {
     [91, 71, 'Misc B3_S'], [88, 71, 'Misc A9_S'], [93, 71, 'Stone A2_S'], [94, 68, 'Stone A1_E'], [85, 71, 'Misc B57_S'], [87, 65, 'Torch2'],
   );
 
+  // The fires of the bandits, all that shows their camps from afar
+  place([20, 133, 'FirePlace'], [179, 139, 'FirePlace'], [72, 56, 'FirePlace'], [180, 201, 'FirePlace']);
+
   // The graveyard: rows of graves with room between them
   plot(195, 14, 214, 30, 'Ground C3');
   fence('stone', 196, 15, 213, 29, [[204, 29], [205, 29]]);
@@ -796,6 +807,7 @@ export function generate(seed: number) {
   // On the road, where nothing grows, and out of sight of the skeletons.
   areas.push({ name: 'hermit', type: 'hermit', x: 129, y: 224, width: 1, height: 1 });
   for (const x of [125, 131]) areas.push({ name: 'guard', type: 'guard', x, y: 127, width: 1, height: 1 });
+  areas.push(...CAMPS.map((camp) => ({ type: 'monsters', ...camp })));
 
   const tileLayers = [...layers].map(([name, data], i) => ({
     type: 'tilelayer' as const,

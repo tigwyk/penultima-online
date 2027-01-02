@@ -4,7 +4,7 @@ import { SUITS, dexterityCost } from './armour.ts';
 import { WEAPONS, blockChance, damageBonus, damageOf, hitChance, protectionOf, swingMs, type Made } from './combat.ts';
 import { kindOf, type ItemKind } from './items.ts';
 import type { Material } from './materials.ts';
-import { MONSTERS, type MonsterKind } from './monsters.ts';
+import { MONSTERS, slainAs, type MonsterKind } from './monsters.ts';
 import { MOVE_MANA, MOVE_REST_MS, REND, damageOfMove, kindOfMove } from './moves.ts';
 import type { Properties } from './properties.ts';
 import { kindOfSet, wornSet } from './sets.ts';
@@ -35,7 +35,7 @@ function wins(kind: ItemKind, monster: MonsterKind, count: number, stage: keyof 
     armour = gear.worn.reduce((sum, piece) => sum + protectionOf(piece), 0);
     if (foe.undead) armour += (1 - armour) * ward;
   }
-  const own = { strength, tactics: tactics * 10, bonus: damageBonus(gear?.weapon ?? { kind }, foe.undead, { ...noSkills(), lumberjacking: lumberjacking * 10 }) };
+  const own = { strength, tactics: tactics * 10, bonus: damageBonus(gear?.weapon ?? { kind }, slainAs(monster), { ...noSkills(), lumberjacking: lumberjacking * 10 }) };
   const blocks = kindOf({ kind }).bothHands ? 0 : blockChance(gear?.shield ?? { kind: 'shield' }, stage === 'New' ? 0 : skill * 10);
   const pace = { own: swingMs(weapon, dexterity, gear?.weapon.material, gear?.weapon.properties) * (1 - haste), foe: swingMs({ seconds: 3 }, foe.dexterity) };
   let won = 0;
@@ -77,7 +77,7 @@ test('no weapon is far behind the others against any creature at any stage', () 
     }
   }
   console.table(report);
-});
+}, 30_000);
 
 const made = (material: Material, ...kinds: ItemKind[]): Made[] => kinds.map((kind) => ({ kind, material, maker: 'Ann' }));
 const plateOf = (material: Material, ...parts: string[]) => made(material, ...parts.map((part) => `plate${part}` as ItemKind));

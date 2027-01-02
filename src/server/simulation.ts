@@ -20,7 +20,7 @@ import { ALTAR_SIGHT, SPOILS, shareOut, type AltarState } from '../shared/altar.
 import { CRIME_MS, FADE_MS, MURDERS, MURDER_MS, isLawless, type Crime } from '../shared/lawless.ts';
 import { looksFrom, randomLooks, type Looks } from '../shared/looks.ts';
 import { BETTER_SHARE, rankOf, type Material } from '../shared/materials.ts';
-import { MONSTERS, kindOfMonster, strideOf } from '../shared/monsters.ts';
+import { MONSTERS, kindOfMonster, slainAs, strideOf } from '../shared/monsters.ts';
 import { MOVE_MANA, MOVE_REST_MS, REND, damageOfMove, kindOfMove, type Move } from '../shared/moves.ts';
 import { DOSES, DRINK_MS, POISON, healthFor, isPotion, kindOfPotion, takesPoison } from '../shared/potions.ts';
 import { ORDER_EVERY_MS, ORDER_FROM, STURDY, afterOrder, drawOrder, fits, ordersReady } from '../shared/orders.ts';
@@ -2468,14 +2468,14 @@ export class Simulation {
     const item = worn.find(({ kind }) => WEAPONS[kind]) ?? null;
     const weapon = item ? WEAPONS[item.kind]! : FISTS;
     const { skills, attributes: { strength, dexterity } } = fighter;
-    const undead = foe !== undefined && isMonster(foe) && MONSTERS[foe.kind].undead;
+    const against = foe !== undefined && isMonster(foe) ? slainAs(foe.kind) : null;
     const set = wornSet(worn);
     const { ward = 0, haste } = set ? kindOfSet(set) : {};
     const armour = worn.reduce((sum, one) => sum + protectionOf(one), 0);
     return {
       weapon, item, strength, dexterity: Math.max(0, dexterity - dexterityCost(worn)), tactics: skills.tactics, skill: weapon.skill ? skills[weapon.skill] : 0,
-      bonus: item ? damageBonus(item, undead, skills) : 0,
-      armour: undead ? armour + (1 - armour) * ward : armour, haste,
+      bonus: item ? damageBonus(item, against, skills) : 0,
+      armour: against === 'undead' ? armour + (1 - armour) * ward : armour, haste,
     };
   }
 

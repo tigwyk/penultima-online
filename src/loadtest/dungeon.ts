@@ -1,5 +1,5 @@
 /**
- * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only | altar, for those at the altar, which nothing else plays | golden, for duels with golden creatures, likewise | drake, for fights with it, likewise]
+ * Usage: node src/loadtest/dungeon.ts [treasure, for the hunts only | lich, for the fights with it only | altar, for those at the altar, which nothing else plays | golden, for duels with golden creatures, likewise | drake, for fights with it, likewise | bandits, for an hour with them and with knights, likewise]
  * How grown characters fare in the crypt on the real map: how often one, two or three of them beat the lich, and
  * what a group of three brings home in an hour, or until all of them die, beside what a miner does.
  * Also what hunting treasure yields to those who have enough maps, and how many maps a hunter of knights finds. Played by simple bots without a network, so hours take seconds.
@@ -419,6 +419,11 @@ const hunts: Record<string, { styles: Style[]; treasure?: TreasureMap }> = {
   'One warrior among knights': { styles: ['warrior'] },
   'Three warriors among knights': { styles: ['warrior', 'warrior', 'warrior'] },
 };
+/** Who stays for an hour where these live, and where that is. */
+const STAYS = { knights: { x: 18, y: 14 }, 'bandits on the west road': { x: 16, y: 128 }, 'the bandit chief': { x: 68, y: 52 }, 'bandits in the Lawless Lands': { x: 178, y: 196 } };
+const stays: Record<string, { styles: Style[]; at: Point }> = Object.fromEntries(Object.entries(STAYS).flatMap(([who, at]) => [
+  [`One warrior with ${who}`, { styles: ['warrior'], at }], [`Two warriors with ${who}`, { styles: ['warrior', 'warrior'], at }],
+]));
 const FIGHTS = 600, HOURS = 6, SHIFTS = 12;
 const center = ({ x, y, width, height }: SpawnArea): Point => tilesIn({ x: x + 3, y: y + 3, width: width - 6, height: height - 6 }).find((tile) => map.isOpen(tile))!;
 const door = { x: lichRoom.x - 3, y: lichRoom.y + 5 };
@@ -467,6 +472,19 @@ if (isMainThread) {
       const [usual, golden] = [worth(kind, false), worth(kind, true)];
       return [kind, { 'gold with sales': Number(usual.toFixed(1)), golden: Number(golden.toFixed(1)), 'on average': Number((usual * (1 - GOLDEN_CHANCE) + golden * GOLDEN_CHANCE).toFixed(1)) }];
     })));
+    process.exit();
+  }
+  if (process.argv[2] === 'bandits') {
+    const all: Record<string, ReturnType<typeof play>[]> = {};
+    const left = Object.keys(stays).flatMap((name) => Array.from({ length: HOURS }, () => name));
+    await Promise.all(Array.from({ length: Math.ceil(availableParallelism() / 2) }, async () => {
+      for (let name = left.shift(); name; name = left.shift()) (all[name] ??= []).push(...await run(name));
+    }));
+    console.log('In an hour, for all of them together:');
+    console.table(Object.fromEntries(Object.keys(stays).map((name) => [name, {
+      gold: Math.round(mean(all[name]!.map(({ loot }) => loot.gold ?? 0))), 'with sales': Math.round(mean(all[name]!.map(({ loot }) => loot.value ?? 0))), deaths: Number(mean(all[name]!.map(({ deaths }) => deaths)).toFixed(1)),
+      ...Object.fromEntries((['knight', 'bandit', 'cutthroat', 'chief'] as const).map((kind) => [kind, Number(mean(all[name]!.map(({ killed }) => killed[kind] ?? 0)).toFixed(1))])),
+    }])));
     process.exit();
   }
   // One hour each, and not all at once, or the computer could do nothing else.
@@ -531,7 +549,9 @@ if (isMainThread) {
   const duelist = DUELISTS[who!] && kind !== 'drake' ? DUELISTS[who!]! : HUNTERS[who!]!;
   const steps = home && stepsFrom(center(home));
   const paths = home ? tilesIn(home).filter((tile) => steps![keyOf(tile)]! >= 0).sort((a, b) => steps![keyOf(a)]! - steps![keyOf(b)]!) : [];
-  parentPort!.postMessage(home ? Array.from({ length: DUELS }, () => play(duelist.styles, {
+  const stay = stays[workerData];
+  const there = stay && map.spawnAreas.filter(({ x, y }) => x === stay.at.x && y === stay.at.y);
+  parentPort!.postMessage(stay ? [play(stay.styles, { start: tilesIn(there![0]!).filter((tile) => map.isOpen(tile)), areas: there, ms: HOUR, route: tilesIn(there![0]!).filter((tile) => map.isOpen(tile)).filter((_, i) => i % 9 === 0) })] : home ? Array.from({ length: DUELS }, () => play(duelist.styles, {
     ...duelist, start: paths, areas: [{ ...home, limit: 1 }], ms: HOUR / 15, route: Array.from({ length: 12 }, () => paths[Math.floor(Math.random() * paths.length)]!),
     done: ({ killed, alive }) => Boolean(killed[home.monster]) || alive === 0,
   })) : rising ? Array.from({ length: RISINGS }, () => play(rising.styles, {

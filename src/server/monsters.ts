@@ -404,7 +404,8 @@ export class Monsters {
   }
 
   private hunt(monster: Monster, target: Character): void {
-    const joining = kindOfMonster(monster.kind).pack ? [...this.grid.near(monster.tile)].filter((other) => other.kind === monster.kind
+    const { pack } = kindOfMonster(monster.kind);
+    const joining = pack ? [...this.grid.near(monster.tile)].filter((other) => kindOfMonster(other.kind).pack === pack
       && !other.target && !other.goingHome && other.known.has(target) && distance(other.tile, monster.tile) <= PACK_RANGE) : [];
     for (const one of [monster, ...joining]) {
       one.target = target;
@@ -507,6 +508,7 @@ const FINDS = {
   skeleton: { chance: 0.01, steps: [1, 2] },
   alchemist: { chance: 0.03, steps: [1, 3] },
   knight: { chance: 0.05, steps: [1, 4] },
+  chief: { chance: 0.1, steps: [1, 4] },
   chest: { chance: 0.05, steps: [1, 4] },
   lockedChest: { chance: 0.15, steps: [1, 4] },
   fadedmap: { chance: 1, steps: [1, 4] },
@@ -583,6 +585,22 @@ export function lootOf(kind: MonsterKind, random: () => number, golden = false):
       { kind: 'gold', amount: between(120, 160) }, { kind: 'fadedmap', amount: 1 }, { kind: HERBS[between(0, HERBS.length - 1)]!, amount: 3 },
       { kind: 'hide', amount: 10, material: 'scaled' },
     ];
+  }
+  if (kind === 'bandit') {
+    loot.push({ kind: 'gold', amount: between(8, 20) });
+    if (random() < 0.3) loot.push({ kind: 'bandage', amount: between(2, 6) });
+    return loot;
+  }
+  if (kind === 'cutthroat') {
+    loot.push({ kind: 'gold', amount: between(12, 25) });
+    if (random() < 0.15) loot.push({ kind: 'dagger', amount: 1, left: between(30, 90) });
+    if (random() < 0.15) loot.push({ kind: 'lockpick', amount: between(1, 2) });
+    return loot;
+  }
+  if (kind === 'chief') {
+    loot.push({ kind: 'gold', amount: between(60, 100) });
+    if (random() < 0.1) loot.push({ kind: 'fadedmap', amount: 1 });
+    return [...loot, ...magicFind(kind, random)];
   }
   loot.push({ kind: 'gold', amount: between(40, 80) }, { kind: 'ingot', amount: between(3, 8) });
   if (random() < 0.25) loot.push({ kind: 'sword', amount: 1, left: between(30, 90) });

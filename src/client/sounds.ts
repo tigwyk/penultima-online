@@ -111,11 +111,11 @@ export class Sounds {
   }
 }
 
-const ARMED: MonsterKind[] = ['skeleton', 'knight', 'king'];
+const ARMED: MonsterKind[] = ['skeleton', 'knight', 'king', 'cutthroat'];
 
 /** How a hit sounds of someone who wears this, or of this monster. */
 export function blowOf(worn: Worn, monster?: MonsterKind): 'blade' | 'blunt' | 'fist' {
-  if (monster) return ARMED.includes(monster) ? 'blade' : 'fist';
+  if (monster) return ARMED.includes(monster) ? 'blade' : monster === 'chief' ? 'blunt' : 'fist';
   const skill = worn.map(({ kind }) => WEAPONS[kind]?.skill).find((found) => found);
   return !skill ? 'fist' : skill === 'macefighting' ? 'blunt' : 'blade';
 }

@@ -7,7 +7,7 @@ import { loadMap } from '../server/load-map.ts';
 import { createTestDatabase } from '../server/test-database.ts';
 import { createSessions, testEmail } from '../server/test-sessions.ts';
 import { TICK_MS } from '../server/simulation.ts';
-import { MONSTERS } from '../shared/monsters.ts';
+import { slainAs } from '../shared/monsters.ts';
 import type { Point } from '../shared/tiles.ts';
 import { tilesIn, type Rect, type SpawnArea, type WorldMap } from '../shared/world-map.ts';
 import { distancesTo } from '../shared/world.ts';
@@ -70,8 +70,8 @@ export async function runScenario({ name, bots: count, crowd, seconds, items = 0
     const talk: Talk = newTalk();
     const work = busy ? { town, tally: newTally(), talk: { bots: count, talk } } : undefined;
     const roles = homes.map((_, i) => (busy && i >= crowd && i % 3 === 0 ? (['warrior', 'archer'] as const)[i % 2]! : busy && i >= crowd && i % 12 === 1 ? 'mage' : 'worker'));
-    const grounds = huntingGrounds(map, square, count, ({ monster }) => monster === 'skeleton' || monster === 'alchemist');
-    const pastures = huntingGrounds(map, square, count, ({ monster }) => !MONSTERS[monster].undead);
+    const grounds = huntingGrounds(map, square, count, ({ monster }) => ['skeleton', 'alchemist', 'bandit'].includes(monster));
+    const pastures = huntingGrounds(map, square, count, ({ monster }) => slainAs(monster) === 'animals');
     // Some archers, and warriors with the dagger they begin with, live among the animals.
     for (const [i, role] of roles.entries()) if (role !== 'worker') homes[i] = (i % 12 === 3 || i % 48 === 0 ? pastures : grounds)[i]!;
     // And some hunt the deer whose loss makes wolves hungry.

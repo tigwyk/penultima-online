@@ -47,7 +47,7 @@ The purchased art is not in Git; see `maps/README.md` for copying it in. Without
 - Repeated forced kills while bots trade, hunt, fight and die: `node src/loadtest/kills.ts`
 - The same while people sign in, mute each other, are banned, and delete characters and accounts: `node src/loadtest/account-kills.ts`
 - What hunters earn on the real map, and whether they survive hungry wolves: `node src/loadtest/hunters.ts`
-- How strong the lich is, and what groups earn in the crypt against a miner: `node src/loadtest/dungeon.ts`, or with `treasure` what hunting treasure yields, or with `altar` who beats the waves and the champion there
+- How strong the lich is, and what groups earn in the crypt against a miner: `node src/loadtest/dungeon.ts`, or with `treasure` what hunting treasure yields, or with `altar` who beats the waves and the champion there, or with `bandits` what an hour with them brings, next to one with knights
 - Stop the database: `docker compose down`. Adding `-v` also **deletes the saved world**.
 
 ## Changing the database

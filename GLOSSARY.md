@@ -392,6 +392,10 @@ _Avoid_: Mob, enemy, NPC
 A creature that is not a monster but is fought in the same way. Some run away, some only defend themselves, some hunt. It leaves hides, wool or feathers and no gold.
 _Avoid_: Critter, beast, wildlife
 
+**Bandit**:
+A human monster that waits with others in a camp beside a road far from the town. They join each other in a fight, run after whoever walks, and carry gold. A **Cutthroat** is the quicker kind, and the **Bandit Chief** leads those in the pass.
+_Avoid_: Criminal (a character who did wrong), brigand, outlaw, Guard
+
 **Golden Creature**:
 One of the monsters or animals of the Lawless Lands that is far stronger than others of its kind, though never faster, and leaves far more. About one in twenty is.
 _Avoid_: Paragon, elite, rare

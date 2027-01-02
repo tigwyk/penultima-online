@@ -159,7 +159,7 @@ const camps = planCamps(map, SEEKERS / 2, (tile) => !isNearLair(south, tile) && 
 /** Where the two guilds meet, outside the town but not far from the healer. */
 const field = open.filter((tile) => isCalm(tile) && !contains(map.town!, tile) && ![...sites, ...homesteads, ...estates, ...ruins].some((site) => contains(yardOf(site), tile))).sort((a, b) => distance(a, town.healer.tile) - distance(b, town.healer.tile))[0]!;
 const homes = [
-  ...spreadOut(map, square, 144).filter((home) => isCalm(home)).slice(0, TRADERS / 2).flatMap((home) => [home, home]),
+  ...spreadOut(map, square, 160).filter((home) => isCalm(home, 22)).slice(0, TRADERS / 2).flatMap((home) => [home, home]),
   ...Array.from({ length: BOTS - TRADERS }, (_, i) => [town.smithy.tile, town.shop.tile, square, town.bank.tile][i % 4]!),
   ...huntingGrounds(map, square, FIGHTERS - GHOSTS - HUNTERS),
   ...huntingGrounds(map, square, HUNTERS, ({ monster }) => monster === 'deer'),

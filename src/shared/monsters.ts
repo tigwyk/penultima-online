@@ -18,10 +18,12 @@ interface KindOfMonster {
   armour: number;
   /** Silver is made against these. */
   undead: boolean;
+  /** Neither undead nor an animal, so no weapon is made against it. */
+  human?: boolean;
   /** Whether it attacks whom it sees, only whom it was struck by, or nobody, running away instead. */
   nature: 'hunts' | 'defends' | 'flees';
-  /** Others of its kind close by join in when it goes after someone. */
-  pack?: boolean;
+  /** Others of its pack close by join in when it goes after someone. */
+  pack?: 'wolves' | 'bandits';
   /** The chance that a blow of it that hurts also poisons. */
   poisons?: number;
   /** Poison does nothing to it. */
@@ -62,6 +64,18 @@ export const MONSTERS = {
     name: 'the Withered King', health: 1_500, skill: 1_000, tactics: 0, strength: 0, dexterity: 50, least: 10, most: 18, armour: 0.25, undead: true,
     nature: 'hunts', immune: true, steadfast: true, strideMs: 300,
   },
+  bandit: {
+    name: 'a bandit', health: 45, skill: 450, tactics: 300, strength: 40, dexterity: 30, least: 4, most: 10, armour: 0, undead: false, human: true,
+    nature: 'hunts', pack: 'bandits', strideMs: 300,
+  },
+  cutthroat: {
+    name: 'a cutthroat', health: 35, skill: 550, tactics: 400, strength: 30, dexterity: 70, least: 4, most: 9, armour: 0, undead: false, human: true,
+    nature: 'hunts', pack: 'bandits', strideMs: 300,
+  },
+  chief: {
+    name: 'the bandit chief', health: 120, skill: 750, tactics: 600, strength: 85, dexterity: 30, least: 7, most: 14, armour: 0.2, undead: false, human: true,
+    nature: 'hunts', pack: 'bandits', refillMs: 15 * 60_000, strideMs: 300,
+  },
   chicken: { name: 'a chicken', health: 5, skill: 0, dexterity: 30, strideMs: 300, ...HARMLESS },
   sheep: { name: 'a sheep', health: 20, skill: 0, dexterity: 20, strideMs: 300, ...HARMLESS },
   cow: { name: 'a cow', health: 40, skill: 0, dexterity: 20, strideMs: 300, ...HARMLESS },
@@ -76,7 +90,7 @@ export const MONSTERS = {
   },
   wolf: {
     name: 'a wolf', health: 35, skill: 400, tactics: 400, strength: 50, dexterity: 60, least: 2, most: 6, armour: 0, undead: false,
-    nature: 'hunts', pack: true, strideMs: 300,
+    nature: 'hunts', pack: 'wolves', strideMs: 300,
   },
   bear: {
     name: 'a bear', health: 110, skill: 600, tactics: 500, strength: 90, dexterity: 35, least: 6, most: 12, armour: 0, undead: false,
@@ -107,6 +121,12 @@ export function kindOfMonster(kind: MonsterKind, golden = false): KindOfMonster 
     ...usual, name: usual.name.replace(/^a /, 'a golden '), health: usual.health * GOLDEN.health, skill: Math.min(1_000, usual.skill * GOLDEN.skill),
     least: Math.round(usual.least * GOLDEN.damage), most: Math.round(usual.most * GOLDEN.damage),
   };
+}
+
+/** What a weapon can be made against that this is one of. */
+export function slainAs(kind: MonsterKind): 'undead' | 'animals' | null {
+  const { undead, human }: KindOfMonster = MONSTERS[kind];
+  return undead ? 'undead' : human ? null : 'animals';
 }
 
 export function isMonsterKind(kind: string): kind is MonsterKind {

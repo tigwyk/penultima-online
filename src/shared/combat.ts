@@ -75,12 +75,12 @@ export const EXCEPTIONAL = { damage: 0.15, protection: 0.1 };
 /** Only exceptional things name their maker. */
 export type Made = { kind: ItemKind; maker?: string | null; material?: Material; properties?: Properties };
 
-/** What a weapon adds to its damage by being well made, of a good material or magic, and by another skill that helps with it. */
-export function damageBonus({ kind, maker, material, properties }: Made, undead: boolean, skills?: Sheet['skills']): number {
+/** What a weapon adds to its damage by being well made, of a good material or magic, and by another skill that helps with it. `foe` is what it may be made against. */
+export function damageBonus({ kind, maker, material, properties }: Made, foe: 'undead' | 'animals' | null, skills?: Sheet['skills']): number {
   const better = propertiesOf(material);
   const helped = WEAPONS[kind]?.helped;
-  return (maker ? EXCEPTIONAL.damage : 0) + (better.damage ?? 0) + (undead ? better.undead ?? 0 : 0)
-    + added('damage', properties) + added(undead ? 'undead' : 'animals', properties)
+  return (maker ? EXCEPTIONAL.damage : 0) + (better.damage ?? 0) + (foe === 'undead' ? better.undead ?? 0 : 0)
+    + added('damage', properties) + (foe ? added(foe, properties) : 0)
     + (helped && skills ? helped.most * skills[helped.by] / MAX_SKILL : 0);
 }
 

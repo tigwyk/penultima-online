@@ -78,7 +78,13 @@ const ANIMALS: Partial<Record<Look, Figure>> = {
 const LICH: Figure = { ...PERSON, up: 64, side: 19, scale: 1.35, tint: 0x66ccff };
 /** In those of the skeleton knight. */
 const KING: Figure = { ...PERSON, up: 72, side: 22, scale: 1.55, tint: 0xffa070 };
-const figureOf = (look: Look): Figure => ANIMALS[look] ?? (look === 'lich' ? LICH : look === 'king' ? KING : PERSON);
+/** Their clothes are blue in the pictures, like a uniform. */
+const BANDITS: Partial<Record<Look, Figure>> = {
+  bandit: { frame: 192, feet: { x: 96, y: 126 }, up: 54, side: 20, scale: 0.85, tint: 0xd8c8a8 },
+  cutthroat: { ...PERSON, up: 42, side: 15, tint: 0xd8b080 },
+  chief: { frame: 128, feet: { x: 64, y: 91 }, up: 60, side: 17, tint: 0xe0c090 },
+};
+const figureOf = (look: Look): Figure => ANIMALS[look] ?? BANDITS[look] ?? (look === 'lich' ? LICH : look === 'king' ? KING : PERSON);
 /** The files of each figure; for players, the sheets of every piece. What one lacks, it shows as walking or striking. One without a death tips over and stays lying. */
 const SHEETS = {
   player: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', shoot: 'Attack3', die: 'Die' },
@@ -87,6 +93,9 @@ const SHEETS = {
   knight: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   lich: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
   king: { idle: 'Idle', walk: 'Walk', strike: 'Attack1', die: 'Die' },
+  bandit: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
+  cutthroat: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
+  chief: { idle: 'Idle', walk: 'Walk', run: 'Run', strike: 'Attack1', die: 'Die' },
   chicken: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   sheep: { idle: 'Idle', walk: 'Walk', run: 'Run', lie: 'Lying' },
   cow: { idle: 'Idle', walk: 'Walk', run: 'Run', die: 'Die' },

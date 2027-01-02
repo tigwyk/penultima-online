@@ -7,7 +7,7 @@ import { offerFor } from './shop.ts';
 test('each property does what the spec says at its lowest and highest step', () => {
   const sword = WEAPONS.sword!;
   const ends = (value: (step: number) => number) => [1, 5].map((step) => expect.closeTo(value(step)));
-  expect([0.03, 0.15]).toEqual(ends((damage) => damageBonus({ kind: 'sword', properties: { damage } }, false)));
+  expect([0.03, 0.15]).toEqual(ends((damage) => damageBonus({ kind: 'sword', properties: { damage } }, null)));
   expect([0.51, 0.55]).toEqual(ends((accuracy) => hitChance(500, 500, { accuracy })));
   expect([2_940, 2_700]).toEqual(ends((speed) => swingMs(sword, 0, undefined, { speed })));
   expect([0.1092, 0.126]).toEqual(ends((protection) => protectionOf({ kind: 'platetunic', properties: { protection } })));
@@ -17,7 +17,7 @@ test('each property does what the spec says at its lowest and highest step', () 
 });
 
 test('a slayer only works against its own kind of foe, and adds up with the rest', () => {
-  const bonus = (properties: object, undead: boolean) => damageBonus({ kind: 'sword', properties }, undead);
+  const bonus = (properties: object, undead: boolean) => damageBonus({ kind: 'sword', properties }, undead ? 'undead' : 'animals');
   expect([bonus({ undead: 1 }, true), bonus({ undead: 1 }, false), bonus({ animals: 1 }, true), bonus({ animals: 1 }, false)]).toEqual([0.35, 0, 0, 0.35]);
   expect(bonus({ undead: 1, damage: 5 }, true)).toBeCloseTo(0.5);
 });

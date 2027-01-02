@@ -98,3 +98,44 @@ export function dressed(template: Template, id = ANN): { record: Partial<Charact
     items: gearOf(skills).map(([kind, amount], i) => item(id * 100 + i, kind, { amount, owner: id, x: i * 32, slot: slots[kind] ?? null })),
   };
 }
+
+const STAGES = {
+  middling: { skill: 700, attributes: { strength: 70, dexterity: 50, intelligence: 10 }, suit: { leathertunic: 'chest', leatherleggings: 'legs', leathersleeves: 'arms' } },
+  grown: { skill: 900, attributes: { strength: 90, dexterity: 80, intelligence: 10 }, suit: { platetunic: 'chest', plateleggings: 'legs', platesleeves: 'arms', platehelm: 'head', plategloves: 'hands', plategorget: 'neck' } },
+} as const;
+export type Stage = keyof typeof STAGES;
+
+/** As many people with a sword and a shield, without bandages, against all of these at once. Whether they won. */
+function beats(stage: Stage, people: number, foes: readonly MonsterKind[]): boolean {
+  const { skill, attributes, suit } = STAGES[stage];
+  const ids = Array.from({ length: people }, (_, i) => i + 1);
+  const w = fightWorld({
+    people: ['Ann', 'Bob', 'Cat', 'Dan'].slice(0, people),
+    items: ids.flatMap((owner) => Object.entries({ sword: 'right', shield: 'left', ...suit }).map(([kind, slot], i) => item(owner * 100 + i, kind as ItemKind, { owner, slot: slot as ItemRecord['slot'] }))),
+    change: (all) => { for (const [i, one] of all.entries()) Object.assign(one, { x: 128, y: 128 + i, attributes, health: maxHealth(attributes), skills: { ...one.skills, swordsmanship: skill, tactics: skill, parrying: skill } }); },
+    map: { spawnAreas: foes.map((kind, i) => lair(130, 127 + i, kind)) },
+  });
+  const alive = new Set(ids), left = new Set(foes.map((_, i) => FOE - i));
+  const attack = () => { for (const id of alive) w.do(id, { type: 'attack', id: [...left][0]! }); };
+  attack();
+  for (let i = 0; i < 3_000; i++) {
+    const messages = w.run();
+    for (const id of ids) if (told(messages, id, 'ghost').length > 0) alive.delete(id);
+    if (alive.size === 0) return false;
+    const fallen = ids.flatMap((to) => told(messages, to, 'leave')).filter(({ id, died }) => died && left.delete(id));
+    if (left.size === 0) return true;
+    if (fallen.length > 0) attack();
+  }
+  return false;
+}
+
+/** How often they win, and a table of all that was asked. */
+export function winners(fights: number) {
+  const report: Record<string, Record<string, string>> = {};
+  const share = (stage: Stage, people: number, ...foes: MonsterKind[]) => {
+    const won = Array.from({ length: fights }, () => beats(stage, people, foes)).filter(Boolean).length / fights;
+    (report[foes.join(', ')] ??= {})[`${people} ${stage}`] = `${Math.round(100 * won)}%`;
+    return won;
+  };
+  return { report, share };
+}

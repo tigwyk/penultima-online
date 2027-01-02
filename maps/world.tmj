@@ -9,7 +9,7 @@
  "tilewidth": 128,
  "tileheight": 64,
  "nextlayerid": 10,
- "nextobjectid": 90,
+ "nextobjectid": 93,
  "tilesets": [
   {
    "firstgid": 1,
@@ -3466,24 +3466,6 @@
      "name": "bear",
      "rotation": 0,
      "visible": true,
-     "x": 768,
-     "y": 13568,
-     "width": 1280,
-     "height": 1280,
-     "properties": [
-      {
-       "name": "limit",
-       "type": "int",
-       "value": 4
-      }
-     ]
-    },
-    {
-     "id": 42,
-     "type": "monsters",
-     "name": "bear",
-     "rotation": 0,
-     "visible": true,
      "x": 12288,
      "y": 14720,
      "width": 1280,
@@ -3497,7 +3479,7 @@
      ]
     },
     {
-     "id": 43,
+     "id": 42,
      "type": "monsters",
      "name": "drake",
      "rotation": 0,
@@ -3515,7 +3497,79 @@
      ]
     },
     {
+     "id": 43,
+     "type": "monsters",
+     "name": "imp",
+     "rotation": 0,
+     "visible": true,
+     "x": 1408,
+     "y": 13568,
+     "width": 640,
+     "height": 1280,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 5
+      }
+     ]
+    },
+    {
      "id": 44,
+     "type": "monsters",
+     "name": "demonspawn",
+     "rotation": 0,
+     "visible": true,
+     "x": 768,
+     "y": 13568,
+     "width": 640,
+     "height": 1280,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": 45,
+     "type": "monsters",
+     "name": "winged",
+     "rotation": 0,
+     "visible": true,
+     "x": 768,
+     "y": 13568,
+     "width": 640,
+     "height": 1280,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "id": 46,
+     "type": "monsters",
+     "name": "demonlord",
+     "rotation": 0,
+     "visible": true,
+     "x": 768,
+     "y": 13568,
+     "width": 640,
+     "height": 1280,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "id": 47,
      "type": "monsters",
      "name": "skeleton",
      "rotation": 0,
@@ -3533,7 +3587,7 @@
      ]
     },
     {
-     "id": 45,
+     "id": 48,
      "type": "monsters",
      "name": "skeleton",
      "rotation": 0,
@@ -3551,74 +3605,20 @@
      ]
     },
     {
-     "id": 46,
-     "type": "monsters",
-     "name": "alchemist",
-     "rotation": 0,
-     "visible": true,
-     "x": 18432,
-     "y": 18432,
-     "width": 768,
-     "height": 768,
-     "properties": [
-      {
-       "name": "limit",
-       "type": "int",
-       "value": 2
-      }
-     ]
-    },
-    {
-     "id": 47,
-     "type": "monsters",
-     "name": "knight",
-     "rotation": 0,
-     "visible": true,
-     "x": 18432,
-     "y": 18432,
-     "width": 768,
-     "height": 768,
-     "properties": [
-      {
-       "name": "limit",
-       "type": "int",
-       "value": 1
-      }
-     ]
-    },
-    {
-     "id": 48,
-     "type": "monsters",
-     "name": "alchemist",
-     "rotation": 0,
-     "visible": true,
-     "x": 19584,
-     "y": 19584,
-     "width": 768,
-     "height": 768,
-     "properties": [
-      {
-       "name": "limit",
-       "type": "int",
-       "value": 2
-      }
-     ]
-    },
-    {
      "id": 49,
      "type": "monsters",
-     "name": "knight",
+     "name": "alchemist",
      "rotation": 0,
      "visible": true,
-     "x": 19584,
-     "y": 19584,
+     "x": 18432,
+     "y": 18432,
      "width": 768,
      "height": 768,
      "properties": [
       {
        "name": "limit",
        "type": "int",
-       "value": 1
+       "value": 2
       }
      ]
     },
@@ -3628,25 +3628,25 @@
      "name": "knight",
      "rotation": 0,
      "visible": true,
-     "x": 19584,
-     "y": 18496,
+     "x": 18432,
+     "y": 18432,
      "width": 768,
-     "height": 640,
+     "height": 768,
      "properties": [
       {
        "name": "limit",
        "type": "int",
-       "value": 2
+       "value": 1
       }
      ]
     },
     {
      "id": 51,
      "type": "monsters",
-     "name": "knight",
+     "name": "alchemist",
      "rotation": 0,
      "visible": true,
-     "x": 20736,
+     "x": 19584,
      "y": 19584,
      "width": 768,
      "height": 768,
@@ -3664,6 +3664,60 @@
      "name": "knight",
      "rotation": 0,
      "visible": true,
+     "x": 19584,
+     "y": 19584,
+     "width": 768,
+     "height": 768,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "id": 53,
+     "type": "monsters",
+     "name": "knight",
+     "rotation": 0,
+     "visible": true,
+     "x": 19584,
+     "y": 18496,
+     "width": 768,
+     "height": 640,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": 54,
+     "type": "monsters",
+     "name": "knight",
+     "rotation": 0,
+     "visible": true,
+     "x": 20736,
+     "y": 19584,
+     "width": 768,
+     "height": 768,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": 55,
+     "type": "monsters",
+     "name": "knight",
+     "rotation": 0,
+     "visible": true,
      "x": 20672,
      "y": 18432,
      "width": 832,
@@ -3677,7 +3731,7 @@
      ]
     },
     {
-     "id": 53,
+     "id": 56,
      "type": "monsters",
      "name": "lich",
      "rotation": 0,
@@ -3695,7 +3749,7 @@
      ]
     },
     {
-     "id": 54,
+     "id": 57,
      "name": "hungry wolves",
      "type": "hunting-ground",
      "rotation": 0,
@@ -3718,7 +3772,7 @@
      ]
     },
     {
-     "id": 55,
+     "id": 58,
      "type": "region",
      "name": "Fallowmead",
      "rotation": 0,
@@ -3729,7 +3783,7 @@
      "height": 11136
     },
     {
-     "id": 56,
+     "id": 59,
      "type": "region",
      "name": "Emberwood",
      "rotation": 0,
@@ -3740,7 +3794,7 @@
      "height": 6400
     },
     {
-     "id": 57,
+     "id": 60,
      "type": "region",
      "name": "The Hushwood",
      "rotation": 0,
@@ -3751,7 +3805,7 @@
      "height": 5376
     },
     {
-     "id": 58,
+     "id": 61,
      "type": "region",
      "name": "Greymantle Crags",
      "rotation": 0,
@@ -3762,7 +3816,7 @@
      "height": 5120
     },
     {
-     "id": 59,
+     "id": 62,
      "type": "region",
      "name": "Kingsrest",
      "rotation": 0,
@@ -3773,7 +3827,7 @@
      "height": 2560
     },
     {
-     "id": 60,
+     "id": 63,
      "type": "region",
      "name": "The Withered Wood",
      "rotation": 0,
@@ -3784,7 +3838,7 @@
      "height": 4992
     },
     {
-     "id": 61,
+     "id": 64,
      "type": "region",
      "name": "Old Varrow",
      "rotation": 0,
@@ -3795,7 +3849,7 @@
      "height": 2304
     },
     {
-     "id": 62,
+     "id": 65,
      "type": "region",
      "name": "Hollow Mere",
      "rotation": 0,
@@ -3806,7 +3860,7 @@
      "height": 4864
     },
     {
-     "id": 63,
+     "id": 66,
      "name": "Kingsrest Crypt",
      "type": "region",
      "rotation": 0,
@@ -3817,7 +3871,7 @@
      "height": 3584
     },
     {
-     "id": 64,
+     "id": 67,
      "name": "town",
      "type": "town",
      "rotation": 0,
@@ -3828,7 +3882,7 @@
      "height": 3136
     },
     {
-     "id": 65,
+     "id": 68,
      "name": "strong",
      "type": "lock",
      "rotation": 0,
@@ -3839,7 +3893,7 @@
      "height": 64
     },
     {
-     "id": 66,
+     "id": 69,
      "name": "masterly",
      "type": "lock",
      "rotation": 0,
@@ -3850,7 +3904,7 @@
      "height": 64
     },
     {
-     "id": 67,
+     "id": 70,
      "type": "herbs",
      "name": "garlic",
      "rotation": 0,
@@ -3868,7 +3922,7 @@
      ]
     },
     {
-     "id": 68,
+     "id": 71,
      "type": "herbs",
      "name": "garlic",
      "rotation": 0,
@@ -3886,7 +3940,7 @@
      ]
     },
     {
-     "id": 69,
+     "id": 72,
      "type": "herbs",
      "name": "ginseng",
      "rotation": 0,
@@ -3904,7 +3958,7 @@
      ]
     },
     {
-     "id": 70,
+     "id": 73,
      "type": "herbs",
      "name": "ginseng",
      "rotation": 0,
@@ -3922,7 +3976,7 @@
      ]
     },
     {
-     "id": 71,
+     "id": 74,
      "type": "herbs",
      "name": "nightshade",
      "rotation": 0,
@@ -3940,7 +3994,7 @@
      ]
     },
     {
-     "id": 72,
+     "id": 75,
      "type": "herbs",
      "name": "nightshade",
      "rotation": 0,
@@ -3958,7 +4012,7 @@
      ]
     },
     {
-     "id": 73,
+     "id": 76,
      "type": "herbs",
      "name": "mandrake",
      "rotation": 0,
@@ -3976,7 +4030,7 @@
      ]
     },
     {
-     "id": 74,
+     "id": 77,
      "type": "herbs",
      "name": "mandrake",
      "rotation": 0,
@@ -3994,7 +4048,7 @@
      ]
     },
     {
-     "id": 75,
+     "id": 78,
      "type": "monsters",
      "name": "dog",
      "rotation": 0,
@@ -4017,7 +4071,7 @@
      ]
     },
     {
-     "id": 76,
+     "id": 79,
      "type": "monsters",
      "name": "dog",
      "rotation": 0,
@@ -4040,7 +4094,7 @@
      ]
     },
     {
-     "id": 77,
+     "id": 80,
      "name": "border",
      "type": "border",
      "rotation": 0,
@@ -4051,7 +4105,7 @@
      "height": 64
     },
     {
-     "id": 78,
+     "id": 81,
      "name": "hermit",
      "type": "hermit",
      "rotation": 0,
@@ -4062,7 +4116,7 @@
      "height": 64
     },
     {
-     "id": 79,
+     "id": 82,
      "name": "guard",
      "type": "guard",
      "rotation": 0,
@@ -4073,7 +4127,7 @@
      "height": 64
     },
     {
-     "id": 80,
+     "id": 83,
      "name": "guard",
      "type": "guard",
      "rotation": 0,
@@ -4084,80 +4138,80 @@
      "height": 64
     },
     {
-     "id": 81,
-     "type": "monsters",
-     "name": "bandit",
-     "rotation": 0,
-     "visible": true,
-     "x": 1024,
-     "y": 8192,
-     "width": 640,
-     "height": 640,
-     "properties": [
-      {
-       "name": "limit",
-       "type": "int",
-       "value": 3
-      }
-     ]
-    },
-    {
-     "id": 82,
-     "type": "monsters",
-     "name": "cutthroat",
-     "rotation": 0,
-     "visible": true,
-     "x": 1024,
-     "y": 8192,
-     "width": 640,
-     "height": 640,
-     "properties": [
-      {
-       "name": "limit",
-       "type": "int",
-       "value": 1
-      }
-     ]
-    },
-    {
-     "id": 83,
-     "type": "monsters",
-     "name": "bandit",
-     "rotation": 0,
-     "visible": true,
-     "x": 11200,
-     "y": 8512,
-     "width": 512,
-     "height": 512,
-     "properties": [
-      {
-       "name": "limit",
-       "type": "int",
-       "value": 3
-      }
-     ]
-    },
-    {
      "id": 84,
      "type": "monsters",
-     "name": "cutthroat",
+     "name": "bandit",
      "rotation": 0,
      "visible": true,
-     "x": 11200,
-     "y": 8512,
-     "width": 512,
-     "height": 512,
+     "x": 1024,
+     "y": 8192,
+     "width": 640,
+     "height": 640,
      "properties": [
       {
        "name": "limit",
        "type": "int",
-       "value": 1
+       "value": 3
       }
      ]
     },
     {
      "id": 85,
      "type": "monsters",
+     "name": "cutthroat",
+     "rotation": 0,
+     "visible": true,
+     "x": 1024,
+     "y": 8192,
+     "width": 640,
+     "height": 640,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "id": 86,
+     "type": "monsters",
+     "name": "bandit",
+     "rotation": 0,
+     "visible": true,
+     "x": 11200,
+     "y": 8512,
+     "width": 512,
+     "height": 512,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 3
+      }
+     ]
+    },
+    {
+     "id": 87,
+     "type": "monsters",
+     "name": "cutthroat",
+     "rotation": 0,
+     "visible": true,
+     "x": 11200,
+     "y": 8512,
+     "width": 512,
+     "height": 512,
+     "properties": [
+      {
+       "name": "limit",
+       "type": "int",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "id": 88,
+     "type": "monsters",
      "name": "bandit",
      "rotation": 0,
      "visible": true,
@@ -4174,7 +4228,7 @@
      ]
     },
     {
-     "id": 86,
+     "id": 89,
      "type": "monsters",
      "name": "cutthroat",
      "rotation": 0,
@@ -4192,7 +4246,7 @@
      ]
     },
     {
-     "id": 87,
+     "id": 90,
      "type": "monsters",
      "name": "chief",
      "rotation": 0,
@@ -4210,7 +4264,7 @@
      ]
     },
     {
-     "id": 88,
+     "id": 91,
      "type": "monsters",
      "name": "bandit",
      "rotation": 0,
@@ -4228,7 +4282,7 @@
      ]
     },
     {
-     "id": 89,
+     "id": 92,
      "type": "monsters",
      "name": "cutthroat",
      "rotation": 0,

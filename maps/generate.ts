@@ -302,7 +302,8 @@ const GROWTH: Record<Region, { from: number; cover?: string; ground?: string }> 
  * Skeletons live where a newcomer can find one away from the others, and none near the rock straight up from the square. The one
  * newcomers go to is the largest, and the one in Old Varrow keeps away from the bridge. Knights live in the far crags, the graveyard
  * and beyond the lake. Skeleton alchemists live next to the nightshade, further from the deer than a hunted one runs. Harmless animals live around the town, the cows along the road north. Wolves live in the thickest forest and bears at the edge of the world,
- * both out of sight of everything a newcomer is sent to. The drake lives behind the bears, on the shore of the Hollow Mere.
+ * both out of sight of everything a newcomer is sent to. The drake lives behind the bears, on the shore of the Hollow Mere. Demons live
+ * at the western end of the Withered Wood, the imps where people arrive and the others behind them.
  */
 const LAIRS = ([
   ['skeleton', 10, 78, 10, 26, 26], ['skeleton', 10, 20, 50, 26, 26], ['skeleton', 10, 130, 44, 26, 26], ['skeleton', 10, 188, 10, 26, 26],
@@ -315,8 +316,9 @@ const LAIRS = ([
   ['boar', 5, 80, 118, 14, 20], ['boar', 5, 144, 150, 18, 18],
   ['deer', 8, 144, 84, 28, 24], ['deer', 8, 166, 148, 24, 19],
   ['wolf', 8, 161, 40, 28, 28], ['wolf', 6, 200, 42, 24, 24], ['wolf', 6, 50, 222, 26, 22],
-  ['bear', 4, 224, 66, 20, 20], ['bear', 4, 12, 212, 20, 20], ['bear', 4, 192, 230, 20, 18],
+  ['bear', 4, 224, 66, 20, 20], ['bear', 4, 192, 230, 20, 18],
   ['drake', 1, 217, 230, 18, 16],
+  ['imp', 5, 22, 212, 10, 20], ['demonspawn', 2, 12, 212, 10, 20], ['winged', 1, 12, 212, 10, 20], ['demonlord', 1, 12, 212, 10, 20],
 ] as const).map(([name, limit, x, y, width, height]) => ({ name, limit, x, y, width, height }));
 
 /** Bandits wait where a road is far from the town and from everything else that attacks. The camps are small, because nobody can build near them, and unlike a lair they leave the trees as they are. */

@@ -1,16 +1,16 @@
 /**
  * Copies the purchased art that the game uses into public/placeholder, which Git ignores.
  *
- * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>" ["<folder of the animals pack>" ["<.unitypackage of the character creator>" ["<folder of the 2D Fantasy Dungeon pack>" ["<folder of the HD Enemy pack 1>"]]]]]]
+ * Usage: node scripts/copy-art.ts "<folder of the 2D Fantasy tileset>" ["<folder of the projectiles pack>" ["<folder of the cursors>" ["<folder of the animals pack>" ["<.unitypackage of the character creator>" ["<folder of the 2D Fantasy Dungeon pack>" ["<folder of the HD Enemy pack 1>" ["<folder of Top-down Demons>"]]]]]]]
  * Without the second, arrows and spells are drawn in code; without the third, the mouse has the browser's own pointers; without the fourth,
- * animals are plain shapes; without the fifth, so are people; without the sixth, so is the crypt; without the seventh, so are bandits. "" stands for one that is left out.
+ * animals are plain shapes; without the fifth, so are people; without the sixth, so is the crypt; without the seventh, so are bandits; without the eighth, so are demons. "" stands for one that is left out.
  */
 import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { copyFigures } from './copy-figures.ts';
 import type { TiledTileset } from '../src/shared/world-map.ts';
 
-const [pack, projectiles, cursors, animals, creator, dungeon, enemies] = process.argv.slice(2);
+const [pack, projectiles, cursors, animals, creator, dungeon, enemies, demons] = process.argv.slice(2);
 if (!pack) throw new Error('Give the folder that contains "Environment" and "Characters"');
 const target = path.join(import.meta.dirname, '../public/placeholder');
 await mkdir(path.join(target, 'tiles'), { recursive: true });
@@ -109,6 +109,16 @@ if (enemies) {
     await mkdir(path.join(target, who), { recursive: true });
     for (const sheet of ['Idle', 'Walk', 'Run', 'Attack1', 'Die']) {
       await copyFile(path.join(enemies, 'Spritesheets/With shadow', folder, `${sheet}.png`), path.join(target, who, `${sheet}.png`));
+    }
+  }
+}
+/** The folder of each demon. */
+const DEMONS = { imp: 'Imp 5', demonspawn: 'Demon Spawn 4', winged: 'Demon Beast 4', demonlord: 'Demon Elite 3' };
+if (demons) {
+  for (const [who, folder] of Object.entries(DEMONS)) {
+    await mkdir(path.join(target, who), { recursive: true });
+    for (const [sheet, name] of Object.entries({ Idle: 'Idle', Walk: 'Walk', Run: 'Run', Attack1: 'Attack 1', Die: 'Die 1' })) {
+      await copyFile(path.join(demons, 'Combined', folder, `${name}.png`), path.join(target, who, `${sheet}.png`));
     }
   }
 }

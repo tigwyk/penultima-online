@@ -27,8 +27,8 @@ test('swings, hits and damage follow the attributes, the skills and the weapon',
 });
 
 test('exceptional weapons hit harder and exceptional armour protects more, but not a shield', () => {
-  expect(damageBonus({ kind: 'sword' }, true)).toBe(0);
-  const bonus = damageBonus({ kind: 'sword', maker: 'Ann' }, true);
+  expect(damageBonus({ kind: 'sword' }, 'undead')).toBe(0);
+  const bonus = damageBonus({ kind: 'sword', maker: 'Ann' }, 'undead');
   expect(damageOf({ least: 20, most: 20 }, { strength: 0, tactics: 0, bonus }, 0, 0)).toBe(23);
   expect(gearDetails({ kind: 'sword', maker: 'Ann' })).toBe(`${weaponDetails('sword')}\nExceptional: does 15% more damage`);
   expect(gearDetails({ kind: 'sword' })).toBe(weaponDetails('sword'));
@@ -41,7 +41,7 @@ test('exceptional weapons hit harder and exceptional armour protects more, but n
 });
 
 test('each metal does what it should, and nothing else, on top of what the maker does', () => {
-  const sword = (material?: Material, undead = false, maker?: string) => damageBonus({ kind: 'sword', material, maker }, undead);
+  const sword = (material?: Material, undead = false, maker?: string) => damageBonus({ kind: 'sword', material, maker }, undead ? 'undead' : null);
   expect([sword('silver', true), sword('silver'), sword('copper', true), sword('steelstone', true), sword('steelstone')]).toEqual([0.5, 0, 0, 0.1, 0.1]);
   expect(sword('silver', true, 'Ann')).toBeCloseTo(0.65); // added, not multiplied
   expect(protectionOf({ kind: 'platetunic', material: 'steelstone' })).toBeCloseTo(0.1155);
@@ -61,7 +61,7 @@ test('each metal does what it should, and nothing else, on top of what the maker
 });
 
 test('each wood does what it should for weapons, and only oak anything for a shield', () => {
-  expect(damageBonus({ kind: 'bow', material: 'yew' }, false)).toBe(0.1);
+  expect(damageBonus({ kind: 'bow', material: 'yew' }, null)).toBe(0.1);
   expect(swingMs(WEAPONS.bow!, 50, 'ash')).toBeCloseTo(0.95 * swingMs(WEAPONS.bow!, 50));
   expect(newDurability('staff', false, 'oak')).toBe(225);
   expect((['oak', 'ash', 'yew'] as const).map((material) => effectOf({ kind: 'bow', material })))
@@ -94,9 +94,9 @@ test('sword and bow are as they always were; maces get through armour, and a war
   expect(damageOf({ ...twenty, pierces: WEAPONS.mace!.pierces }, nobody, 0.5, 0)).toBe(15);
   expect(damageOf(twenty, nobody, 0.5, 0)).toBe(10);
   const skills = { ...noSkills(), lumberjacking: 500 };
-  expect(damageBonus({ kind: 'waraxe' }, false, skills)).toBeCloseTo(0.1);
-  expect(damageBonus({ kind: 'waraxe', maker: 'Ann', material: 'steelstone' }, false, { ...skills, lumberjacking: 1_000 })).toBeCloseTo(0.45); // added up
-  expect(damageBonus({ kind: 'sword' }, false, skills)).toBe(0);
+  expect(damageBonus({ kind: 'waraxe' }, null, skills)).toBeCloseTo(0.1);
+  expect(damageBonus({ kind: 'waraxe', maker: 'Ann', material: 'steelstone' }, null, { ...skills, lumberjacking: 1_000 })).toBeCloseTo(0.45); // added up
+  expect(damageBonus({ kind: 'sword' }, null, skills)).toBe(0);
   expect(weaponDetails('dagger')).toBe('Fencing, 4 to 7 damage\nA blow every 2 seconds, or half that at 100 Dexterity\nDouble Strike, from 60 Fencing: a second blow follows at once, for 75% of its damage');
   expect(weaponDetails('waraxe')).toContain('Needs both hands\nUp to 20% more damage from Lumberjacking');
   expect(weaponDetails('mace')).toContain('Ignores 50% of armour');

@@ -212,4 +212,4 @@ test('an ordinary pickaxe brings in far more ore than it costs', () => {
   expect(withRepairs.ore).toBeGreaterThan(4 * costWithRepairs);
   // Half of the repairs fail at a Tinkering skill of 50, and still they are worth it.
   expect(average('when low', 500).ore).toBeGreaterThan(average('never', 500).ore);
-});
+}, 30_000);

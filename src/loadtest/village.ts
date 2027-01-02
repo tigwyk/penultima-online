@@ -104,7 +104,7 @@ export function planCamps(map: WorldMap, count: number, isFree: (tile: Point) =>
   for (const home of spots) {
     if (camps.length === count) break;
     if (!isFree(home) || camps.some((other) => distance(other.home, home) < 22)) continue;
-    if (map.spawnAreas.some(({ x, y, width, height }) => contains({ x: x - 18, y: y - 18, width: width + 36, height: height + 36 }, home))) continue;
+    if (map.spawnAreas.some(({ x, y, width, height }) => contains({ x: x - 14, y: y - 14, width: width + 28, height: height + 28 }, home))) continue;
     const crosses = spots.filter((spot) => distance(spot, home) <= 5 && isFree(spot));
     if (crosses.length > 60) camps.push({ home, crosses: crosses.filter((_, i) => i % 6 === 0) });
   }

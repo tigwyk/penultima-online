@@ -297,6 +297,7 @@ export class Land<Map_ extends Ground = Ground, House_ extends House = House> im
   get healer() { return this.map.healer; }
   get banker() { return this.map.banker; }
   get forester() { return this.map.forester; }
+  get water() { return this.map.water; }
   get hermit() { return this.map.hermit; }
   get guards() { return this.map.guards; }
   get town() { return this.map.town; }

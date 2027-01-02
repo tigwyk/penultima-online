@@ -444,6 +444,14 @@ _Avoid_: Affix, enchantment, stat
 A small patch of land whose rocks, or whose trees, all hold the same material for a while. Each rock and tree has a limited supply of its own, which runs out and regrows.
 _Avoid_: Node, vein
 
+**Fishing Spot**:
+A place in the water near the shore where fish can be caught, seen by its ripples. It runs out, and then another opens elsewhere; also after a while if nobody empties it. Nothing remembers where they were after a restart.
+_Avoid_: Node, school
+
+**Cast**, **Bite**, **Pull**:
+Throwing the line out, a fish taking it after a few seconds, and getting it in. Only who pulls within three seconds of the bite can catch something.
+_Avoid_: Reel, hook
+
 **Starting Template**:
 A ready-made set of attributes and skills for a new character, which its player may change before entering. It has no effect after creation.
 _Avoid_: Class, profession

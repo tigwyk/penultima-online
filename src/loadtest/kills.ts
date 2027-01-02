@@ -206,7 +206,7 @@ const lay = (kind: ItemKind, amount: number, count: number) => {
 for (let i = 0; i < TRADERS; i++) add('platetunic', 1, { owner: i + 1 });
 for (let i = 0; i < FOUNDERS; i++) add('gold', FUNDS, { owner: i + 1 });
 for (let i = TRADERS; i < BOTS; i++) {
-  for (const [kind, amount] of [['gold', 500], ['pickaxe', 1], ['axe', 1], ['hammer', 1], ['tinkertools', 1], ['saw', 1], ['ingot', 30], ['ore', 10], ['log', 10], ['feather', 20], ['sewingkit', 1], ['hide', 12], ['wool', 6], ['bag', 1]] as const) {
+  for (const [kind, amount] of [['gold', 500], ['pickaxe', 1], ['axe', 1], ['hammer', 1], ['tinkertools', 1], ['saw', 1], ['fishingrod', 1], ['ingot', 30], ['ore', 10], ['log', 10], ['feather', 20], ['sewingkit', 1], ['hide', 12], ['wool', 6], ['bag', 1]] as const) {
     add(kind, amount, { owner: i + 1 });
   }
   for (let n = 0; n < RAPIERS; n++) add('rapier', 1, { owner: i + 1, material: 'steelstone', properties: { damage: 3 }, doses: 3 });

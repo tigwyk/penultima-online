@@ -8,6 +8,7 @@ import {
 import {
   CONTRACT, CRAFT_MS, craftChances, isCraftable, lossOf, makesOf, meeting, needsOf, recipeOf, recycled, repairCost, taskOf, whyNotRepair, type Craft, type Craftable, type Need,
 } from '../shared/crafting.ts';
+import { BITE_MS, CAST_MS, FISHING, LESSONS, PULL_MS, canCast, drawCatch, type Haul } from '../shared/fishing.ts';
 import { GATHER_MS, canWorkOn, useOf, type Source } from '../shared/gathering.ts';
 import {
   BANK_BOX, BANK_ITEMS, ITEM_SIZE, MAX_ITEMS, MAX_NESTING, MAX_STACK, PACK_SIZE, carryLimit, isHard, kindOf, stacksWith,
@@ -44,6 +45,7 @@ import { Herbs } from './herbs.ts';
 import { Altar } from './altar.ts';
 import { Items, type Cause, type GoldRecord, type Item, type ItemRecord, type Make } from './items.ts';
 import { LEASH, Monsters, beyond, chestLoot, lootOf, magicFind, refillOf, treasureLoot, type Loot, type Monster } from './monsters.ts';
+import { FishingSpots, type Spot } from './fishing-spots.ts';
 import { Resources, stateOf, type ResourceRecord } from './resources.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 import { TreasureLand, isFree } from './treasure-land.ts';
@@ -190,7 +192,12 @@ type Job = { target: Point } & (
   | { type: 'draw'; item: number; on: number; size: DrawnSize; again: boolean }
   /** Reading a map, or digging with a pickaxe. */
   | { type: 'read' | 'dig'; item: number }
+  /** With a fishing rod, at the spot on that tile. */
+  | { type: 'fish'; item: number }
 );
+
+/** Where the line of someone who fishes is, as everyone in view may know. */
+const spotOf = ({ type, target: { x, y } }: Job): { spot?: Point } => (type === 'fish' ? { spot: { x, y } } : {});
 
 const isChestJob = (job: Job): boolean => job.type === 'pick' && ('treasure' in job || job.lock === undefined);
 
@@ -248,14 +255,14 @@ type Command =
   | { type: 'buy'; kind: Ware; amount: number }
   | { type: 'sell'; id: number; amount: number }
   | { type: 'learn'; skill: Skill; to: number }
-  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'askOrder' | 'handIn' | 'demolish' | 'smash' })
+  | (ClientMessage & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'pull' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'askOrder' | 'handIn' | 'demolish' | 'smash' })
   | { type: 'stop' };
 
 /** What a ghost can still do, besides walking and talking. */
 const GHOST_COMMANDS: Command['type'][] = ['close', 'cancel', 'answer', 'healer', 'forester', 'agree', 'accuse', 'stop'];
 
 /** What nobody else notices. All other commands give away whoever is hidden. */
-const QUIET_COMMANDS: Command['type'][] = ['step', 'close', 'ready', 'agree', 'accuse', 'look', 'hide', 'search', 'track', 'follow', 'stop'];
+const QUIET_COMMANDS: Command['type'][] = ['step', 'pull', 'close', 'ready', 'agree', 'accuse', 'look', 'hide', 'search', 'track', 'follow', 'stop'];
 
 /** A bandage being put on someone. */
 interface Healing {
@@ -330,7 +337,9 @@ export interface Character extends Sheet {
   /** The bags whose contents the player is told about, vendors by their ids below 0, and `BANK_BOX` while its own is open. */
   open: Set<number>;
   /** What it is doing; the next attempt succeeds or fails at `due`. */
-  work: { job: Job; due: number; tool?: Worn[number] } | null;
+  work: { job: Job; due: number; tool?: Worn[number]; /** Whether there is a fish at the line, until `due`. */ bites?: boolean } | null;
+  /** The fishing spots its player was told of. */
+  spots: Set<Spot>;
   /** Characters this one has been told about, and who has been told about this one: the same, seen from the other side. */
   known: Set<Character>;
   seenBy: Set<Character>;
@@ -476,6 +485,7 @@ export class Simulation {
   private readonly items: Items;
   private readonly resources: Resources;
   private readonly herbs: Herbs;
+  private readonly spots: FishingSpots;
   /** Rocks and trees that are empty and things that were smashed, by `placeOf`, and until when. */
   private readonly broken = new Map<string, Point & { until: number }>();
   private readonly monsters: Monsters;
@@ -522,6 +532,7 @@ export class Simulation {
     for (const id of this.items.vendors) if (!this.vendor(id)) throw new Error(`Items are with vendor ${id}, who does not exist`);
     this.sight = sightOf(this.map);
     this.herbs = new Herbs(map.herbAreas, this.items, (tile) => map.isOpen(tile) && !this.map.houseAt(tile), random);
+    this.spots = new FishingSpots(map, random);
     for (const { x, y, z, skills, attributes, locks, ...rest } of characters) {
       this.enrol({
         murders: 0, fades: 0, orders: 0, ...rest, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks }, tile: { x, y, z }, ...atRest(),
@@ -1427,7 +1438,7 @@ export class Simulation {
   }
 
   /** Queues anything that has to do with fighting, dying, healing, houses and vendors. */
-  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'askOrder' | 'handIn' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
+  command(id: number, command: Command & { type: 'attack' | 'ready' | 'takeAll' | 'bandage' | 'cast' | 'drink' | 'envenom' | 'pick' | 'draw' | 'look' | 'answer' | 'healer' | 'pull' | 'forester' | 'agree' | 'accuse' | 'hide' | 'search' | 'track' | 'follow' | 'build' | 'house' | 'evict' | 'upkeep' | 'fix' | 'turn' | 'write' | 'askOrder' | 'handIn' | 'demolish' | 'smash' | VendorCommand['type'] }): void {
     this.queueAction(id, command);
   }
 
@@ -1738,6 +1749,7 @@ export class Simulation {
     this.items.removeExpired(this.time);
     this.restore();
     this.herbs.tick(this.time);
+    this.watchSpots();
     for (const character of this.present.values()) {
       if (character.lingerUntil !== null && now >= character.lingerUntil) this.vanish(character);
       else {
@@ -2033,6 +2045,7 @@ export class Simulation {
         }
         else if (command.type === 'answer') this.answer(character, command.yes);
         else if (command.type === 'healer') this.askHealer(character);
+        else if (command.type === 'pull') this.pull(character);
         else if (command.type === 'forester') this.askForester(character);
         else if (command.type === 'agree') character.agreed = true;
         else if (command.type === 'accuse') this.accuse(character, command);
@@ -2905,7 +2918,8 @@ export class Simulation {
   private beginWork(character: Character, asked: Job): void {
     // With a map that shows where treasure lies, a pickaxe is for more than rocks.
     const isDigging = asked.type === 'use' && this.items.get(asked.item)?.kind === 'pickaxe' && this.map.workplaceAt(asked.target) !== 'rock' && this.treasureMaps(character).length > 0;
-    const job: Job = isDigging ? { type: 'dig', item: asked.item, target: asked.target } : asked;
+    const isFishing = asked.type === 'use' && this.items.get(asked.item)?.kind === 'fishingrod';
+    const job: Job = isDigging || isFishing ? { type: isDigging ? 'dig' : 'fish', item: asked.item, target: asked.target } : asked;
     // Asking again must neither hurry nor delay the attempt under way.
     if (isDeepStrictEqual(character.work?.job, job)) return;
     this.rest(character);
@@ -2918,12 +2932,12 @@ export class Simulation {
     this.endHealing(character, 'left');
     const { target } = job;
     const tool = this.toolOf(character, job);
-    character.work = { job, due: Math.max(this.now, character.busyUntil) + attemptMs(job), ...(tool && { tool: seenOf(tool) }) };
+    character.work = { job, due: Math.max(this.now, character.busyUntil) + (job.type === 'fish' ? this.untilBite() : attemptMs(job)), ...(tool && { tool: seenOf(tool) }) };
     const { x, y } = character.tile;
     character.direction = directionToward(tileToScreen({ x: target.x - x, y: target.y - y })) ?? character.direction; // sewing is done where one stands
     this.changed.add(character);
     this.announceWork(character, {
-      type: 'work', id: character.id, direction: character.direction, ...(tool && { tool: character.work.tool }),
+      type: 'work', id: character.id, direction: character.direction, ...(tool && { tool: character.work.tool }), ...spotOf(job),
     });
   }
 
@@ -2945,6 +2959,10 @@ export class Simulation {
       const lock = this.items.get(job.lock);
       if (!lock || !this.carries(character, lock)) return 'tool';
       return this.isLocked(character, lock) ? 'locked' : lock.kind === 'practicelock' ? null : 'nolock';
+    }
+    if (job.type === 'fish') {
+      if (!this.spots.at(target)) return 'nospot';
+      return !canCast(this.sight, character.tile, target) ? 'far' : this.isOverloaded(character) ? 'heavy' : null;
     }
     if (job.type === 'draw') return item.kind === 'pen' ? this.whyNotDraw(character, job.on, job.size) : 'tool';
     if (job.type === 'read') return !isTreasureMap(item.kind) || item.chart ? 'target' : character.skills.cartography < TREASURES[item.kind].task.from * 10 ? 'unreadable' : null;
@@ -3015,7 +3033,7 @@ export class Simulation {
     if (job.type === 'craft') return this.toolFor(character, job.kind);
     if (job.type === 'pick' || job.type === 'draw' || job.type === 'read') return undefined;
     const item = this.items.get(job.item)!;
-    if (job.type === 'dig') return item;
+    if (job.type === 'dig' || job.type === 'fish') return item;
     if (job.type === 'use') return useOf(item)!.at === 'forge' ? undefined : item;
     if (job.type === 'repair' && job.contract !== undefined) return undefined;
     return this.toolFor(character, item.kind as Craftable, item);
@@ -3060,6 +3078,11 @@ export class Simulation {
     } else if (job.type === 'read') {
       work.due += attemptMs(job);
       this.read(character, this.items.get(job.item)!);
+    } else if (job.type === 'fish') {
+      if (work.bites) return this.haul(character, 'late');
+      work.bites = true;
+      work.due = this.now + PULL_MS;
+      this.announceWork(character, { type: 'bite', id: character.id });
     } else if (job.type === 'dig') {
       this.rest(character);
       this.unearth(character, this.items.get(job.item)!, job.target);
@@ -3073,6 +3096,52 @@ export class Simulation {
         const after = this.whyNotWork(character, job);
         if (after) this.rest(character, this.explain(job, after));
       }
+    }
+  }
+
+  /** From one cast until a fish bites. */
+  private untilBite(): number {
+    const [least, most] = BITE_MS;
+    return CAST_MS + least + this.random() * (most - least);
+  }
+
+  /** Someone pulls in the line, with a fish at it or not. */
+  private pull(character: Character): void {
+    const { work } = character;
+    if (work?.job.type !== 'fish') return;
+    const { job } = work;
+    const hindrance = this.whyNotWork(character, job);
+    if (hindrance) return this.rest(character, { reason: hindrance });
+    if (!work.bites) return this.haul(character, 'early');
+    const { fishing } = character.skills;
+    const success = this.useSkill(character.id, 'fishing', FISHING);
+    if (fishing < FISHING.sure * 10) for (let i = 1; i < LESSONS; i++) this.tellLearned(character, learn(character, 'fishing', this.random));
+    const what = success ? drawCatch(fishing, this.isLawless(character), this.random) : 'lost';
+    if (what !== 'lost') this.spots.at(job.target)!.left--;
+    if (what !== 'lost' && what !== 'boot') this.give(character, what, 1);
+    this.haul(character, what);
+    this.wearDown(character, this.items.get(job.item)!, 1);
+    // A rod that broke has been reported already.
+    if (!this.items.get(job.item)) this.rest(character);
+    else if (this.isOverloaded(character)) this.rest(character, { reason: 'heavy' });
+  }
+
+  /** The line comes in and goes out again. */
+  private haul(character: Character, what: Haul): void {
+    character.work!.bites = false;
+    character.work!.due = this.now + this.untilBite();
+    this.announceWork(character, { type: 'haul', id: character.id }, { type: 'haul', id: character.id, what });
+  }
+
+  /** Lets fishing spots move, and tells everyone which are in view. */
+  private watchSpots(): void {
+    this.spots.tick(this.now);
+    for (const character of this.present.values()) {
+      if (character.work?.job.type === 'fish' && !this.spots.at(character.work.job.target)) this.rest(character, { reason: 'empty' });
+      const seen = new Set([...this.spots.all].filter((spot) => inView(character.tile, spot)));
+      if (seen.size === character.spots.size && [...seen].every((spot) => character.spots.has(spot))) continue;
+      character.spots = seen;
+      this.send(character, { type: 'spots', spots: [...seen].map(({ x, y }) => ({ x, y })) });
     }
   }
 
@@ -3295,7 +3364,7 @@ export class Simulation {
   }
 
   private announceWork(
-    character: Character, message: ServerMessage & { type: 'work' | 'rest' }, forItself = message,
+    character: Character, message: ServerMessage & { type: 'work' | 'rest' | 'bite' | 'haul' }, forItself = message,
   ): void {
     this.send(character, forItself);
     for (const other of character.seenBy) this.send(other, message);
@@ -4016,6 +4085,7 @@ export class Simulation {
   private introduce(character: Character): void {
     const items = [...this.items.ownedBy(character.id), ...this.itemsInView(character.tile)];
     const { template, skills, attributes, locks } = character;
+    character.spots = new Set(); // so that the next tick tells it
     if (this.map.houses.size > 0) this.send(character, { type: 'houses', houses: [...this.map.houses.values()].map((house) => this.viewHouse(house, character)) });
     if (this.broken.size > 0) this.send(character, { type: 'broken', tiles: [...this.broken.values()].map(({ x, y }) => ({ x, y })) });
     this.send(character, { type: 'sheet', template: template!, skills: { ...skills }, attributes: { ...attributes }, locks: { ...locks } });
@@ -4296,7 +4366,7 @@ export class Simulation {
     }
     const crime = crimeOf(who, this.now);
     return {
-      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.casting && { casting: who.casting.spell }), ...(who.health === 0 && { ghost: true }), ...(this.poisoned.has(who) && { poisoned: true }), ...(who.title && { title: who.title }), ...(who.sign && { sign: who.sign }), ...(crime && { crime }),
+      type: 'enter', ...describe(who), worn: this.wornOn(who), working: who.work !== null, ...(who.work?.tool && { tool: who.work.tool }), ...(who.work && spotOf(who.work.job)), ...(who.casting && { casting: who.casting.spell }), ...(who.health === 0 && { ghost: true }), ...(this.poisoned.has(who) && { poisoned: true }), ...(who.title && { title: who.title }), ...(who.sign && { sign: who.sign }), ...(crime && { crime }),
     };
   }
 
@@ -4391,7 +4461,7 @@ function hasMuted(listener: Character, speaker: Character): boolean {
 function atRest() {
   return {
     epoch: 0, queue: [], busyUntil: 0, speechUntil: 0, lingerUntil: null,
-    open: new Set<number>(), work: null, known: new Set<Character>(), seenBy: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
+    open: new Set<number>(), work: null, spots: new Set<Spot>(), known: new Set<Character>(), seenBy: new Set<Character>(), trade: null, askAfter: 0, drinkAt: 0, prey: null, warnedAt: -Infinity,
     monsters: new Set<Monster>(), regainAt: 0, target: null, swingAt: 0, swungAt: -Infinity, readied: null, moveAt: 0, foughtAt: -Infinity, toldNoArrows: false, toldBetter: new Set<string>(),
     stunnedUntil: -Infinity, agreed: false, altar: null, criminalUntil: -Infinity, assaults: new Map<Character, Assault>(), suspects: [],
     sign: null, foes: new Set<Character>(), wounds: new Map<number, number>(), aidUntil: -Infinity, invitations: new Map<number, { by: number; until: number }>(),

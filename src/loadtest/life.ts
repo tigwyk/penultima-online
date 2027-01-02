@@ -1,6 +1,7 @@
 import { pieceOf } from '../shared/armour.ts';
 import { RECIPES, choicesFor, isCraftable, meeting, needsOf, recycled, repairCost, taskOf, whyNotRepair, type Craftable, type Need } from '../shared/crafting.ts';
 import { DIG_MS as UNEARTH_MS, DRAW_MS, isTreasureMap } from '../shared/charts.ts';
+import { FISH, LINE_REACH, canCast } from '../shared/fishing.ts';
 import { canWorkOn, type Workplace } from '../shared/gathering.ts';
 import { ACCESS, BANK_BOX, kindOf, type ItemKind, type ItemView } from '../shared/items.ts';
 import { isLawless } from '../shared/lawless.ts';
@@ -18,7 +19,7 @@ import { HERBS, SPELL_RANGE, SPELLS, isForPeople, isHerb, type Spell } from '../
 import { LESSON_MOST, noSkills, type Skill } from '../shared/skills.ts';
 import { TRY_MS } from '../shared/stealth.ts';
 import type { Point } from '../shared/tiles.ts';
-import { contains, sightOf, type WorldMap } from '../shared/world-map.ts';
+import { contains, sightOf, tilesIn, type WorldMap } from '../shared/world-map.ts';
 import { canReach, distance, distancesTo, hasLine, type Terrain } from '../shared/world.ts';
 import type { GuildWork } from './guildsman.ts';
 import type { Talk } from './talk.ts';
@@ -34,7 +35,12 @@ const TRADE_MS = 8_000;
 const MOVES_OUT_MS = 3_600_000;
 /** Longest wait for an answer that should come after one attempt. */
 const WORK_MS = 3_000;
-const TOOLS = ['pickaxe', 'axe', 'hammer', 'tinkertools', 'saw', 'sewingkit', 'mortar'] as const satisfies Ware[];
+/** How far from home a worker goes to fish, how likely it does so each time it could, how long it stays, and how long it takes to notice a bite. */
+const FISH_RANGE = 20;
+const FISH_CHANCE = 0.3;
+const FISH_MS = 30_000;
+const NOTICE_MS = [300, 2_000] as const;
+const TOOLS = ['pickaxe', 'axe', 'hammer', 'tinkertools', 'saw', 'sewingkit', 'mortar', 'fishingrod'] as const satisfies Ware[];
 /** What fighters keep for themselves. */
 const GEAR: ItemKind[] = ['buckler', 'woodenshield', 'shield', 'heater', 'bow', 'bandage', 'arrow', 'spellbook', ...HERBS, ...Object.keys(POTIONS) as Potion[], 'poisonpotion'];
 /** What an alchemist keeps so much of. */
@@ -58,6 +64,7 @@ export type Tally = Record<
   | 'spellsHit' | 'spellsHealed' | 'spellsLost' | 'herbsPicked'
   | 'brewed' | 'drunk' | 'coated' | 'poisoned' | 'cured' | 'foesPoisoned'
   | 'locksPicked' | 'lockpicksBroken'
+  | 'fishCaught' | 'fishLost'
   | 'mapsDrawn' | 'mapsRead' | 'chestsDugUp' | 'treasuresOpened'
   | 'struckInSet' | 'magicWorn' | 'goldenStruck' | 'drakeStruck' | 'breathsDrawn'
   | 'hid' | 'foundHidden' | 'trailsFollowed'
@@ -72,6 +79,7 @@ export function newTally(): Tally {
     spellsHit: 0, spellsHealed: 0, spellsLost: 0, herbsPicked: 0,
     brewed: 0, drunk: 0, coated: 0, poisoned: 0, cured: 0, foesPoisoned: 0,
     locksPicked: 0, lockpicksBroken: 0,
+    fishCaught: 0, fishLost: 0,
     mapsDrawn: 0, mapsRead: 0, chestsDugUp: 0, treasuresOpened: 0,
     struckInSet: 0, magicWorn: 0, goldenStruck: 0, drakeStruck: 0, breathsDrawn: 0,
     hid: 0, foundHidden: 0, trailsFollowed: 0,
@@ -238,6 +246,9 @@ export class Life {
   /** How many more things it does at the bank. */
   private errands = BANK_ERRANDS;
   private digging = false;
+  private spots: Point[] = [];
+  /** The spot it is on its way to. */
+  private toFish: Point | null = null;
   /** On its way to its rock or tree. */
   private toDig = false;
   private skills = noSkills();
@@ -607,6 +618,15 @@ export class Life {
         if (this.keeper || this.looter || this.filler) for (const { id, place } of [...this.items.values()]) if (place.in === 'bag' && message.ids.includes(place.bag)) this.items.delete(id);
         // The server says no more about what is in the bank box.
         if (message.ids.includes(BANK_BOX)) for (const { id, place } of [...this.items.values()]) if (place.in === 'bank') this.items.delete(id);
+        break;
+      case 'spots':
+        this.spots = message.spots;
+        break;
+      case 'bite':
+        if (message.id === this.id) setTimeout(() => this.send({ type: 'pull' }), NOTICE_MS[0] + Math.random() * (NOTICE_MS[1] - NOTICE_MS[0]));
+        break;
+      case 'haul':
+        if (message.what) tally[message.what in FISH ? 'fishCaught' : 'fishLost']++;
         break;
       case 'enter':
         if (message.monster) this.foes.set(message.id, message);
@@ -1015,6 +1035,7 @@ export class Life {
       this.gather(tile);
       return;
     }
+    if (this.toFish && this.fish(tile)) return;
     this.pause(500, 2_500);
     const heavy = this.load.weight > this.load.limit / 2;
     if (this.role !== 'worker') {
@@ -1026,6 +1047,7 @@ export class Life {
       this.travel('smithy', this.town.smithy);
       return;
     }
+    if (!this.miner && this.fish(tile)) return;
     const item = pick(this.goods);
     if (this.miner && this.untilHiding <= 0) {
       this.untilHiding = TRY_MS + Math.random() * 6_000;
@@ -1053,6 +1075,32 @@ export class Life {
   private move(item: ItemView, to: Extract<ClientMessage, { type: 'move' }>['to'], what: NonNullable<Life['asked']>): void {
     this.asked = what;
     this.send({ type: 'move', id: item.id, amount: someOf(item), to });
+  }
+
+  /** At a spot that it sees close to home, for a while. */
+  private fish(tile: Point): boolean {
+    const { toFish, map, home } = this;
+    this.toFish = null;
+    const rod = this.pack.find(({ kind }) => kind === 'fishingrod');
+    if (!rod || (!toFish && Math.random() > FISH_CHANCE)) return false;
+    const spot = this.spots.find((one) => canCast(this.sight, tile, one));
+    if (spot) {
+      this.send({ type: 'use', id: rod.id, x: spot.x, y: spot.y });
+      this.wait = this.still = FISH_MS;
+      return true;
+    }
+    if (toFish) return false; // it moved meanwhile
+    for (const one of this.spots) {
+      const shore = tilesIn({ x: one.x - LINE_REACH, y: one.y - LINE_REACH, width: 2 * LINE_REACH + 1, height: 2 * LINE_REACH + 1 })
+        .find((at) => { const steps = home.route[at.y * map.size + at.x]!; return steps >= 0 && steps <= FISH_RANGE && map.isOpen(at) && canCast(this.sight, at, one); });
+      if (!shore) continue;
+      this.goal = placeAt(map, shore);
+      this.toFish = one;
+      this.wait = 0;
+      this.still = 100; // or it would take a step away on arriving
+      return true;
+    }
+    return false;
   }
 
   private gather(tile: Point): void {

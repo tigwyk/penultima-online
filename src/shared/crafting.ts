@@ -65,6 +65,7 @@ export const RECIPES = {
   bow: { ...CARPENTRY, materials: { log: 7 }, task: { from: 30, sure: 80 } },
   crossbow: { ...CARPENTRY, materials: { log: 7, ingot: 2 }, task: { from: 60, sure: 100 } },
   woodenshield: { ...CARPENTRY, materials: { log: 9 }, task: { from: 20, sure: 70 } },
+  fishingrod: { ...CARPENTRY, materials: { log: 3, cloth: 1 }, task: { from: 10, sure: 60 }, plain: true },
   crate: { ...CARPENTRY, materials: { log: 8 }, task: { from: 10, sure: 60 }, plain: true },
   chair: { ...CARPENTRY, materials: { log: 6 }, task: { from: 20, sure: 70 }, plain: true },
   table: { ...CARPENTRY, materials: { log: 10 }, task: { from: 35, sure: 85 }, plain: true },

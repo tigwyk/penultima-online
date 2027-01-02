@@ -103,6 +103,8 @@ export interface Ground extends Terrain {
   /** Where several overlap, the last one counts. */
   readonly regions: readonly (Rect & { name: string })[];
   isGrass(tile: Point): boolean;
+  /** Every tile of water. */
+  readonly water: readonly Point[];
   buildingAt(tile: Point): { name: string } | null;
   /** What can be worked on at a tile. */
   workplaceAt(tile: Point): Workplace | null;
@@ -151,6 +153,7 @@ export class WorldMap implements Ground {
   private readonly blocked: Uint8Array;
   private readonly walls: Uint8Array;
   private readonly grass: Uint8Array;
+  readonly water: Point[] = [];
   private readonly workplaces = new Map<number, Workplace>();
   private readonly breakables = new Map<number, Breakable>();
   private readonly locks = new Map<number, ChestLock>();
@@ -190,6 +193,7 @@ export class WorldMap implements Ground {
         }
         if (tile.blocks) this.blocked[index] = 1;
         if (tile.kind === 'grass') this.grass[index] = 1;
+        if (tile.kind === 'water') this.water.push({ x: index % this.size, y: Math.floor(index / this.size) });
         this.walls[index]! |= tile.walls;
         const workplace = WORKPLACES.find((kind) => kind === tile.kind);
         if (workplace) this.workplaces.set(index, workplace);

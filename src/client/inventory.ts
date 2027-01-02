@@ -10,6 +10,7 @@ import {
 import { DRAWN, isTreasureMap, mapDetails, type DrawnSize } from '../shared/charts.ts';
 import { useOf, type Workplace } from '../shared/gathering.ts';
 import { lockDetails } from '../shared/locks.ts';
+import { FISH, fishingDetails } from '../shared/fishing.ts';
 import { DOSES, POTIONS, isPotion, potionDetails, takesPoison } from '../shared/potions.ts';
 import { addedBy } from '../shared/properties.ts';
 import { begunSets, progressOf, setDetails, setOf } from '../shared/sets.ts';
@@ -90,6 +91,12 @@ export interface Ground extends HouseGround, VendorGround, Pick<GuildGround, 'co
   workplaceUnder(kind: Workplace, screen: Point): Point | null;
   /** The nearest one the character can work at. */
   workplaceAtHand(kind: Workplace): Point | null;
+  /** The fishing spot at a point, however far away. */
+  spotUnder(screen: Point): Point | null;
+  /** The nearest one that a line reaches. */
+  spotAtHand(): Point | null;
+  /** Where the character's own line is, while it fishes. */
+  ownLine(): Point | null;
   /** What can be smashed, or opened if it is a chest, at a point, if the character can reach it. */
   breakableUnder(screen: Point): (Point & { kind: Breakable; locked: boolean }) | null;
   /** The nearest one. */
@@ -285,7 +292,7 @@ export class Inventory {
   /** What can be done with a person who was clicked with the right button. */
   private readonly menu = document.createElement('div');
   /** A tool, bandage, spell or potion of poison waiting for the player to click what to use it on. */
-  private aiming: { tool: ItemView; at: Workplace | 'person' } | { spell: Spell } | { poison: ItemView } | { pick: ItemView } | null = null;
+  private aiming: { tool: ItemView; at: Workplace | 'person' } | { spell: Spell } | { poison: ItemView } | { pick: ItemView } | { rod: ItemView } | null = null;
   /** Whether the character is, which the scene is told. */
   poisoned = false;
   /** Whether its next hit is a special move. */
@@ -406,9 +413,18 @@ export class Inventory {
           else ground.notice('A lockpick only works on a practice lock in your backpack or on a locked chest next to you.');
           return;
         }
+        if ('rod' in aiming) {
+          this.work(aiming.rod, ground.spotUnder(at(event)) ?? ground.tileAt(at(event)));
+          return;
+        }
         const { tool, at: kind } = aiming;
         if (kind !== 'person') this.work(tool, ground.workplaceUnder(kind, at(event)) ?? ground.tileAt(at(event)));
         else this.bandage(ground.personUnder(at(event))?.id ?? (ground.isOwn(at(event)) ? ground.ownId() : null));
+        return;
+      }
+      if (event.button === 0 && this.isOwnFloat(at(event))) {
+        ground.setDragging(true);
+        this.send({ type: 'pull' });
         return;
       }
       if (this.houses.planning && event.button === 0) {
@@ -515,6 +531,7 @@ export class Inventory {
     if (this.chart.shown === item.id) this.send({ type: 'look', id: item.id }); // it may have been drawn over
     if (item.kind === 'ore' && place.in === 'pack') this.firstSteps.did('mine');
     if (item.kind === 'log' && place.in === 'pack') this.firstSteps.did('chop');
+    if (item.kind in FISH && place.in === 'pack') this.firstSteps.did('fish');
     if (this.shootingRange) this.firstSteps.did('holdBow');
     if ((Object.keys(SHIELDS) as ItemKind[]).some((kind) => this.holds(kind))) {
       if (this.holds('sword')) this.firstSteps.did('holdSword');
@@ -639,6 +656,12 @@ export class Inventory {
     if (arrived) this.firstSteps.choose(skills);
   }
 
+  /** Whether a click there pulls in the character's own line. */
+  private isOwnFloat(screen: Point): boolean {
+    const [own, under] = [this.ground.ownLine(), this.ground.spotUnder(screen)];
+    return own !== null && under !== null && own.x === under.x && own.y === under.y;
+  }
+
   private signAtHand(screen: Point): HouseView | null {
     const house = this.ground.signUnder(screen);
     return house && this.ground.houseAtHand(house.id);
@@ -664,6 +687,7 @@ export class Inventory {
     const seen = person || (free && !this.drag && !resident && !vendor && !station && this.ground.personInView(pointer.at));
     const breakable = free && !this.drag && !resident && !vendor && !station && !seen && this.ground.breakableUnder(pointer.at);
     const sign = free && !this.drag && !resident && !vendor && !seen && this.ground.signUnder(pointer.at);
+    const ripples = free && !this.drag && !resident && !vendor && !station && !seen && !breakable && this.ground.spotUnder(pointer.at);
     if (pointer?.target === this.canvas) {
       this.setCursor(this.houses.planning ? cursor('aim') : this.aiming ? cursor(this.aimed(this.aiming, pointer.at))
         : this.ground.isWalking() ? this.wayCursor(pointer.at)
@@ -674,6 +698,7 @@ export class Inventory {
         : item && this.ground.canReach(item) ? cursor(stays(item) ? 'look' : 'grab')
         : breakable ? cursor(breakable.kind === 'chest' ? 'grab' : 'attack') : station ? cursor(USES[station]) : resident || vendor ? cursor('shop') : person ? cursor('trade')
         : sign && this.ground.houseAtHand(sign.id) ? cursor('look')
+        : ripples && this.isOwnFloat(pointer.at) ? cursor('grab')
         : this.wayCursor(pointer.at));
     }
     if (monster) {
@@ -688,6 +713,7 @@ export class Inventory {
     else if (resident === 'forester') this.showText('The forester. Click to ask how the deer are.', pointer!.at);
     else if (vendor) this.showText(`${vendor.name}, a vendor. ${vendor.idle ? 'It does not sell at the moment.' : 'Click to see what it sells.'}`, pointer!.at);
     else if (sign) this.showText(`${sign.name}, built by ${sign.builder}.${this.ground.houseAtHand(sign.id) ? ' Click to read the sign.' : ''}`, pointer!.at);
+    else if (ripples) this.showText(this.isOwnFloat(pointer!.at) ? 'Your line. Click when the float goes under.' : 'A fishing spot. Double-click a fishing rod, then click here.', pointer!.at);
     else if (this.drag || pointer?.target === this.canvas) this.tip.hidden = true;
   }
 
@@ -731,6 +757,7 @@ export class Inventory {
     if ('spell' in aiming) return this.castableUnder(aiming.spell, screen) === null ? 'aim' : 'cast';
     if ('pick' in aiming) return this.ground.breakableUnder(screen)?.locked || this.ground.itemAt(screen)?.kind === 'treasurechest' ? 'grab' : 'aim';
     if ('poison' in aiming) return 'aim';
+    if ('rod' in aiming) return this.ground.spotUnder(screen) ? 'grab' : 'aim';
     return this.fits(aiming.at, screen) ? USES[aiming.at] : 'aim';
   }
 
@@ -1328,7 +1355,7 @@ export class Inventory {
   private tipOf(item: ItemView): string {
     const fixed = item.fixed && (kindOf(item).bag ? `Fixed here, ${{ ...FOR_WHOM, owner: 'only for the owner' }[item.fixed]}` : 'Fixed here');
     const { holds } = kindOf(item);
-    return [itemDetails(item), gearDetails(item), setDetails(item, this.wornNow()), potionDetails(item.kind), lockDetails(item.kind), mapDetails(item.kind, item.chart !== undefined), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
+    return [itemDetails(item), gearDetails(item), setDetails(item, this.wornNow()), potionDetails(item.kind), lockDetails(item.kind), fishingDetails(item.kind), mapDetails(item.kind, item.chart !== undefined), holds && `Holds ${holds} things while fixed in a house`, fixed].filter(Boolean).join('\n');
   }
 
   /** Adds up the armour, and marks the left hand while something in the right one keeps it busy. */
@@ -1680,6 +1707,14 @@ export class Inventory {
       else if (chest) this.send({ type: 'pick', id: item.id, x: chest.x, y: chest.y });
       else if (lock) this.send({ type: 'pick', id: item.id, lock: lock.item.id });
       else this.ground.notice('You have no practice lock in your backpack, and no locked chest is next to you.');
+    } else if (item.kind === 'fishingrod') {
+      const spot = this.ground.spotAtHand();
+      if (item.place.in === 'ground' || item.place.in === 'bank') this.ground.notice('Take it into your backpack first.');
+      else if (!byKeyboard) {
+        this.aiming = { rod: item };
+        this.ground.notice('Click ripples on the water, up to four steps away. Escape cancels.');
+      } else if (spot) this.work(item, spot);
+      else this.ground.notice('No fish within four steps of you. Look for ripples along the shore.');
     } else if (item.kind === 'practicelock') this.ground.notice('Double-click a lockpick, then this lock.');
     else if (isHerb(item.kind) && item.place.in === 'ground') this.move(item, item.amount, { in: 'pack', at: null });
     else if (item.kind === 'sewingkit') {
@@ -1789,7 +1824,8 @@ export class Inventory {
         const vendor = this.ground.vendorAtHand();
         const breakable = this.ground.breakableAtHand();
         const canHeal = this.ground.residentAtHand('healer') || this.ground.residentAtHand('hermit');
-        if (this.ground.isGhost() && canHeal) this.send({ type: 'healer' });
+        if (this.ground.ownLine()) this.send({ type: 'pull' });
+        else if (this.ground.isGhost() && canHeal) this.send({ type: 'healer' });
         else if (!chosen && vendor && !this.vendor.shows(vendor.id)) this.send({ type: 'open', id: -vendor.id });
         else if (item) this.use(item, true);
         else if (station) this.openCraft(station);
